@@ -20,9 +20,36 @@ Releases before this file are recorded in the git tags and GitHub releases.
   `bubblewrap` on `PATH`.
 - Commands staged by the agent are typed into the next shell prompt via
   `shell:queue-command`, so a pending input mode is cleared first.
+- `agentPresets`: backend/model combinations (e.g. claude-code opus, ash
+  strata qwen, pi deepseek) cycled with ↑/↓ in any agent prompt; the prompt
+  shows the pick and it applies on submit, for the session only. Query history
+  moves to Ctrl-P/Ctrl-N when presets are set.
+- Agent-mode options `terminalOnly` (no tools; answers from the terminal
+  history), `systemPrompt` / `systemPromptFile` / `systemPromptMode`
+  (append or replace, file re-read per query), and `preset` / `backend` to pin
+  a mode.
+- Backends declare `capabilities` (readOnly, terminalOnly, systemPrompt). A
+  mode needing one the active backend lacks is refused with an error instead of
+  running unrestricted (pi and opencode enforce none of them).
+- claude-code-bridge: `/model` and preset model switching (`opus`, `sonnet`,
+  `haiku` or full ids), read-only runs (Read/Glob/Grep plus Bash rewritten into
+  the bubblewrap sandbox by a PreToolUse guard; no user settings, plugins or
+  MCP servers), terminal-only runs, mode system prompts, and a
+  `suggest_command` MCP tool. Falls back to `claude` on PATH when the SDK's
+  bundled CLI is absent; new Nix package `.#claude-code-bridge`.
+- `agent-sh exit`, `/exit` and `/quit` leave the session; `AGENT_SH_PID` is
+  exported to the inner shell. A man page, `agent-sh(1)`, ships with the npm
+  and Nix packages.
 
 ### Changed
 
+- Starting agent-sh inside a session now says how to leave it and that
+  settings only apply after a restart; `--help` lists the agent-prompt keys.
+- `config:switch-backend` takes `persist: false`, and switching to the
+  already active backend no longer starts it a second time.
+- A mode's model switch waits until the backend confirms it (pi switches
+  asynchronously); a rejected switch refuses the query instead of answering
+  with the previous model.
 - pi-bridge now targets pi SDK 1.x under the `@earendil-works` scope
   (`@mariozechner/pi-*` is deprecated upstream): `modelRuntime` replaces
   `modelRegistry` (async `getAvailable`, `getModel(provider, id)`), the

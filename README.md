@@ -19,7 +19,7 @@ The frontend bundled with agent-sh: a normal shell on top of node-pty — your r
 ~ $ > draft a commit message     # agent reads your diff and shell history
 ```
 
-Add more activation characters in `settings.json` (`agentModes`) — for example `"` for GLM, `'` for DeepSeek, or a `?` mode with `readOnly: true` that cannot modify files and stages proposed commands at your prompt instead.
+Add more activation characters in `settings.json` (`agentModes`): a `?` mode with `readOnly: true` that cannot modify files and stages proposed commands at your prompt instead, a `#` mode with `terminalOnly: true` that answers from your terminal history alone, or one with its own system prompt. List backend/model combinations in `agentPresets` (say claude-code opus, a local qwen, pi deepseek) and ↑/↓ picks which one answers. See [Agent modes and presets](docs/usage.md#agent-modes-and-presets).
 
 **The agent behind `>` is swappable — the terminal stays the same.** Out of the box it's **`ash`**, agent-sh's own lightweight agent: it works with any OpenAI-compatible API and shares its tool surface with every extension you install. Already invested in another coding agent? The same `>` and the same shell-context wiring can host **pi**, **claude-code**, or **opencode** instead through in-the-box bridges — bring your own backend, keep the workflow. The Quick Start below walks through both.
 

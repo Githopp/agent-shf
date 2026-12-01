@@ -25,6 +25,7 @@ import activateOllama from "./providers/ollama.js";
 import activateZaiCodingPlan from "./providers/zai-coding-plan.js";
 import activateOpencode from "./providers/opencode.js";
 import { findBash } from "../utils/executor.js";
+import { bubblewrapReadOnlyArgs, getReadOnlySandbox } from "./read-only-sandbox.js";
 import { createBashTool } from "./tools/bash.js";
 import { createPwshTool } from "./tools/pwsh.js";
 import { createReadFileTool, type FileReadCache } from "./tools/read-file.js";
@@ -351,6 +352,7 @@ export default function agentBackend(ctx: ExtensionContext): void {
 
     bus.emit("agent:register-backend", {
       name: "ash",
+      capabilities: { readOnly: true, terminalOnly: true, systemPrompt: true },
       kill: () => {
         ashActive = false;
         bus.emit("command:unregister", { name: "/compact" });
@@ -484,6 +486,14 @@ export { runSubagent, type SubagentOptions, type SubagentMessage } from "./subag
 /** Built-in providers register unconditionally so `auth list` can
  *  enumerate them; buildModels() skips entries without an apiKey. */
 export function activateAgent(ctx: ExtensionContext): void {
+  // Bridged backends (claude-code, …) resolve `agent-sh` from their own
+  // node_modules, so they reach the host's sandbox through this handler
+  // rather than an import. Returns null when bubblewrap is unusable.
+  ctx.define("sandbox:read-only-argv", (command: string, cwd: string): string[] | null => {
+    const sandbox = getReadOnlySandbox();
+    if (!sandbox) return null;
+    return [sandbox.file, ...bubblewrapReadOnlyArgs(command, cwd, findBash() ?? "/bin/sh")];
+  });
   agentBackend(ctx);
   const agentCtx = ctx as AgentContext;
   activateOpenrouter(agentCtx);

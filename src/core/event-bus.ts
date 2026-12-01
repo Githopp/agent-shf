@@ -1,7 +1,22 @@
+/**
+ * Per-query restrictions a backend can enforce. An agent mode that asks for
+ * one the active backend does not declare is refused rather than run
+ * unrestricted (a read-only mode must never get write access by accident).
+ */
+export interface BackendCapabilities {
+  /** Honors `agent:submit` readOnly: no file writes, sandboxed shell. */
+  readOnly?: boolean;
+  /** Honors `agent:submit` terminalOnly: no tools beyond staging a command. */
+  terminalOnly?: boolean;
+  /** Honors `agent:submit` systemPrompt (append and replace). */
+  systemPrompt?: boolean;
+}
+
 export interface BackendRegistration {
   name: string;
   kill: () => void;
   start?: () => Promise<void>;
+  capabilities?: BackendCapabilities;
 }
 
 /** Typed event map — every event has a known payload shape. */
@@ -21,7 +36,8 @@ export interface BusEvents {
    *  emits register, switch/list flow through here too. */
   "agent:register-backend": BackendRegistration;
   "config:get-backends": { names: string[]; active: string | null };
-  "config:switch-backend": { name: string };
+  /** persist defaults to true (the /backend command saves the choice). */
+  "config:switch-backend": { name: string; persist?: boolean };
   "config:list-backends": Record<string, never>;
 
   /** `agent-sh run`: an extension may wrap the command (e.g. in an OS sandbox); the CLI then re-runs it inside. */

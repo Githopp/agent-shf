@@ -1,18 +1,89 @@
 /**
  * Claude Code bridge — runs Claude Code Agent SDK in-process as agent-sh's backend.
  *
- * Pure protocol translator between the SDK's event stream and agent-sh's bus.
- * Requires Claude Code CLI installed and authenticated (claude login).
+ * Pure protocol translator between the SDK's event stream and agent-sh's bus,
+ * plus the per-query restrictions agent modes ask for:
+ *  - readOnly: only Read/Glob/Grep, and Bash rewritten to run inside the
+ *    host's bubblewrap read-only sandbox (no bwrap → no Bash at all)
+ *  - terminalOnly: no built-in tools; answers come from <shell_events>
+ *  - systemPrompt: appended to (or replacing) Claude Code's system prompt
+ * Restricted runs also load no filesystem settings, plugins or MCP servers,
+ * so nothing outside this list can hand the model a write path.
+ *
+ * Requires Claude Code CLI authentication (claude login) or ANTHROPIC_API_KEY.
+ *
+ * Settings (~/.agent-sh/settings.json, all optional):
+ *   "claude-code": {
+ *     "model": "opus",                       // default model (CLI default if unset)
+ *     "models": ["opus", "sonnet", "haiku"], // what /model offers
+ *     "executable": "/run/current-system/sw/bin/claude" // default: the SDK's bundled CLI, else `claude` on PATH
+ *   }
  */
-import { query, type Query } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, query, tool, type Query } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
+import { accessSync, constants as fsConstants } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { createRequire } from "node:module";
+import { delimiter, join, resolve } from "node:path";
 import type { ExtensionContext } from "agent-sh/types";
 import { computeDiff, type DiffResult } from "agent-sh/utils/diff";
+
+const SUGGEST_TOOL = "mcp__agent-sh__suggest_command";
+const READ_ONLY_TOOLS = ["Read", "Glob", "Grep"];
+const DEFAULT_MODELS = ["opus", "sonnet", "haiku"];
+
+interface BridgeSettings extends Record<string, unknown> {
+  model?: string;
+  models?: string[];
+  executable?: string;
+}
+
+interface SubmitEvent {
+  query: string;
+  readOnly?: boolean;
+  terminalOnly?: boolean;
+  systemPrompt?: { text: string; mode: "append" | "replace" };
+}
+
+/**
+ * The Claude Code CLI to run. The SDK ships it as a per-platform optional
+ * package (~220 MB each); builds that skip optional deps (the Nix package)
+ * fall back to `claude` on PATH. An explicit setting always wins.
+ */
+function claudeExecutable(configured: unknown): string | undefined {
+  if (typeof configured === "string" && configured) return configured;
+  const req = createRequire(import.meta.url);
+  for (const suffix of ["", "-musl"]) {
+    try {
+      req.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}${suffix}/package.json`);
+      return undefined; // bundled binary present: let the SDK use it
+    } catch { /* not installed */ }
+  }
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join(dir, "claude");
+    try {
+      accessSync(candidate, fsConstants.X_OK);
+      return candidate;
+    } catch { /* keep looking */ }
+  }
+  return undefined;
+}
+
+/** POSIX single-quote one argument. */
+function shellQuote(arg: string): string {
+  return /^[A-Za-z0-9_\/.,:=+@%-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
+}
 
 // ── Extension entry point ─────────────────────────────────────────
 export default function activate(ctx: ExtensionContext): void {
   const { bus, call } = ctx;
+  const settings = ctx.getExtensionSettings<BridgeSettings>("claude-code", {});
+  const models = Array.isArray(settings.models) && settings.models.length > 0
+    ? settings.models.filter((m): m is string => typeof m === "string")
+    : DEFAULT_MODELS;
+  let model: string | undefined = typeof settings.model === "string" && settings.model ? settings.model : undefined;
+  const executable = claudeExecutable(settings.executable);
 
   // PTY-tracked cwd from shell-context; falls back when no PTY frontend.
   const cwd = (): string => {
@@ -20,9 +91,52 @@ export default function activate(ctx: ExtensionContext): void {
     return typeof v === "string" && v ? v : process.cwd();
   };
 
+  /** The host's bubblewrap argv for one command, or null when unavailable
+   *  (older hosts don't define the handler at all). */
+  const readOnlyArgv = (command: string): string[] | null => {
+    try {
+      const argv = call("sandbox:read-only-argv", command, cwd());
+      return Array.isArray(argv) && argv.length > 0 ? argv as string[] : null;
+    } catch {
+      return null;
+    }
+  };
+
   let activeQuery: Query | null = null;
   let sessionId: string | null = null;
-  const listeners: Array<{ event: string; fn: Function }> = [];
+  const listeners: Array<{ event: string; fn: Function; pipe?: boolean }> = [];
+
+  const emitIdentity = () => {
+    bus.emit("agent:info", { name: "claude-code", version: "1.0", ...(model ? { model } : {}) } as any);
+  };
+
+  // ── suggest_command: stage a command at the user's shell prompt ──
+
+  const suggestServer = createSdkMcpServer({
+    name: "agent-sh",
+    version: "1.0.0",
+    tools: [
+      tool(
+        "suggest_command",
+        "Stage a shell command at the user's prompt. After this response completes, the command " +
+          "appears in their shell prompt, ready to edit or run with Enter. Use it whenever the user " +
+          "asks for a command, and in read-only or terminal-only mode for any change they would need " +
+          "to make: explain briefly, then stage the command instead of trying to run it. " +
+          "Only the most recent call matters. Call with an empty string to clear.",
+        { command: z.string().describe("The shell command; multi-line commands are collapsed to one line.") },
+        async ({ command }) => {
+          const cmd = command.trim().replace(/\n/g, " ");
+          bus.emit("shell:queue-command" as any, { command: cmd });
+          return {
+            content: [{
+              type: "text" as const,
+              text: cmd ? `Will place at the shell prompt: ${cmd}` : "Cleared pending command suggestion.",
+            }],
+          };
+        },
+      ),
+    ],
+  });
 
   // ── Tool display helpers ────────────────────────────────────────
 
@@ -42,6 +156,7 @@ export default function activate(ctx: ExtensionContext): void {
     if (name === "Edit") return "✎";
     if (name === "Write") return "✎";
     if (name === "Glob" || name === "Grep") return "⌕";
+    if (name === SUGGEST_TOOL) return "⏎";
     return undefined;
   }
 
@@ -57,13 +172,107 @@ export default function activate(ctx: ExtensionContext): void {
   function formatToolCall(name: string, input: Record<string, unknown>): string {
     const str = (v: unknown) => typeof v === "string" ? v : "";
     if (name === "Bash") return `$ ${str(input.command)}`;
+    if (name === SUGGEST_TOOL) return str(input.command) || "(clear suggestion)";
     if (name === "Read" || name === "Edit" || name === "Write") return str(input.file_path ?? input.path);
     if (name === "Grep" || name === "Glob") return `${str(input.pattern)} ${str(input.path)}`.trim();
     return name;
   }
 
+  // ── Per-run options ─────────────────────────────────────────────
+
+  /** SDK options for one query, from the mode flags agent-sh passed along. */
+  function runOptions(e: SubmitEvent): Record<string, unknown> {
+    const restricted = e.readOnly === true || e.terminalOnly === true;
+    const bashSandboxed = e.readOnly === true && e.terminalOnly !== true && readOnlyArgv("true") !== null;
+
+    const modeText = e.terminalOnly
+      ? "# Terminal-only mode\nThis run has no tools for reading files or running commands. Answer from the " +
+        "user's terminal history (the <shell_events> block: commands they ran and their output) and this " +
+        "conversation. If that is not enough, say what is missing and which command would show it. When the " +
+        "user should run a command, explain it and call suggest_command with it."
+      : e.readOnly
+        ? "# Read-only mode\nThis run has no write access. Do not attempt to modify files, configuration, " +
+          "packages, services, or git state. " +
+          (bashSandboxed
+            ? "Bash runs in an OS read-only filesystem sandbox: inspect logs and state freely, but writes outside a private /tmp fail. "
+            : "Bash is unavailable because no OS read-only sandbox (bubblewrap) could be started; use Read, Glob and Grep. ") +
+          "When the user's goal requires a change, explain briefly and call suggest_command with one command; " +
+          "it is placed at their shell prompt for them to review and run."
+        : "";
+
+    const hostText = "You are running inside agent-sh, a terminal wrapper. Recent shell activity arrives in " +
+      "<shell_events>. To hand the user a command to run, call suggest_command.";
+
+    const systemPrompt = e.systemPrompt?.mode === "replace"
+      ? [e.systemPrompt.text, modeText].filter(Boolean).join("\n\n")
+      : {
+          type: "preset" as const,
+          preset: "claude_code" as const,
+          append: [hostText, modeText, e.systemPrompt?.text ?? ""].filter((s) => s.trim()).join("\n\n"),
+        };
+
+    const base: Record<string, unknown> = {
+      cwd: cwd(),
+      systemPrompt,
+      includePartialMessages: true,
+      mcpServers: { "agent-sh": suggestServer },
+      ...(model ? { model } : {}),
+      ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
+      ...(sessionId ? { resume: sessionId } : {}),
+    };
+
+    if (!restricted) {
+      return {
+        ...base,
+        allowedTools: ["Read", "Edit", "Write", "Bash", "Glob", "Grep", SUGGEST_TOOL],
+        permissionMode: "acceptEdits",
+      };
+    }
+
+    const builtins = e.terminalOnly ? [] : [...READ_ONLY_TOOLS, ...(bashSandboxed ? ["Bash"] : [])];
+    const allowed = new Set([...builtins, SUGGEST_TOOL]);
+    const deny = (reason: string) => ({
+      hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason },
+    });
+
+    // Every tool call passes through here, whatever the permission rules say:
+    // Bash is re-pointed into bubblewrap, anything off the list is refused.
+    const guard = async (input: any) => {
+      const name = String(input?.tool_name ?? "");
+      if (!allowed.has(name)) {
+        return deny(`${name} is not available in ${e.terminalOnly ? "terminal-only" : "read-only"} mode.`);
+      }
+      if (name === "Bash") {
+        const toolInput = (input?.tool_input ?? {}) as Record<string, unknown>;
+        const argv = typeof toolInput.command === "string" ? readOnlyArgv(toolInput.command) : null;
+        if (!argv) return deny("No read-only sandbox (bubblewrap) is available, so Bash is disabled.");
+        return {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse" as const,
+            permissionDecision: "allow" as const,
+            updatedInput: { ...toolInput, command: argv.map(shellQuote).join(" ") },
+          },
+        };
+      }
+      return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const } };
+    };
+
+    return {
+      ...base,
+      tools: builtins,
+      allowedTools: [...allowed],
+      permissionMode: "dontAsk",
+      // No user/project settings, plugins or extra MCP servers: none of them
+      // can add a tool behind the allowlist's back.
+      settingSources: [],
+      strictMcpConfig: true,
+      hooks: { PreToolUse: [{ hooks: [guard] }] },
+    };
+  }
+
   const wireListeners = () => {
-    const onSubmit = async ({ query: userQuery }: any) => {
+    const onSubmit = async (e: SubmitEvent) => {
+      const userQuery = e.query;
       bus.emit("agent:query", { query: userQuery });
       bus.emit("agent:processing-start", {});
 
@@ -86,20 +295,7 @@ export default function activate(ctx: ExtensionContext): void {
       try {
         activeQuery = query({
           prompt: finalPrompt,
-          options: {
-            cwd: cwd(),
-            systemPrompt: {
-              type: "preset",
-              preset: "claude_code",
-              append:
-                "You are running inside agent-sh, a terminal wrapper.\n" +
-                "Use your standard tools (Read, Edit, Write, Bash, Glob, Grep) for investigation.",
-            },
-            allowedTools: ["Read", "Edit", "Write", "Bash", "Glob", "Grep"],
-            permissionMode: "acceptEdits",
-            includePartialMessages: true,
-            ...(sessionId ? { resume: sessionId } : {}),
-          },
+          options: runOptions(e) as any,
         });
 
         for await (const message of activeQuery) {
@@ -157,7 +353,7 @@ export default function activate(ctx: ExtensionContext): void {
                       .then(content => fileSnapshots.set(meta.id, content))
                       .catch(() => fileSnapshots.set(meta.id, null)); // file doesn't exist yet
                   }
-              }
+                }
               }
               break;
             }
@@ -300,31 +496,63 @@ export default function activate(ctx: ExtensionContext): void {
     const onCancel = () => { activeQuery?.interrupt(); };
     const onReset = () => { sessionId = null; };
 
-    bus.on("agent:submit", onSubmit);
+    // Claude Code takes aliases (opus, sonnet, haiku) and full model ids, so
+    // any id is accepted; the CLI reports an unknown one on the next query.
+    const onSwitchModel = ({ id, provider, persist }: { id: string; provider?: string; persist?: boolean }) => {
+      if (provider && provider !== "claude-code" && provider !== "anthropic") {
+        bus.emit("ui:error", { message: `claude-code cannot use ${provider} models (${id}).` });
+        return;
+      }
+      model = id;
+      emitIdentity();
+      if (persist !== false) {
+        bus.emit("ui:info", {
+          message: `Model: claude-code: ${id} (this session; set "claude-code": { "model": "${id}" } in settings.json for the default)`,
+        });
+      }
+      bus.emit("config:changed", {});
+    };
+
+    const onListModels = (payload: { models: unknown[]; active: unknown }) => ({
+      ...payload,
+      models: [...new Set([...models, ...(model ? [model] : [])])].map((id) => ({ id, provider: "claude-code" })),
+      active: model ? { id: model, provider: "claude-code" } : null,
+    });
+
+    bus.on("agent:submit", onSubmit as any);
     bus.on("agent:cancel-request", onCancel);
     bus.on("agent:reset-session", onReset);
+    bus.on("config:switch-model" as any, onSwitchModel as any);
+    bus.onPipe("config:get-models" as any, onListModels as any);
     listeners.push(
       { event: "agent:submit", fn: onSubmit },
       { event: "agent:cancel-request", fn: onCancel },
       { event: "agent:reset-session", fn: onReset },
+      { event: "config:switch-model", fn: onSwitchModel },
+      { event: "config:get-models", fn: onListModels, pipe: true },
     );
   };
 
   const unwireListeners = () => {
-    for (const { event, fn } of listeners) bus.off(event as any, fn as any);
+    for (const { event, fn, pipe } of listeners) {
+      if (pipe) bus.offPipe(event as any, fn as any);
+      else bus.off(event as any, fn as any);
+    }
     listeners.length = 0;
   };
 
   // ── Register as backend ───────────────────────────────────────
   bus.emit("agent:register-backend", {
     name: "claude-code",
+    // Enforced by runOptions(): tool allowlist + PreToolUse guard + bwrap.
+    capabilities: { readOnly: true, terminalOnly: true, systemPrompt: true },
     start: async () => {
       wireListeners();
-      bus.emit("agent:info", { name: "claude-code", version: "1.0" });
+      emitIdentity();
     },
     kill: () => {
       activeQuery?.interrupt();
       unwireListeners();
     },
-  });
+  } as any);
 }

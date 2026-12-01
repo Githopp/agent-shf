@@ -112,8 +112,48 @@ export class InputHandler {
       displayCursor: this.editor.displayCursor,
       indicator: this.activeMode?.indicator ?? "●",
       promptIcon: this.activeMode?.promptIcon ?? "❯",
-      agentInfo: this.onShowAgentInfo(),
+      agentInfo: this.promptAgentInfo(),
     });
+  }
+
+  /** A mode with a selector (agent presets) names its pick; else backend/model. */
+  private promptAgentInfo(): { info: string; model?: string } {
+    const own = this.activeMode?.promptInfo?.();
+    return own !== undefined ? { info: own } : this.onShowAgentInfo();
+  }
+
+  private redrawModePrompt(): void {
+    this.view.beginFrame();
+    try {
+      this.view.clearAutocomplete();
+      this.drawPrompt();
+    } finally {
+      this.view.endFrame();
+    }
+  }
+
+  private historyPrev(): void {
+    if (this.history.length === 0) return;
+    if (this.historyIndex === -1) {
+      this.savedBuffer = this.editor.text;
+      this.historyIndex = this.history.length - 1;
+    } else if (this.historyIndex > 0) {
+      this.historyIndex--;
+    }
+    this.editor.setText(this.history[this.historyIndex]!);
+    this.redrawModePrompt();
+  }
+
+  private historyNext(): void {
+    if (this.historyIndex === -1) return;
+    if (this.historyIndex < this.history.length - 1) {
+      this.historyIndex++;
+      this.editor.setText(this.history[this.historyIndex]!);
+    } else {
+      this.historyIndex = -1;
+      this.editor.setText(this.savedBuffer);
+    }
+    this.redrawModePrompt();
   }
 
   handleInput(data: string): void {
@@ -463,21 +503,10 @@ export class InputHandler {
             } finally {
               this.view.endFrame();
             }
-          } else if (this.history.length > 0) {
-            if (this.historyIndex === -1) {
-              this.savedBuffer = this.editor.text;
-              this.historyIndex = this.history.length - 1;
-            } else if (this.historyIndex > 0) {
-              this.historyIndex--;
-            }
-            this.editor.setText(this.history[this.historyIndex]!);
-            this.view.beginFrame();
-            try {
-              this.view.clearAutocomplete();
-              this.drawPrompt();
-            } finally {
-              this.view.endFrame();
-            }
+          } else if (this.activeMode?.onArrow?.(-1)) {
+            this.redrawModePrompt();
+          } else {
+            this.historyPrev();
           }
           break;
 
@@ -495,22 +524,19 @@ export class InputHandler {
             } finally {
               this.view.endFrame();
             }
-          } else if (this.historyIndex !== -1) {
-            if (this.historyIndex < this.history.length - 1) {
-              this.historyIndex++;
-              this.editor.setText(this.history[this.historyIndex]!);
-            } else {
-              this.historyIndex = -1;
-              this.editor.setText(this.savedBuffer);
-            }
-            this.view.beginFrame();
-            try {
-              this.view.clearAutocomplete();
-              this.drawPrompt();
-            } finally {
-              this.view.endFrame();
-            }
+          } else if (this.activeMode?.onArrow?.(1)) {
+            this.redrawModePrompt();
+          } else {
+            this.historyNext();
           }
+          break;
+
+        case "history-prev":
+          this.historyPrev();
+          break;
+
+        case "history-next":
+          this.historyNext();
           break;
       }
     }

@@ -74,3 +74,12 @@ export function query(opts) {
   activeIterator = new QueryIterator();
   return activeIterator;
 }
+
+// In-process MCP helpers: the bridge registers suggest_command through these.
+export function tool(name, description, inputSchema, handler) {
+  return { name, description, inputSchema, handler };
+}
+
+export function createSdkMcpServer(options) {
+  return { type: "sdk", name: options.name, instance: { tools: options.tools ?? [] } };
+}

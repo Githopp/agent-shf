@@ -35,7 +35,15 @@ declare module "../core/event-bus.js" {
     "agent:instructions": { instructions: Array<{ name: string; text: string }> };
     "agent:skills": { skills: Array<{ name: string; description: string; filePath: string }> };
 
-    "agent:submit": { query: string; images?: ImageContent[]; readOnly?: boolean };
+    /** readOnly / terminalOnly / systemPrompt come from agent modes; a backend
+     *  declares which it enforces in its registration's `capabilities`. */
+    "agent:submit": {
+      query: string;
+      images?: ImageContent[];
+      readOnly?: boolean;
+      terminalOnly?: boolean;
+      systemPrompt?: { text: string; mode: "append" | "replace" };
+    };
     "agent:cancel-request": { silent?: boolean };
     "agent:append-user-message": { text: string };
     // Optional id: re-steer with a pending id edits it; cancel by id removes it.

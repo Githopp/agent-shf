@@ -3,6 +3,7 @@
   stdenv,
   buildNpmPackage,
   makeWrapper,
+  installShellFiles,
   nodejs_22,
   bash,
   bubblewrap,
@@ -68,7 +69,15 @@ buildNpmPackage {
     fi
   '';
 
-  nativeBuildInputs = [ makeWrapper ];
+  nativeBuildInputs = [
+    makeWrapper
+    installShellFiles
+  ];
+
+  # `man agent-sh` (keys, modes/presets, how to exit and restart).
+  postInstall = ''
+    installManPage man/agent-sh.1
+  '';
 
   # runtime PATH: rg for the grep/glob tools, bash for the bash tool
   # (findBash() probes canonical locations, then PATH), bubblewrap for

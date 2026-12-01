@@ -107,14 +107,42 @@ export function createCore(config: AppConfig): AgentShellCore {
     return true;
   };
 
-  bus.on("config:switch-backend", ({ name }) => {
-    activateByName(name).then((ok) => {
-      if (!ok) return;
+  /** Switch the active backend; resolves once it has started. Persisting is
+   *  the /backend command's business — agent-mode presets switch per query. */
+  const switchBackend = async (name: string, persist = true): Promise<boolean> => {
+    // Re-starting the active backend would wire its listeners a second time.
+    if (name !== activeBackendName) {
+      let ok: boolean;
+      try {
+        ok = await activateByName(name);
+      } catch (err) {
+        bus.emit("ui:error", { message: `Backend ${name} failed to start: ${err instanceof Error ? err.message : String(err)}` });
+        return false;
+      }
+      if (!ok) return false;
+    }
+    if (persist) {
       const saved = settings.update({ defaultBackend: name }) !== false;
       bus.emit("ui:info", { message: `Backend: ${name} (${saved ? "saved as default" : "this session only; settings not saved"})` });
-      bus.emit("config:changed", {});
-    });
+    }
+    bus.emit("config:changed", {});
+    return true;
+  };
+
+  bus.on("config:switch-backend", ({ name, persist }) => {
+    void switchBackend(name, persist !== false);
   });
+
+  handlers.define("backend:activate", (name: string, opts?: { persist?: boolean }) =>
+    switchBackend(name, opts?.persist !== false));
+  handlers.define("backend:active", () => {
+    if (!activeBackendName) return null;
+    return {
+      name: activeBackendName,
+      capabilities: backends.get(activeBackendName)?.capabilities ?? {},
+    };
+  });
+  handlers.define("backend:names", () => [...backends.keys()]);
 
   bus.on("config:list-backends", () => {
     const list = [...backends.keys()]

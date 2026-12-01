@@ -146,7 +146,11 @@
     "dist",
     "src",
     "docs",
+    "man",
     "examples/extensions"
+  ],
+  "man": [
+    "./man/agent-sh.1"
   ],
   "scripts": {
     "dev": "tsx src/cli/index.ts",

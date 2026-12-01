@@ -175,3 +175,69 @@ test("a full agent-mode exchange leaves no unexecuted text in the pty", () => {
   assert.ok(last === "\r" || last === "\n" || last === "\x15",
     `last pty write must terminate or clear the shell line, got ${JSON.stringify(last)}`);
 });
+
+test("in a mode with a selector, ↑/↓ cycle it and Ctrl-P/Ctrl-N browse history", () => {
+  const h = makeHarness();
+  const picks = ["opus", "qwen", "deepseek"];
+  let index = 0;
+  const arrows: number[] = [];
+  h.bus.emit("input-mode:register", {
+    id: "sel",
+    trigger: "?",
+    label: "sel",
+    promptIcon: "?",
+    indicator: "●",
+    onSubmit(query, b) { b.emit("agent:submit", { query: `${picks[index]}:${query}` }); },
+    returnToSelf: false,
+    onArrow(delta) { arrows.push(delta); index = (index + delta + picks.length) % picks.length; return true; },
+    promptInfo: () => picks[index],
+  });
+
+  // Seed history through a normal submit.
+  h.handler.handleInput("?");
+  for (const ch of "earlier") h.handler.handleInput(ch);
+  h.handler.handleInput("\r");
+
+  h.handler.handleInput("?");
+  h.handler.handleInput("\x1b[B"); // ↓ → qwen
+  h.handler.handleInput("\x1b[B"); // ↓ → deepseek
+  h.handler.handleInput("\x1b[A"); // ↑ → qwen
+  assert.deepEqual(arrows, [1, 1, -1]);
+  h.handler.handleInput("\x10");   // Ctrl-P → "earlier" from history
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["opus:earlier", "qwen:earlier"]);
+});
+
+test("a mode without a selector keeps ↑ for history", () => {
+  const h = makeHarness();
+  h.handler.handleInput(">");
+  for (const ch of "first") h.handler.handleInput(ch);
+  h.handler.handleInput("\r");
+  h.handler.handleInput(">");
+  h.handler.handleInput("\x1b[A");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["first", "first"]);
+});
+
+test("the prompt shows the mode's promptInfo in place of the backend info", () => {
+  const writes: string[] = [];
+  const bus = new EventBus();
+  const handler = new InputHandler({
+    ctx: {
+      isForegroundBusy: () => false, getCwd: () => "/tmp", isAgentActive: () => false,
+      writeToPty: () => {}, onCommandEntered: () => {}, redrawPrompt: () => {}, freshPrompt: () => {},
+    },
+    bus,
+    handlers: { define: () => {}, call: () => undefined },
+    onShowAgentInfo: () => ({ info: "ash (m1)" }),
+    view: new TuiInputView({ write: (d: string) => { writes.push(d); }, writeLine: () => {}, columns: 80, rows: 24, onResize: () => () => {} }),
+  });
+  bus.emit("input-mode:register", {
+    id: "sel", trigger: "?", label: "sel", promptIcon: "?", indicator: "●",
+    onSubmit() {}, returnToSelf: false, promptInfo: () => "claude opus ↕",
+  });
+  handler.handleInput("?");
+  const drawn = writes.join("");
+  assert.match(drawn, /claude opus ↕/);
+  assert.doesNotMatch(drawn, /ash \(m1\)/);
+});

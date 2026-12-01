@@ -48,6 +48,13 @@ export interface InputModeConfig {
   indicator: string;       // status indicator shown before the icon, e.g. "❓", "●"
   onSubmit(query: string, bus: EventBus): void;
   returnToSelf: boolean;   // re-enter this mode after agent processing?
+  /** ↑ (-1) / ↓ (+1) with no autocomplete open. Return true when the mode
+   *  used the key (e.g. to cycle a selector); otherwise it browses history.
+   *  Ctrl-P/Ctrl-N always browse history. */
+  onArrow?(delta: -1 | 1): boolean;
+  /** Text shown before the indicator in place of the backend/model info;
+   *  undefined keeps the default. */
+  promptInfo?(): string | undefined;
 }
 
 export interface TerminalSession {

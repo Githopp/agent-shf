@@ -229,8 +229,13 @@ export class AgentLoop implements AgentBackend {
     });
 
 
-    on("agent:submit", ({ query, images, readOnly }) => {
-      this.submitLegacy(query, images, readOnly).catch(() => {});
+    on("agent:submit", ({ query, images, readOnly, terminalOnly, systemPrompt }) => {
+      this.submitLegacy(query, images, {
+        readOnly,
+        terminalOnly,
+        ...(systemPrompt?.mode === "replace" ? { systemPrompt: systemPrompt.text } : {}),
+        ...(systemPrompt?.mode === "append" ? { appendSystemPrompt: systemPrompt.text } : {}),
+      }).catch(() => {});
     });
     on("agent:cancel-request", (e) => {
       this.abortController?.abort(e.silent ? "silent" : undefined);
@@ -456,9 +461,15 @@ export class AgentLoop implements AgentBackend {
     return this.runState?.options.readOnly === true;
   }
 
+  private terminalOnlyRun(): boolean {
+    return this.runState?.options.terminalOnly === true;
+  }
+
   /** In a read-only run, mutating tools are hidden; shell tools are hidden too
-   *  when no OS sandbox is available to enforce the restriction. */
+   *  when no OS sandbox is available to enforce the restriction. A
+   *  terminal-only run keeps nothing but suggest_command. */
   private readOnlyBlocked(tool: ToolDefinition): boolean {
+    if (this.terminalOnlyRun()) return tool.name !== "suggest_command";
     if (!this.readOnlyRun()) return false;
     // Child agents/workflows don't inherit this run's read-only policy yet, so
     // delegation tools would otherwise be a write escape hatch. terminal_keys
@@ -482,6 +493,19 @@ export class AgentLoop implements AgentBackend {
         : "When the user's goal requires a change, explain it and give them the exact command to run themselves.",
     ];
     return lines.join("\n");
+  }
+
+  private terminalOnlyInstructions(): string {
+    const canSuggest = !!this.findTool("suggest_command");
+    return [
+      "# Terminal-only mode",
+      "This run has no tools for reading files or running commands. Answer from the user's terminal history " +
+        "(the <shell_events> block: commands they ran and their output) and this conversation. " +
+        "If that is not enough to answer, say what is missing and which command would show it.",
+      canSuggest
+        ? "When the user should run a command, explain it and call suggest_command with it. It is placed at their shell prompt, where they can review it and press Enter."
+        : "When the user should run a command, give them the exact command to run themselves.",
+    ].join("\n");
   }
 
   // ── Extension instructions, skills & tool tracking ──────────────────
@@ -588,7 +612,11 @@ export class AgentLoop implements AgentBackend {
     return promise;
   }
 
-  private async submitLegacy(query: string, images?: ImageContent[], readOnly?: boolean): Promise<void> {
+  private async submitLegacy(
+    query: string,
+    images?: ImageContent[],
+    modeOptions: Pick<AgentRunOptions, "readOnly" | "terminalOnly" | "systemPrompt" | "appendSystemPrompt"> = {},
+  ): Promise<void> {
     const submission = ++this.legacySubmission;
     const previous = this.activeRun;
     if (previous) {
@@ -596,7 +624,7 @@ export class AgentLoop implements AgentBackend {
       await previous;
       if (submission !== this.legacySubmission || this.disposed) return;
     }
-    await this.startRun(query, { images, readOnly }, true);
+    await this.startRun(query, { images, ...modeOptions }, true);
   }
 
   private wireHistory(): AgentSnapshot["messages"] {
@@ -1069,8 +1097,11 @@ export class AgentLoop implements AgentBackend {
       }
 
       if (this.readOnlyBlocked(tool)) {
-        const content = `Read-only mode: ${name} is unavailable because this run has no write access. ` +
-          "Inspect with read-only tools, and use suggest_command for changes the user should run.";
+        const content = this.terminalOnlyRun()
+          ? `Terminal-only mode: ${name} is unavailable; this run has no tools. ` +
+            "Answer from the terminal history, and use suggest_command for a command the user should run."
+          : `Read-only mode: ${name} is unavailable because this run has no write access. ` +
+            "Inspect with read-only tools, and use suggest_command for changes the user should run.";
         if (telemetry) this.bus.emit("agent:tool-call", { tool: name, args });
         return { content, exitCode: 1, isError: true };
       }
@@ -1318,8 +1349,12 @@ export class AgentLoop implements AgentBackend {
       }
 
       const baseSystemPrompt = options.systemPrompt ?? (cachedSystemPrompt ?? (cachedSystemPrompt = this.handlers.call("system-prompt:build") as string));
-      const systemPrompt = options.readOnly
-        ? `${baseSystemPrompt}\n\n${this.readOnlyInstructions()}`
+      const modeSections = [
+        options.terminalOnly ? this.terminalOnlyInstructions() : options.readOnly ? this.readOnlyInstructions() : "",
+        options.appendSystemPrompt?.trim() ?? "",
+      ].filter(Boolean);
+      const systemPrompt = modeSections.length > 0
+        ? `${baseSystemPrompt}\n\n${modeSections.join("\n\n")}`
         : baseSystemPrompt;
       const dc = options.dynamicContext;
       const dynamicContext = (typeof dc === "function" ? dc() : dc) ?? this.handlers.call("dynamic-context:build") as string;

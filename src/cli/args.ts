@@ -14,6 +14,7 @@ Usage: agent-sh [options]
        agent-sh auth login [provider]     Store an API key for a built-in provider
        agent-sh auth logout <provider>    Remove a stored key
        agent-sh auth list                 Show configured providers
+       agent-sh exit                      Leave the agent-sh session this shell runs in
        agent-sh run <file> [--dry-run] [--resume [id]] [args...]
                                           Run a workflow file headless, with the setup it declares in \`config\`
                                           (agent-sh run <file> --help lists the file's own arguments)
@@ -60,7 +61,15 @@ Inside the shell:
   Type normally        Commands run in your real shell
   > <query>           Ask the AI agent (it decides how to help)
   > /help             Show available slash commands
+  ↑ / ↓               In an agent mode: pick a model preset (settings agentPresets);
+                      without presets, browse query history
+  Ctrl-P / Ctrl-N     In an agent mode: browse query history
+  Esc                 Leave the agent mode
   Ctrl-C              Cancel agent response (or signal shell as usual)
+  exit, Ctrl-D        Leave agent-sh (also: agent-sh exit, > /exit)
+
+Settings are read at startup: after editing ~/.agent-sh/settings.json, leave
+agent-sh and start it again. See also: man agent-sh
 `;
 
 export interface CliConfig extends AppConfig {

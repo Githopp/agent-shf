@@ -72,6 +72,8 @@ export class Shell implements InputContext {
       if (v !== undefined) env[k] = v;
     }
     env.AGENT_SH = "1";
+    // `agent-sh exit` (run inside this shell) signals this process to quit.
+    env.AGENT_SH_PID = String(process.pid);
 
     // Spawn the user's shell with their full config (aliases, plugins, PATH,
     // completions, etc.). The core injects three invisible OSC hooks:

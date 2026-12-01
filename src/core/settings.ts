@@ -44,16 +44,47 @@ export interface AgentModeConfig {
   promptIcon?: string;
   /** Status indicator shown before the icon; defaults to `●`. */
   indicator?: string;
+  /** Backend to answer this mode's queries (e.g. "ash", "claude-code", "pi"). */
+  backend?: string;
   /** Provider to select before submitting this mode's query. */
   provider?: string;
   /** Model to select before submitting this mode's query. */
   model?: string;
+  /** Label of an `agentPresets` entry this mode always uses. Pinning a
+   *  preset (or setting backend/model here) turns the ↑/↓ selector off. */
+  preset?: string;
   /**
    * Read-only mode: file-writing tools are unavailable, shell commands run in
    * an OS read-only filesystem sandbox where possible, and the agent stages
    * proposed commands at the shell prompt instead of running them.
    */
   readOnly?: boolean;
+  /**
+   * Terminal-only mode: no tools that read files or run commands. The agent
+   * answers from your recent terminal history (commands and their output)
+   * and the conversation; it can still stage a command at your prompt.
+   */
+  terminalOnly?: boolean;
+  /** Extra system-prompt text for this mode's queries. */
+  systemPrompt?: string;
+  /** File holding system-prompt text (`~` expands), read again on every
+   *  query so edits apply without a restart. Used when `systemPrompt` is unset. */
+  systemPromptFile?: string;
+  /** "append" (default) adds the text to the backend's own system prompt;
+   *  "replace" sends only this text as the system prompt. */
+  systemPromptMode?: "append" | "replace";
+}
+
+/** One entry of the ↑/↓ selector in agent modes: who answers the query. */
+export interface AgentPreset {
+  /** Name shown in the prompt, e.g. "claude opus". Must be unique. */
+  label: string;
+  /** Backend to switch to (e.g. "ash", "claude-code", "pi"). Omit to keep the active one. */
+  backend?: string;
+  /** Provider of `model` (ash/pi). Optional when the model id is unambiguous. */
+  provider?: string;
+  /** Model id, e.g. "opus" (claude-code), "qwen3.8-flash-next" (ash). */
+  model?: string;
 }
 
 /** A mode entry may be `false` to disable an inherited default (notably `>`). */
@@ -173,6 +204,12 @@ export interface Settings {
    * unless it is set to `false`.
    */
   agentModes?: Record<string, AgentModeSetting>;
+  /**
+   * Backend/model combinations to choose from with ↑/↓ in an agent mode
+   * (history moves to Ctrl-P/Ctrl-N). The choice applies on submit, lasts for
+   * the session, and is not saved.
+   */
+  agentPresets?: AgentPreset[];
 
   // ── Built-in extensions ──────────────────────────────────
   /** Names of loader-managed built-in extensions to disable
@@ -215,6 +252,7 @@ const DEFAULTS: Required<Settings> = {
   startupBanner: true,
   promptIndicator: true,
   agentModes: { ">": {} } as Record<string, AgentModeSetting>,
+  agentPresets: [],
   disabledBuiltins: [],
   disabledExtensions: [],
 };

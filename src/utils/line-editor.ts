@@ -42,7 +42,9 @@ export type LineEditAction =
   | { action: "tab" }
   | { action: "shift+tab" }
   | { action: "arrow-up" }
-  | { action: "arrow-down" };
+  | { action: "arrow-down" }
+  | { action: "history-prev" }
+  | { action: "history-next" };
 
 // ── Line editor ─────────────────────────────────────────────────
 
@@ -378,6 +380,8 @@ export class LineEditor {
     "alt+backspace": () => this.deleteWordBackward() ? { action: "changed" } : null,
     "shift+enter":   () => this.insertAt("\n"),
     "shift+tab":     () => ({ action: "shift+tab" as const }),
+    "ctrl+p":        () => ({ action: "history-prev" as const }),
+    "ctrl+n":        () => ({ action: "history-next" as const }),
   };
 
   /** Resolve a key name from the bindings table and execute it. */
@@ -394,6 +398,7 @@ export class LineEditor {
     "\x01": "ctrl+a", "\x02": "ctrl+b", "\x04": "ctrl+d",
     "\x05": "ctrl+e", "\x06": "ctrl+f", "\x0b": "ctrl+k",
     "\x15": "ctrl+u", "\x17": "ctrl+w",
+    "\x10": "ctrl+p", "\x0e": "ctrl+n",
   };
 
   private handleControl(ch: string): LineEditAction | null {

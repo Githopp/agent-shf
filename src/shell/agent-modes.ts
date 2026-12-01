@@ -1,5 +1,9 @@
-import type { EventBus } from "../core/event-bus.js";
-import type { AgentModeConfig, AgentModeSetting, Settings } from "../core/settings.js";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import type { BackendCapabilities, EventBus } from "../core/event-bus.js";
+import type { AgentModeConfig, AgentModeSetting, AgentPreset, Settings } from "../core/settings.js";
+import { palette as p } from "../utils/palette.js";
 import type { InputModeConfig } from "./host-types.js";
 
 export interface ResolvedAgentMode extends AgentModeConfig {
@@ -8,6 +12,7 @@ export interface ResolvedAgentMode extends AgentModeConfig {
   promptIcon: string;
   indicator: string;
   readOnly: boolean;
+  terminalOnly: boolean;
 }
 
 function defaultMode(trigger: string): ResolvedAgentMode {
@@ -17,6 +22,7 @@ function defaultMode(trigger: string): ResolvedAgentMode {
     promptIcon: trigger === ">" ? "❯" : trigger,
     indicator: "●",
     readOnly: false,
+    terminalOnly: false,
   };
 }
 
@@ -24,14 +30,16 @@ function resolveOne(trigger: string, raw: AgentModeSetting): ResolvedAgentMode |
   if (raw === false || raw === null) return null;
   const cfg: AgentModeConfig = raw === true ? {} : raw;
   const base = defaultMode(trigger);
+  const restricted = cfg.readOnly === true || cfg.terminalOnly === true;
   return {
     ...base,
     ...cfg,
     trigger,
     label: cfg.label ?? base.label,
     promptIcon: cfg.promptIcon ?? base.promptIcon,
-    indicator: cfg.indicator ?? (cfg.readOnly ? "○" : base.indicator),
+    indicator: cfg.indicator ?? (restricted ? "○" : base.indicator),
     readOnly: cfg.readOnly === true,
+    terminalOnly: cfg.terminalOnly === true,
   };
 }
 
@@ -65,21 +73,297 @@ export function resolveAgentModes(
   return out;
 }
 
+/** Validate `settings.agentPresets`: a unique label and something to switch to. */
+export function resolveAgentPresets(settings: Pick<Settings, "agentPresets"> = {}): AgentPreset[] {
+  const out: AgentPreset[] = [];
+  const seen = new Set<string>();
+  for (const raw of settings.agentPresets ?? []) {
+    const label = typeof raw?.label === "string" ? raw.label.trim() : "";
+    if (!label) {
+      console.warn(`[agent-sh] agentPresets: ignoring an entry without a label: ${JSON.stringify(raw)}`);
+      continue;
+    }
+    if (!raw.backend && !raw.model) {
+      console.warn(`[agent-sh] agentPresets: "${label}" needs a backend or a model`);
+      continue;
+    }
+    if (seen.has(label)) {
+      console.warn(`[agent-sh] agentPresets: duplicate label "${label}" ignored`);
+      continue;
+    }
+    seen.add(label);
+    out.push({ ...raw, label });
+  }
+  return out;
+}
+
 function modeId(trigger: string): string {
   // Preserve the historical id so extension advisors targeting "agent" keep working.
   return trigger === ">" ? "agent" : `agent-${trigger.codePointAt(0)!.toString(16)}`;
 }
 
+/** Who answers a query: a backend and/or a model. */
+interface Target {
+  label?: string;
+  backend?: string;
+  provider?: string;
+  model?: string;
+}
+
+interface ActiveBackend {
+  name: string;
+  capabilities: BackendCapabilities;
+}
+
+export interface Identity {
+  name: string;
+  model?: string;
+  provider?: string;
+}
+
+export interface AgentModeDeps {
+  /** ↑/↓ choices; see resolveAgentPresets. */
+  presets?: AgentPreset[];
+  /** Handler registry (backend:activate, backend:active). Without it modes
+   *  cannot switch backends or check what the active one enforces. */
+  call?: (name: string, ...args: unknown[]) => unknown;
+  /** How long to wait for a backend to confirm a model switch. */
+  modelSwitchTimeoutMs?: number;
+  /** The backend's last agent:info, when it was announced before registration
+   *  (the CLI activates the backend before the shell exists). */
+  initialIdentity?: Identity | null;
+}
+
+/** The pinned target of a mode, if it has one (pinned modes have no selector). */
+function pinnedTarget(mode: ResolvedAgentMode, presets: AgentPreset[]): Target | undefined {
+  if (mode.preset) {
+    const preset = presets.find((p) => p.label === mode.preset);
+    // An unknown preset name is reported at submit, so the mode stays usable.
+    return preset ?? { label: mode.preset };
+  }
+  if (mode.backend || mode.model) {
+    return { backend: mode.backend, provider: mode.provider, model: mode.model };
+  }
+  return undefined;
+}
+
+function modelMatches(identity: Identity | null, target: Target): boolean {
+  if (!identity?.model || !target.model) return false;
+  const m = identity.model;
+  const idMatches = m === target.model || m.endsWith(`/${target.model}`);
+  if (!idMatches) return false;
+  if (!target.provider) return true;
+  return identity.provider === target.provider || m === `${target.provider}/${target.model}`;
+}
+
+function expandHome(file: string): string {
+  return file === "~" || file.startsWith("~/") ? path.join(os.homedir(), file.slice(1)) : file;
+}
+
+/** The mode's system-prompt text, read fresh so a prompt file can be edited live. */
+function loadSystemPrompt(mode: ResolvedAgentMode): { text: string; mode: "append" | "replace" } | undefined {
+  const how = mode.systemPromptMode === "replace" ? "replace" : "append";
+  if (typeof mode.systemPrompt === "string" && mode.systemPrompt.trim()) {
+    return { text: mode.systemPrompt, mode: how };
+  }
+  if (mode.systemPromptFile) {
+    const text = fs.readFileSync(expandHome(mode.systemPromptFile), "utf-8");
+    if (text.trim()) return { text, mode: how };
+  }
+  return undefined;
+}
+
+/**
+ * Shared ↑/↓ choice across every mode that has no pinned target. Starts at
+ * the preset matching the active backend/model; an explicit /backend or
+ * /model (which persist) makes it re-match on the next draw.
+ */
+class PresetSelector {
+  private index = -1;
+  private matched = false;
+
+  constructor(
+    private readonly presets: AgentPreset[],
+    private readonly active: () => { backend: string | null; identity: Identity | null },
+  ) {}
+
+  get size(): number { return this.presets.length; }
+
+  current(): AgentPreset | undefined {
+    this.match();
+    return this.index >= 0 ? this.presets[this.index] : undefined;
+  }
+
+  cycle(delta: -1 | 1): boolean {
+    if (this.presets.length === 0) return false;
+    this.match();
+    const n = this.presets.length;
+    this.index = this.index === -1 ? (delta > 0 ? 0 : n - 1) : (this.index + delta + n) % n;
+    return true;
+  }
+
+  rematch(): void { this.matched = false; }
+
+  private match(): void {
+    if (this.matched) return;
+    const { backend, identity } = this.active();
+    if (!backend) return; // nothing active yet; try again on the next draw
+    this.matched = true;
+    let best = -1;
+    let bestScore = 0;
+    this.presets.forEach((preset, i) => {
+      if ((preset.backend ?? backend) !== backend) return;
+      if (preset.model && !modelMatches(identity?.name === backend ? identity : null, preset)) return;
+      const score = 1 + (preset.backend ? 1 : 0) + (preset.model ? 2 : 0);
+      if (score > bestScore) { best = i; bestScore = score; }
+    });
+    this.index = best;
+  }
+}
+
+/**
+ * Show an error the way a failed run shows one, so the shell's normal
+ * end-of-turn path (re-entering the mode) runs.
+ */
+function refuse(bus: EventBus, message: string): void {
+  bus.emit("agent:processing-start", {});
+  bus.emit("agent:error", { message });
+  bus.emit("agent:processing-done", {});
+}
+
 /** Register one input mode per configured trigger. */
-export function registerAgentModes(bus: EventBus, modes: ResolvedAgentMode[]): InputModeConfig[] {
+export function registerAgentModes(
+  bus: EventBus,
+  modes: ResolvedAgentMode[],
+  deps: AgentModeDeps = {},
+): InputModeConfig[] {
+  const presets = deps.presets ?? [];
+  const call = deps.call;
+  const switchTimeoutMs = deps.modelSwitchTimeoutMs ?? 8000;
   const registered: InputModeConfig[] = [];
 
+  let identity: Identity | null = deps.initialIdentity ?? null;
+  bus.on("agent:info", (info) => {
+    identity = { name: info.name, model: info.model, provider: info.provider };
+  });
+
+  const activeBackend = (): ActiveBackend | null =>
+    (call?.("backend:active") as ActiveBackend | null | undefined) ?? null;
+
+  const selector = new PresetSelector(presets, () => ({
+    backend: activeBackend()?.name ?? null,
+    identity,
+  }));
+  // A persisting /backend or /model is the user picking by hand; presets
+  // switch with persist:false and leave the selection alone.
+  bus.on("config:switch-backend", (e) => { if (e.persist !== false) selector.rematch(); });
+  bus.on("config:switch-model", (e) => { if (e.persist !== false) selector.rematch(); });
+
+  /** Ask the backend for a model and wait until it confirms (pi switches asynchronously). */
+  const switchModel = (target: Target): Promise<string | null> => {
+    if (!target.model) return Promise.resolve(null);
+    if (modelMatches(identity, target)) return Promise.resolve(null);
+
+    // ash's switch needs the provider; pi and claude-code resolve a bare id
+    // themselves (and pi's model list is async, so the sync pipe can't ask it).
+    let provider = target.provider ?? "";
+    if (!provider && activeBackend()?.name === "ash") {
+      const listed = bus.emitPipe("config:get-models", { models: [], active: null });
+      const hits = Array.isArray(listed?.models) ? listed.models.filter((m) => m.id === target.model) : [];
+      if (hits.length === 1) provider = hits[0]!.provider;
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (error: string | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        bus.off("agent:info", onInfo);
+        bus.off("ui:error", onError);
+        resolve(error);
+      };
+      const onInfo = (info: Identity) => { if (modelMatches(info, target)) finish(null); };
+      const onError = (e: { message: string }) => finish(e.message);
+      const timer = setTimeout(
+        () => finish(`model ${target.model} was not confirmed within ${Math.round(switchTimeoutMs / 1000)}s`),
+        switchTimeoutMs,
+      );
+      bus.on("agent:info", onInfo);
+      bus.on("ui:error", onError);
+      bus.emit("config:switch-model", { id: target.model!, provider, persist: false });
+    });
+  };
+
   for (const mode of modes) {
-    if ((mode.provider && !mode.model) || (!mode.provider && mode.model)) {
+    if (mode.provider && !mode.model) {
       bus.emit("ui:error", {
-        message: `agentModes["${mode.trigger}"]: set provider and model together (or neither).`,
+        message: `agentModes["${mode.trigger}"]: provider "${mode.provider}" has no model; set model too.`,
       });
     }
+    if (mode.preset && !presets.some((p) => p.label === mode.preset)) {
+      bus.emit("ui:error", {
+        message: `agentModes["${mode.trigger}"]: no agentPresets entry is labelled "${mode.preset}".`,
+      });
+    }
+
+    const pinned = pinnedTarget(mode, presets);
+    const target = (): Target | undefined => pinned ?? selector.current();
+
+    const submit = (query: string, b: EventBus, chosen: Target | undefined): void => {
+      const active = activeBackend();
+      const needs: string[] = [];
+      if (mode.readOnly) needs.push("read-only");
+      if (mode.terminalOnly) needs.push("terminal-only");
+
+      let systemPrompt: { text: string; mode: "append" | "replace" } | undefined;
+      try {
+        systemPrompt = loadSystemPrompt(mode);
+      } catch (err) {
+        refuse(b, `${mode.label}: cannot read systemPromptFile: ${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
+      if (systemPrompt) needs.push("a system prompt");
+
+      if (active) {
+        const caps = active.capabilities;
+        const missing = needs.filter((need) =>
+          (need === "read-only" && !caps.readOnly) ||
+          (need === "terminal-only" && !caps.terminalOnly) ||
+          (need === "a system prompt" && !caps.systemPrompt));
+        if (missing.length > 0) {
+          refuse(b,
+            `Mode "${mode.label}" needs ${missing.join(" and ")}, which backend "${active.name}" cannot enforce — ` +
+            `not sent, so it cannot run unrestricted. Pick a preset on ash or claude-code with ↑/↓, ` +
+            `or set "backend" on this mode.`);
+          return;
+        }
+      }
+
+      const run = () => b.emit("agent:submit", {
+        query,
+        ...(mode.readOnly ? { readOnly: true } : {}),
+        ...(mode.terminalOnly ? { terminalOnly: true } : {}),
+        ...(systemPrompt ? { systemPrompt } : {}),
+      });
+
+      if (!chosen?.model) {
+        run();
+        return;
+      }
+      if (!call) {
+        // No registry (tests, embedders): fire-and-forget like before.
+        if (chosen.provider) {
+          b.emit("config:switch-model", { id: chosen.model, provider: chosen.provider, persist: false });
+        }
+        run();
+        return;
+      }
+      void switchModel(chosen).then((error) => {
+        if (error) refuse(b, `${chosen.label ?? mode.label}: could not switch to ${chosen.model}: ${error}`);
+        else run();
+      });
+    };
 
     const config: InputModeConfig = {
       id: modeId(mode.trigger),
@@ -89,19 +373,43 @@ export function registerAgentModes(bus: EventBus, modes: ResolvedAgentMode[]): I
       indicator: mode.indicator,
       returnToSelf: true,
       onSubmit(query, b) {
-        if (mode.provider && mode.model) {
-          b.emit("config:switch-model", {
-            id: mode.model,
-            provider: mode.provider,
-            persist: false,
-          });
+        const chosen = target();
+        if (chosen?.label && !chosen.backend && !chosen.model) {
+          refuse(b, `${mode.label}: no agentPresets entry is labelled "${chosen.label}".`);
+          return;
         }
-        b.emit("agent:submit", {
-          query,
-          ...(mode.readOnly ? { readOnly: true } : {}),
-        });
+        const active = activeBackend();
+        if (!chosen?.backend || !call || active?.name === chosen.backend) {
+          submit(query, b, chosen);
+          return;
+        }
+        const known = call("backend:names");
+        if (Array.isArray(known) && !known.includes(chosen.backend)) {
+          refuse(b,
+            `${chosen.label ?? mode.label}: backend "${chosen.backend}" is not installed ` +
+            `(available: ${known.join(", ") || "none"}).`);
+          return;
+        }
+        b.emit("ui:info", { message: `→ ${chosen.label ?? chosen.backend}` });
+        void Promise.resolve(call("backend:activate", chosen.backend, { persist: false }))
+          .then((ok) => {
+            if (ok) submit(query, b, chosen);
+            else refuse(b, `${chosen.label ?? mode.label}: backend "${chosen.backend}" is not available.`);
+          }, (err: unknown) => {
+            refuse(b, `${chosen.label ?? mode.label}: ${err instanceof Error ? err.message : String(err)}`);
+          });
       },
     };
+
+    if (!pinned && presets.length > 0) {
+      config.onArrow = (delta) => selector.cycle(delta);
+      config.promptInfo = () => {
+        const preset = selector.current();
+        return preset ? `${p.accent}${preset.label}${p.reset}${p.dim} ↕${p.reset}` : undefined;
+      };
+    } else if (pinned?.label) {
+      config.promptInfo = () => `${p.dim}${pinned.label}${p.reset}`;
+    }
 
     bus.emit("input-mode:register", config);
     registered.push(config);

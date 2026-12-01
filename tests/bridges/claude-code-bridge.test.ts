@@ -79,7 +79,7 @@ test("agent:submit calls query() with the user prompt and standard options", asy
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.prompt, "do the thing");
   const opts = calls[0]!.options as { allowedTools: string[]; permissionMode: string; includePartialMessages: boolean };
-  assert.deepEqual(opts.allowedTools, ["Read", "Edit", "Write", "Bash", "Glob", "Grep"]);
+  assert.deepEqual(opts.allowedTools, ["Read", "Edit", "Write", "Bash", "Glob", "Grep", "mcp__agent-sh__suggest_command"]);
   assert.equal(opts.permissionMode, "acceptEdits");
   assert.equal(opts.includePartialMessages, true);
 });
@@ -253,4 +253,96 @@ test("iterator end fires agent:response-done with accumulated text", async () =>
   assert.equal(dones.length, 1);
   assert.equal(dones[0]!.response, "hi there");
   assert.equal(procDones.length, 1);
+});
+
+// ── Agent-mode restrictions ─────────────────────────────────────────
+
+type HookResult = { hookSpecificOutput?: { permissionDecision?: string; updatedInput?: Record<string, unknown> } };
+type RestrictedOptions = {
+  tools: string[];
+  allowedTools: string[];
+  permissionMode: string;
+  settingSources: string[];
+  strictMcpConfig: boolean;
+  systemPrompt: string | { append: string };
+  hooks: { PreToolUse: Array<{ hooks: Array<(input: unknown) => Promise<HookResult>> }> };
+};
+
+async function submitAndGetOptions(bus: LoadedBridge["bus"], payload: Record<string, unknown>): Promise<RestrictedOptions> {
+  bus.emit("agent:submit", payload as never);
+  await flush();
+  const calls = stubModule.__queryCalls();
+  stubModule.__endQuery();
+  await flush();
+  return calls.at(-1)!.options as unknown as RestrictedOptions;
+}
+
+test("claude-code declares the restrictions it enforces", async () => {
+  const { core } = await loadBridge();
+  const active = core.handlers.call("backend:active") as { name: string; capabilities: Record<string, boolean> };
+  assert.deepEqual(active, {
+    name: "claude-code",
+    capabilities: { readOnly: true, terminalOnly: true, systemPrompt: true },
+  });
+});
+
+test("a read-only run keeps only read tools and runs Bash through the host's sandbox argv", async () => {
+  const { core, bus } = await loadBridge();
+  core.handlers.define("sandbox:read-only-argv", (cmd: string) => ["bwrap", "--ro-bind", "/", "/", "--", "bash", "-c", cmd]);
+  const opts = await submitAndGetOptions(bus, { query: "inspect", readOnly: true });
+
+  assert.deepEqual(opts.tools, ["Read", "Glob", "Grep", "Bash"]);
+  assert.equal(opts.permissionMode, "dontAsk");
+  assert.deepEqual(opts.settingSources, []);
+  assert.equal(opts.strictMcpConfig, true);
+
+  const guard = opts.hooks.PreToolUse[0]!.hooks[0]!;
+  const bash = await guard({ tool_name: "Bash", tool_input: { command: "touch x; echo 'hi'" } });
+  assert.equal(bash.hookSpecificOutput?.permissionDecision, "allow");
+  assert.equal(bash.hookSpecificOutput?.updatedInput?.command, `bwrap --ro-bind / / -- bash -c 'touch x; echo '\\''hi'\\'''`);
+
+  for (const name of ["Write", "Edit", "NotebookEdit", "WebFetch", "Task", "mcp__other__tool"]) {
+    const out = await guard({ tool_name: name, tool_input: {} });
+    assert.equal(out.hookSpecificOutput?.permissionDecision, "deny", `${name} must be denied`);
+  }
+  const read = await guard({ tool_name: "Read", tool_input: { file_path: "/etc/hosts" } });
+  assert.equal(read.hookSpecificOutput?.permissionDecision, "allow");
+});
+
+test("without a sandbox a read-only run has no Bash at all", async () => {
+  const { core, bus } = await loadBridge();
+  core.handlers.define("sandbox:read-only-argv", () => null);
+  const opts = await submitAndGetOptions(bus, { query: "inspect", readOnly: true });
+  assert.deepEqual(opts.tools, ["Read", "Glob", "Grep"]);
+  const out = await opts.hooks.PreToolUse[0]!.hooks[0]!({ tool_name: "Bash", tool_input: { command: "ls" } });
+  assert.equal(out.hookSpecificOutput?.permissionDecision, "deny");
+});
+
+test("a terminal-only run has no built-in tools, only suggest_command", async () => {
+  const { bus } = await loadBridge();
+  const opts = await submitAndGetOptions(bus, { query: "why did that fail", terminalOnly: true });
+  assert.deepEqual(opts.tools, []);
+  assert.deepEqual(opts.allowedTools, ["mcp__agent-sh__suggest_command"]);
+  assert.match((opts.systemPrompt as { append: string }).append, /Terminal-only mode/);
+});
+
+test("mode system prompts append to, or replace, Claude Code's", async () => {
+  const { bus } = await loadBridge();
+  const appended = await submitAndGetOptions(bus, { query: "q", systemPrompt: { text: "Explain every flag.", mode: "append" } });
+  assert.match((appended.systemPrompt as { append: string }).append, /Explain every flag\./);
+  const replaced = await submitAndGetOptions(bus, { query: "q", systemPrompt: { text: "Only this.", mode: "replace" } });
+  assert.equal(replaced.systemPrompt, "Only this.");
+});
+
+test("config:switch-model sets the model for the next query and announces it", async () => {
+  const { bus } = await loadBridge();
+  const infos = collect<{ name: string; model?: string }>(bus, "agent:info");
+  bus.emit("config:switch-model", { id: "opus", provider: "", persist: false });
+  assert.deepEqual(infos.at(-1), { name: "claude-code", version: "1.0", model: "opus" });
+  const opts = await submitAndGetOptions(bus, { query: "q" }) as unknown as { model?: string };
+  assert.equal(opts.model, "opus");
+
+  const errors = collect<{ message: string }>(bus, "ui:error");
+  bus.emit("config:switch-model", { id: "qwen", provider: "strata" });
+  assert.match(errors[0]!.message, /cannot use strata models/);
 });

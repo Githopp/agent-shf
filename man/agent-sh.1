@@ -1,0 +1,159 @@
+.TH AGENT-SH 1 "December 2026" "agent-sh" "User Commands"
+.SH NAME
+agent-sh \- a shell with an AI agent one keystroke away
+.SH SYNOPSIS
+.B agent-sh
+[\fIoptions\fR]
+.br
+.B agent-sh exit
+.br
+.B agent-sh
+\fBinit\fR | \fBinstall\fR \fIname\fR | \fBuninstall\fR \fIname\fR | \fBlist\fR | \fBauth\fR ...
+.br
+.B agent-sh \-p
+\fIprompt\fR
+.SH DESCRIPTION
+.B agent-sh
+runs your normal shell (bash, zsh or fish) in a pseudo-terminal.
+Commands, aliases, vim and tmux behave as usual.
+Typing a trigger character at the start of an empty line, \fB>\fR by default,
+opens an agent prompt instead.
+The agent sees your working directory and your recent commands with their output.
+.PP
+Which agent answers is the \fIbackend\fR: \fBash\fR (built in, any OpenAI-compatible
+API), or a bridge to \fBclaude-code\fR, \fBpi\fR or \fBopencode\fR.
+.SH KEYS
+At an empty shell prompt:
+.TP
+.B >
+Enter the agent prompt. Other characters can be configured as further modes
+(see \fBagentModes\fR).
+.PP
+In an agent prompt:
+.TP
+.B Enter
+Send the query.
+.TP
+.B Up / Down
+Choose the agent preset (backend and model) that answers, when
+\fBagentPresets\fR is set. The prompt shows the choice, marked \fB\(va\fR.
+Without presets, browse the query history.
+.TP
+.B Ctrl-P / Ctrl-N
+Browse the query history.
+.TP
+.B Tab
+Accept a completion (slash commands, \fB@\fRfile).
+.TP
+.B Esc
+Leave the agent prompt.
+.TP
+.B Ctrl-C
+Cancel a running answer.
+.TP
+.BI / command
+Run a slash command, e.g. \fB/help\fR, \fB/model\fR, \fB/backend\fR, \fB/exit\fR.
+.SH LEAVING AND RESTARTING
+Type \fBexit\fR or press \fBCtrl-D\fR at the shell prompt, run \fBagent-sh exit\fR,
+or send \fB/exit\fR from an agent prompt.
+.PP
+Settings are read once, at startup.
+After editing \fI~/.agent-sh/settings.json\fR, leave agent-sh and start it again.
+Starting \fBagent-sh\fR inside a running session is refused (nested sessions are not supported).
+.SH OPTIONS
+.TP
+.BI \-\-backend " name"
+Backend for this session (e.g. \fBash\fR, \fBclaude-code\fR, \fBpi\fR).
+.TP
+.BI \-\-provider " name"
+Provider from settings.json.
+.TP
+.BI \-\-model " name"
+Model to start with.
+.TP
+.BI \-\-shell " path"
+Shell to run (default: the shell that launched agent-sh, else \fB$SHELL\fR).
+.TP
+.BR \-p ", " \-\-print " \fIprompt\fR"
+Answer one prompt without the shell and exit. Piped stdin is appended.
+.TP
+.BR \-e ", " \-\-extensions " \fIlist\fR"
+Extra extensions to load.
+.TP
+.BR \-h ", " \-\-help
+Show help.
+.SH MODES AND PRESETS
+Two settings in \fI~/.agent-sh/settings.json\fR shape the agent prompt.
+.PP
+\fBagentPresets\fR is the list Up/Down chooses from: \fIwho\fR answers.
+Each entry has a \fBlabel\fR and a \fBbackend\fR, \fBmodel\fR, or both
+(\fBprovider\fR when a model id is ambiguous on ash).
+The choice applies when you send a query, lasts for the session, and is not saved.
+.PP
+\fBagentModes\fR maps a trigger character to \fIhow\fR the agent answers:
+.TP
+.B readOnly
+No file writes. Shell commands run inside a bubblewrap read-only sandbox
+(none at all without bubblewrap). Commands that would change something are
+staged at your prompt for you to review and run.
+.TP
+.B terminalOnly
+No tools at all: the answer comes from your terminal history and the conversation.
+A command can still be staged at your prompt.
+.TP
+.BR systemPrompt ", " systemPromptFile
+Extra instructions for this mode. A file is read again on every query.
+\fBsystemPromptMode\fR: \fBappend\fR (default) or \fBreplace\fR.
+.TP
+.BR preset ", " backend ", " model
+Pin this mode to one preset (by label) or backend/model; Up/Down then browses history.
+.PP
+A mode with \fBreadOnly\fR, \fBterminalOnly\fR or a system prompt only runs on a
+backend that enforces it (ash and claude-code do; pi and opencode do not).
+On any other backend the query is refused, never run unrestricted.
+.PP
+Avoid triggers you type at the start of commands: \fB.\fR (source in bash),
+\fB,\fR (the Nix \fIcomma\fR tool), \fB!\fR (bash history).
+\fB? # " \(aq\fR are safe in bash, zsh and fish.
+.SH EXAMPLE
+.nf
+{
+  "agentPresets": [
+    { "label": "claude opus", "backend": "claude-code", "model": "opus" },
+    { "label": "strata qwen", "backend": "ash",
+      "provider": "strata", "model": "qwen3.8-flash-next" },
+    { "label": "pi deepseek", "backend": "pi", "model": "deepseek-chat" }
+  ],
+  "agentModes": {
+    "?": { "label": "man", "readOnly": true,
+           "systemPrompt": "Stage one command with suggest_command, then explain each flag in one line." },
+    "#": { "label": "terminal", "terminalOnly": true }
+  }
+}
+.fi
+.SH FILES
+.TP
+.I ~/.agent-sh/settings.json
+Settings (\fBAGENT_SH_HOME\fR moves the whole directory).
+.TP
+.I ~/.agent-sh/extensions/
+Extensions loaded at startup, e.g. \fIclaude-code-bridge\fR, \fIpi-bridge\fR.
+.TP
+.I ~/.agent-sh/keys.json
+API keys stored by \fBagent-sh auth login\fR.
+.TP
+.I ~/.agent-sh/AGENTS.md
+Your instructions for the agent.
+.SH ENVIRONMENT
+.TP
+.B AGENT_SH
+Set to 1 inside an agent-sh session.
+.TP
+.B AGENT_SH_PID
+Process id of that session (used by \fBagent-sh exit\fR).
+.TP
+.B AGENT_SH_HOME
+Configuration directory instead of \fI~/.agent-sh\fR.
+.SH SEE ALSO
+Full documentation: \fIdocs/usage.md\fR in the agent-sh package,
+or https://github.com/guanyilun/agent-sh

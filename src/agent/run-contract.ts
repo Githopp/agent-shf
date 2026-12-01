@@ -65,6 +65,11 @@ export interface AgentRunOptions {
   /** Read-only run: hide/refuse file-mutating tools, and run shell commands in an OS
    *  read-only filesystem sandbox where one is available. */
   readOnly?: boolean;
+  /** Terminal-only run: every tool except suggest_command is hidden and refused, so the
+   *  answer comes from the shell events and conversation alone. */
+  terminalOnly?: boolean;
+  /** Text added to the end of the system prompt for this run (systemPrompt still replaces). */
+  appendSystemPrompt?: string;
 }
 
 /** Named handler agent:run accepts this single object.

@@ -80,7 +80,10 @@ agent-sh list                   # show extensions discovered from ~/.agent-sh/ex
 agent-sh auth login [provider]  # store an API key; provider list is discovered from built-ins, settings.json, and any extension that calls ctx.agent.providers.register
 agent-sh auth logout <provider> # remove a stored key
 agent-sh auth list              # show configured providers and their key source ("(no auth required)" for local-daemon providers registered with noAuth: true)
+agent-sh exit                   # from inside a session: leave it (same as typing exit or Ctrl-D)
 ```
+
+`man agent-sh` summarizes keys, modes and presets (Nix and global npm installs).
 
 Keys stored via `auth` live in `~/.agent-sh/keys.json` (chmod 0600). Resolution order when launching is `settings.json` → `keys.json` → env var, so explicit configuration always wins over the auth store.
 
@@ -298,38 +301,91 @@ If neither level declares a `contextWindow`, agent-sh falls back to a conservati
 
 Switching mid-conversation preserves your conversation state — only the LLM endpoint changes.
 
-### Agent modes: different triggers, different models
+### Agent modes and presets
 
-The default `>` mode uses the current model. Add more activation characters in
-`settings.json`, each with its own provider/model and optional read-only mode:
+Two settings shape the agent prompt. **`agentPresets`** is *who* answers:
+a list you cycle with ↑/↓ inside any agent mode. **`agentModes`** is *how* it
+answers: each trigger character can be read-only, terminal-only, or carry its
+own system prompt.
 
 ```json
 {
+  "agentPresets": [
+    { "label": "claude opus", "backend": "claude-code", "model": "opus" },
+    { "label": "strata qwen", "backend": "ash", "provider": "strata", "model": "qwen3.8-flash-next" },
+    { "label": "pi deepseek", "backend": "pi", "model": "deepseek-chat" }
+  ],
   "agentModes": {
-    ">": {},
-    "\"": { "provider": "zai-coding-plan", "model": "glm-4.7" },
-    "'": { "provider": "deepseek", "model": "deepseek-v4-flash" },
-    "?": { "provider": "deepseek", "model": "deepseek-v4-flash", "readOnly": true }
+    "?": {
+      "label": "man",
+      "readOnly": true,
+      "systemPrompt": "The user wants a command. Stage exactly one with suggest_command, then explain each flag in one short line."
+    },
+    "#": { "label": "terminal", "terminalOnly": true },
+    "\"": { "label": "tutor", "systemPromptFile": "~/.agent-sh/prompts/tutor.md", "systemPromptMode": "replace" }
   }
 }
 ```
 
-With that file, `" explain this` uses GLM, `' why is CI red` uses DeepSeek,
-and `? why did the service fail` runs read-only. To make the default prompt
-read-only instead of adding `?`, use `">": { "readOnly": true }`. `>` remains available unless
-you disable it with `">": false`; an omitted `agentModes` is exactly the old
-single `>` mode. Modes without `provider`/`model` keep the currently active
-model, so include both if you want a trigger to switch back.
+Settings are read once, at startup. After editing `settings.json`, leave
+agent-sh (`exit`, Ctrl-D, `agent-sh exit` or `> /exit`) and start it again.
 
-Model selection for a trigger is session-only: it does not overwrite
-`defaultProvider` or the provider's `defaultModel` (unlike `/model`). The
-conversation itself is shared across modes.
+#### Presets: ↑/↓ picks the backend and model
+
+With `agentPresets` set, ↑/↓ in an agent prompt cycles the list and the prompt
+shows the pick (`claude opus ↕ ● ❯`). Query history moves to **Ctrl-P/Ctrl-N**;
+without presets, ↑/↓ browse history as before. The selection starts at the
+preset that matches the running backend/model, is shared by every mode that
+isn't pinned, and applies when you send a query: agent-sh switches backend
+and/or model first, then submits. It lasts for the session and is never
+written to `settings.json` (a `/backend` or `/model` command still saves, and
+re-syncs the selector).
+
+Each preset needs a `label` and a `backend`, `model`, or both. `provider`
+is only needed when a model id exists on more than one ash provider; pi and
+claude-code resolve a bare id themselves. For claude-code, `model` takes the
+CLI's aliases (`opus`, `sonnet`, `haiku`) or a full model id.
+
+Switching backends starts a fresh conversation on ash and pi; claude-code
+resumes its own session. Within a backend, switching models keeps the
+conversation. A model switch the backend rejects (unknown id, timeout)
+refuses the query rather than answering with the previous model.
+
+#### Mode options
+
+| Option | Effect |
+|---|---|
+| `readOnly` | No file writes; shell commands run in a bubblewrap read-only sandbox (details below). |
+| `terminalOnly` | No tools at all: the answer comes from your terminal history (`<shell_events>`, recent commands with their output) and the conversation. `suggest_command` stays available. |
+| `systemPrompt` | Extra instructions for this mode. |
+| `systemPromptFile` | Same, from a file (`~` expands), read again on every query so you can edit it between questions. Used when `systemPrompt` is unset. |
+| `systemPromptMode` | `"append"` (default): added to the backend's system prompt. `"replace"`: only your text (plus the read-only/terminal-only rules, if set). |
+| `preset` | Pin the mode to one `agentPresets` label; ↑/↓ then browse history in it. |
+| `backend`, `provider`, `model` | Pin the mode to a backend and/or model directly. |
+| `label`, `promptIcon`, `indicator` | Prompt cosmetics; default `agent <trigger>`, the trigger itself, and `●` (`○` for read-only/terminal-only). |
+
+`readOnly`, `terminalOnly` and system prompts need a backend that enforces
+them:
+
+| Backend | readOnly | terminalOnly | systemPrompt |
+|---|---|---|---|
+| ash | ✓ | ✓ | ✓ |
+| claude-code | ✓ | ✓ | ✓ |
+| pi, opencode | — | — | — |
+
+On a backend that cannot enforce what a mode asks for, the query is
+**refused** with an error naming the gap, never run unrestricted. Pick a
+preset on ash or claude-code with ↑/↓, or pin the mode with `backend`.
 
 `readOnly: true` gives the run no write access:
 
-- `write_file` and `edit_file` are not offered. The agent inspects with
-  `read_file`, `grep`, `glob`, `ls`, and — when an OS sandbox is available —
-  shell commands.
+- **ash**: `write_file` and `edit_file` are not offered. The agent inspects with
+  `read_file`, `grep`, `glob`, `ls`, and shell commands when an OS sandbox is
+  available.
+- **claude-code**: only `Read`, `Glob`, `Grep` and `Bash` exist; every tool call
+  passes a guard that rewrites Bash into the sandbox and denies anything else.
+  The run loads no user/project settings, plugins or MCP servers, so nothing
+  can add a tool behind that list.
 - On Linux, shell commands run under **bubblewrap** with the host filesystem
   mounted read-only and a private `/tmp`. The Nix package puts `bubblewrap` on
   PATH; for npm installs, install it yourself (`bubblewrap` / `bwrap`) and make
@@ -339,9 +395,13 @@ conversation itself is shared across modes.
   service, edit a config, install a package), it explains and stages one shell
   command at your prompt. Review it and press Enter to run it yourself.
 
-The optional `promptIcon`, `indicator`, and `label` fields customize the mode's
-prompt; they default to the trigger character, `●` (`○` for read-only), and
-`agent <trigger>`.
+#### Choosing trigger characters
+
+A trigger fires only as the first character of an empty line, so it only
+costs you commands that start with it. `?`, `#`, `"` and `'` are safe in bash,
+zsh and fish (agent-sh clears the shell's copy of the keystroke when it
+enters the mode). Avoid `.` (`. file` sources in bash), `,` (the Nix `comma`
+tool) and `!` (bash history expansion).
 
 ### CLI Flags
 
@@ -380,7 +440,8 @@ prompt; they default to the trigger character, `●` (`○` for read-only), and
 | `diagnose` | `false` | Enable the `diagnose` tool — lets the agent evaluate JS expressions against its own runtime state (introspection; agent already has bash, so this is convenience, not new capability) |
 | `startupBanner` | `true` | Show the startup banner (backend / model / extensions / skills) on launch |
 | `promptIndicator` | `true` | Show a subtle agent-sh indicator in the shell prompt |
-| `agentModes` | `{ ">": {} }` | Activation characters mapped to per-mode provider/model and `readOnly`; see [Agent modes](#agent-modes-different-triggers-different-models). |
+| `agentModes` | `{ ">": {} }` | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt) and optionally a pinned preset/backend/model; see [Agent modes and presets](#agent-modes-and-presets). |
+| `agentPresets` | `[]` | Backend/model choices cycled with ↑/↓ in agent modes (history moves to Ctrl-P/Ctrl-N); see [Agent modes and presets](#agent-modes-and-presets). |
 | `toolMode` | `"api"` | How tools are presented to the LLM. `"api"` sends all tool schemas. `"deferred"` bundles extension tools behind a `use_extension(name, args)` meta-tool (saves prompt tokens, loses schema fidelity). `"deferred-lookup"` keeps extension schemas dormant until the model calls `load_tool(names[])` — loaded tools then become first-class on the next turn with full schemas. `"inline"` describes tools as text. |
 | `disabledExtensions` | `[]` | Names of user extensions in `~/.agent-sh/extensions/` to skip when auto-discovering. Match by basename without extension for files (`"peer-mesh"` matches `peer-mesh.ts`) or by directory name for dir-style extensions (`"superash"` matches `superash/index.ts`). Avoids having to rename files to `.disabled`. |
 | `disabledBuiltins` | `[]` | Names of loader-managed built-in extensions to disable (`slash-commands`, `file-autocomplete`, `codex-provider`). Note: `rolling-history` is dormant stock — no backend activates it, so it can't be "disabled" (or enabled) via settings |
@@ -418,5 +479,6 @@ This means you can run a failing command, then type `> fix this` and the agent k
 | `/context` | Show context budget usage (active tokens vs. budget) |
 | `/history [on\|off\|status]` | Only with an active `rolling-history` strategy: pause/resume cross-session history writes for this session (no cache invalidation). Stock, the command isn't registered |
 | `/reload` | Reload user extensions from `~/.agent-sh/extensions/` |
+| `/exit`, `/quit` | Leave agent-sh (same as typing `exit` at the shell prompt) |
 
 See [Context Management](context-management.md) for how `/compact` and `/context` work, and [Extensions: Custom Agent Backends](extensions.md#custom-agent-backends) for `/backend`.

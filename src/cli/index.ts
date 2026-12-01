@@ -10,7 +10,7 @@ import { clearOpost } from "../utils/tty.js";
 import { parseArgs } from "./args.js";
 import { resolveShellPath } from "./shell-detect.js";
 import { captureShellEnvAsync, mergeShellEnv } from "./shell-env.js";
-import { registerAgentModes, resolveAgentModes } from "../shell/agent-modes.js";
+import { registerAgentModes, resolveAgentModes, resolveAgentPresets } from "../shell/agent-modes.js";
 import { activateCommandSuggest } from "../extensions/command-suggest.js";
 import { loadAllExtensions, requireBackends } from "./boot.js";
 import { runHeadless } from "./headless.js";
@@ -45,6 +45,8 @@ async function main(): Promise<void> {
   // Headless runs spawn no shell, so they're safe inside an agent-sh session.
   if (process.env.AGENT_SH && !headless) {
     console.error("agent-sh: already running inside an agent-sh session (nested sessions are not supported).");
+    console.error("  Leave it with `exit`, Ctrl-D or `agent-sh exit`, then start agent-sh again");
+    console.error("  (that is also how changed settings.json, e.g. new agentModes, take effect).");
     process.exit(1);
   }
 
@@ -149,8 +151,9 @@ async function main(): Promise<void> {
   // Load before spawning the shell so PS1 lands below the banner.
   const settings = getSettings();
   const agentModes = resolveAgentModes(settings);
+  const agentPresets = resolveAgentPresets(settings);
   await loadAllExtensions(extCtx, config.extensions);
-  if (agentModes.some((mode) => mode.readOnly)) activateCommandSuggest(extCtx);
+  if (agentModes.some((mode) => mode.readOnly || mode.terminalOnly)) activateCommandSuggest(extCtx);
   const backendNames = requireBackends(core, config.backend);
 
   if (settings.startupBanner !== false) {
@@ -177,7 +180,8 @@ async function main(): Promise<void> {
     }
 
     const triggers = agentModes.map((mode) => mode.trigger).join(" ") || ">";
-    const hint = `${p.muted}Type ${p.warning}${triggers}${p.muted} to ask AI · ${p.warning}>/help${p.muted} for commands${p.reset}`;
+    const presetHint = agentPresets.length > 0 ? ` · ${p.warning}↑↓${p.muted} picks the model` : "";
+    const hint = `${p.muted}Type ${p.warning}${triggers}${p.muted} to ask AI${presetHint} · ${p.warning}>/help${p.muted} for commands · ${p.warning}exit${p.muted} leaves${p.reset}`;
     const borderLine = `${p.muted}${"─".repeat(bannerW)}${p.reset}`;
 
     process.stdout.write(
@@ -211,7 +215,11 @@ async function main(): Promise<void> {
   });
   bus.off("ui:error", bootUiError);
 
-  registerAgentModes(bus, agentModes);
+  registerAgentModes(bus, agentModes, {
+    presets: agentPresets,
+    call: extCtx.call,
+    initialIdentity: agentInfo,
+  });
 
   // ── Terminal lifecycle ────────────────────────────────────────
   process.on("SIGTERM", cleanup);

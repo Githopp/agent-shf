@@ -50,6 +50,14 @@ export default function activate(ctx: ExtensionContext): void {
     },
   });
 
+  for (const name of ["/exit", "/quit"]) {
+    register({
+      name,
+      description: "Leave agent-sh (same as typing exit at the shell prompt)",
+      handler: () => { ctx.quit(); },
+    });
+  }
+
   register({
     name: "/model",
     description: "Cycle to next model, or switch to a specific one",
