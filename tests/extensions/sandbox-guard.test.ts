@@ -86,7 +86,8 @@ test("the Seatbelt profile allows writes only where the policy says, and hides h
   assert.match(p, /\(deny file-read\* file-write\* \(subpath "\/data\/private"\)\)$/);
 });
 
-test("the Landlock plan allows writes where the policy says and reads everywhere except hidden paths", () => {
+// landlock.py is a Python helper; like the other Python-backed tests, skip without python3.
+test("the Landlock plan allows writes where the policy says and reads everywhere except hidden paths", { skip: spawnSync("python3", ["--version"]).status !== 0 }, () => {
   const root = mkdtempSync(join(tmpdir(), "sbx-landlock-"));
   try {
     for (const d of ["a/b", "a/private", "work", "home/extensions", "home/workflow-runs"]) mkdirSync(join(root, d), { recursive: true });
