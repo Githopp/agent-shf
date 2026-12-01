@@ -11,10 +11,8 @@
 # at load time because node_modules ships complete).
 #
 # The bundle's package-lock.json is STANDALONE (not part of the repo
-# workspace) — regenerate after dependency changes with:
-#   T=$(mktemp -d) && cp package.json $T/ && \
-#   (cd $T && npm install --package-lock-only --no-audit --no-fund) && \
-#   mv $T/package-lock.json ./
+# workspace). nix/update-bridges.sh moves it to the newest pi release,
+# rewrites npmDepsHash below and test-builds the result.
 buildNpmPackage {
   pname = "agent-sh-pi-bridge";
   version =
@@ -24,9 +22,9 @@ buildNpmPackage {
   # procedure above keeps this subtree lock-only-visible to this build.
   src = src + "/examples/extensions/pi-bridge";
 
-  # Computed from the standalone package-lock.json; regenerate after
-  # dependency changes (nix build reports the expected hash on mismatch).
-  npmDepsHash = "sha256-WvQMxPyuDsKO3197oRC8rvWM8dDjUhc/ZuPRVRHkM/U=";
+  # Computed from the standalone package-lock.json; nix/update-bridges.sh
+  # rewrites it (nix build reports the expected hash on mismatch).
+  npmDepsHash = "sha256-vbTu2OByMXzMZ9N7NT79Ws03gneC2NhVy9Jpu/DvZ+k=";
 
   nodejs = nodejs_22;
 

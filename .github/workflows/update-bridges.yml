@@ -1,0 +1,74 @@
+name: Update bridges
+
+# Keeps the Nix-built bridges on the newest SDK releases: runs
+# nix/update-bridges.sh daily and, when the builds, the export checks and the
+# bridge tests pass, commits the new locks and hashes straight to main. A Nix
+# host then gets them with `nix flake update agent-shf` and a rebuild.
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-bridges
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Move bridge locks to the newest SDKs
+        run: UPDATE_BRIDGES_SUMMARY="$RUNNER_TEMP/bridge-summary.txt" nix/update-bridges.sh
+
+      - name: Anything changed?
+        id: diff
+        run: |
+          if git diff --quiet -- nix examples/extensions; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.diff.outputs.changed == 'true'
+        with:
+          node-version: 22
+
+      - name: Bridge tests
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          npm install --no-audit --no-fund
+          rm -rf node_modules/agent-sh examples/extensions/*/node_modules/agent-sh
+          ln -s .. node_modules/agent-sh
+          npm run build
+          node --import tsx --test --test-force-exit tests/bridges/*.test.ts tests/cli/bridges.test.ts
+
+      - name: Commit to main
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Only the bridge files: the root npm install above may touch the root lock.
+          git add nix/*-bridge.nix examples/extensions/*-bridge/package.json examples/extensions/*-bridge/package-lock.json
+          {
+            echo "bridges: update SDKs to the newest releases"
+            echo
+            if [ -s "$RUNNER_TEMP/bridge-summary.txt" ]; then
+              cat "$RUNNER_TEMP/bridge-summary.txt"
+            else
+              echo "Dependency refresh within the existing ranges."
+            fi
+          } > "$RUNNER_TEMP/commit-msg.txt"
+          git commit -F "$RUNNER_TEMP/commit-msg.txt"
+          git push origin HEAD:main

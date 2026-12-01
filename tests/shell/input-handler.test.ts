@@ -241,3 +241,72 @@ test("the prompt shows the mode's promptInfo in place of the backend info", () =
   assert.match(drawn, /claude opus ↕/);
   assert.doesNotMatch(drawn, /ash \(m1\)/);
 });
+
+/** A /pick command whose argument has three choices, "b" being current. */
+function withPickChoices(h: Harness): void {
+  h.bus.onPipe("autocomplete:request", (p) => {
+    if (p.command !== "/pick") return p;
+    const partial = p.commandArgs ?? "";
+    const items = ["a", "b", "c"]
+      .filter((v) => v.includes(partial))
+      .map((v) => ({ name: `/pick ${v}`, description: "", active: v === "b" }));
+    return { ...p, items: [...p.items, ...items] };
+  });
+}
+
+test("a bare command with choices opens them as a menu on the current one; enter runs the pick", () => {
+  const h = makeHarness();
+  withPickChoices(h);
+  h.handler.handleInput(">");
+  h.handler.handleInput("/pick");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [], "the menu opens instead of running");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [{ name: "/pick", args: "b" }]);
+});
+
+test("arrows move through the command menu", () => {
+  const h = makeHarness();
+  withPickChoices(h);
+  h.handler.handleInput(">");
+  h.handler.handleInput("/pick");
+  h.handler.handleInput("\r");
+  h.handler.handleInput("\x1b[B");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [{ name: "/pick", args: "c" }]);
+});
+
+test("typing filters the command menu", () => {
+  const h = makeHarness();
+  withPickChoices(h);
+  h.handler.handleInput(">");
+  h.handler.handleInput("/pick");
+  h.handler.handleInput("\r");
+  h.handler.handleInput("a");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [{ name: "/pick", args: "a" }]);
+});
+
+test("esc closes the command menu without running anything", async () => {
+  const h = makeHarness();
+  withPickChoices(h);
+  h.handler.handleInput(">");
+  h.handler.handleInput("/pick");
+  h.handler.handleInput("\r");
+  h.handler.handleInput("\x1b");
+  await new Promise((r) => setTimeout(r, 80)); // lone ESC resolves after the escape timeout
+  assert.deepEqual(h.commands, []);
+  // The menu's "/pick " is gone: typing starts a fresh query.
+  h.handler.handleInput("hello");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["hello"]);
+});
+
+test("a bare command without choices still runs at once", () => {
+  const h = makeHarness();
+  withPickChoices(h);
+  h.handler.handleInput(">");
+  h.handler.handleInput("/help");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [{ name: "/help", args: "" }]);
+});

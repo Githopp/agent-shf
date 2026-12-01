@@ -196,6 +196,12 @@ export default function activate(ctx: ExtensionContext): void {
       return;
     }
     ctx.bus.emit("ui:info", { message: `history: unknown arg "${arg}" (use on / off / status)` });
+  }, {
+    options: () => [
+      { value: "on", description: "summarize new turns", active: enabled },
+      { value: "off", description: "stop summarizing new turns", active: !enabled },
+      { value: "status", description: "show whether writes are on" },
+    ],
   });
 
   if (prefetchEntries > 0) {

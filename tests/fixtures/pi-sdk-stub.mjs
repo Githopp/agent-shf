@@ -97,6 +97,8 @@ export class SessionManager {
   }
 }
 
+export const VERSION = "0.0.0-stub";
+
 export function getAgentDir() {
   return "/nonexistent/pi-stub-agent";
 }

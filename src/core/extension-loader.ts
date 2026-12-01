@@ -204,7 +204,7 @@ function createScope(ctx: ExtensionContext, legacyTeardown: boolean): { scoped: 
       if (typeof release === "function") return track(release as Cleanup);
     },
     advise: trackUnsub((...args) => ctx.advise(...args)),
-    registerCommand: (name, description, handler) => own(ctx, `command:${name.replace(/^\//, "")}`, () => ctx.registerCommand(name, description, handler), () => bus.emit("command:unregister", { name })),
+    registerCommand: (name, description, handler, opts) => own(ctx, `command:${name.replace(/^\//, "")}`, () => ctx.registerCommand(name, description, handler, opts), () => bus.emit("command:unregister", { name })),
     adviseCommand: trackUnsub((...args) => ctx.adviseCommand(...args)),
     get agent() { return ctx.agent && wrapAgent(ctx.agent); },
     set agent(value) { ctx.agent = value; },

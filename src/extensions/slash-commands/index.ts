@@ -11,6 +11,7 @@
  * and check payload.command / payload.commandArgs to add completions for any command.
  */
 import "./events.js";
+import type { CommandOption } from "./events.js";
 import { palette as p } from "../../utils/palette.js";
 import type { ExtensionContext } from "../../shell/host-types.js";
 import { discoverSkills, loadSkillContent, type Skill } from "../../agent/skills.js";
@@ -20,6 +21,8 @@ interface SlashCommand {
   name: string;
   description: string;
   handler: (args: string) => Promise<void> | void;
+  /** The argument's choices: a bare run opens a menu over them. */
+  options?: () => CommandOption[];
 }
 
 export default function activate(ctx: ExtensionContext): void {
@@ -60,7 +63,19 @@ export default function activate(ctx: ExtensionContext): void {
 
   register({
     name: "/model",
-    description: "Cycle to next model, or switch to a specific one",
+    description: "Pick a model, or switch to a specific one",
+    options: () => {
+      const { models, active } = bus.emitPipe("config:get-models", { models: [], active: null });
+      const counts = new Map<string, number>();
+      for (const m of models) counts.set(m.id, (counts.get(m.id) ?? 0) + 1);
+      return models.map((m) => ({
+        // An id several providers serve is only unambiguous with its provider.
+        value: (counts.get(m.id) ?? 0) > 1 ? `${m.id}@${m.provider}` : m.id,
+        label: m.id,
+        description: `[${m.provider}]`,
+        active: !!active && m.id === active.id && m.provider === active.provider,
+      }));
+    },
     handler: (args) => {
       const name = args.trim();
       const { models, active } = bus.emitPipe("config:get-models", { models: [], active: null });
@@ -84,6 +99,10 @@ export default function activate(ctx: ExtensionContext): void {
   register({
     name: "/thinking",
     description: "Set thinking/reasoning effort level",
+    options: () => {
+      const { level, levels } = bus.emitPipe("config:get-thinking", { level: "off", levels: [], supported: true });
+      return levels.map((l) => ({ value: l, active: l === level }));
+    },
     handler: (args) => {
       const level = args.trim();
       if (!level) {
@@ -98,7 +117,11 @@ export default function activate(ctx: ExtensionContext): void {
 
   register({
     name: "/backend",
-    description: "List or switch agent backend",
+    description: "Pick or switch agent backend",
+    options: () => {
+      const { names, active } = bus.emitPipe("config:get-backends", { names: [], active: null });
+      return names.map((n) => ({ value: n, active: n === active }));
+    },
     handler: (args) => {
       const name = args.trim();
       if (!name) {
@@ -194,62 +217,56 @@ export default function activate(ctx: ExtensionContext): void {
     return { ...payload, items: [...payload.items, ...matching] };
   });
 
-  // ── Autocomplete: /model arguments ─────────────────────────────
+  // ── Autocomplete: arguments of commands with options ──────────
 
   bus.onPipe("autocomplete:request", (payload) => {
-    if (payload.command !== "/model") return payload;
+    if (!payload.command) return payload;
+    const cmd = commands.get(payload.command);
+    if (!cmd?.options) return payload;
     const partial = (payload.commandArgs ?? "").toLowerCase();
-    const { models, active } = bus.emitPipe("config:get-models", { models: [], active: null });
-    const counts = new Map<string, number>();
-    for (const m of models) counts.set(m.id, (counts.get(m.id) ?? 0) + 1);
-    const items = models
-      .filter((m) => m.id.toLowerCase().includes(partial))
-      .slice(0, 15)
-      .map((m) => {
-        const ambiguous = (counts.get(m.id) ?? 0) > 1;
-        const qualified = ambiguous ? `${m.id}@${m.provider}` : m.id;
-        return {
-          name: `/model ${qualified}`,
-          description: `[${m.provider}]${active && m.id === active.id && m.provider === active.provider ? " (active)" : ""}`,
-        };
-      });
-    if (items.length === 0) return payload;
-    return { ...payload, items: [...payload.items, ...items] };
-  });
-
-  // ── Autocomplete: /thinking arguments ─────────────────────────
-
-  bus.onPipe("autocomplete:request", (payload) => {
-    if (payload.command !== "/thinking") return payload;
-    const partial = (payload.commandArgs ?? "").toLowerCase();
-    const { level: current, levels } = bus.emitPipe("config:get-thinking", { level: "off", levels: [], supported: true });
-    const items = levels
-      .filter((l) => l.startsWith(partial))
-      .map((l) => ({
-        name: `/thinking ${l}`,
-        description: l === current ? "(active)" : "",
-      }));
-    if (items.length === 0) return payload;
-    return { ...payload, items: [...payload.items, ...items] };
-  });
-
-  // ── Autocomplete: /backend arguments ──────────────────────────
-
-  bus.onPipe("autocomplete:request", (payload) => {
-    if (payload.command !== "/backend") return payload;
-    const partial = (payload.commandArgs ?? "").toLowerCase();
-    const { names, active } = bus.emitPipe("config:get-backends", { names: [], active: null });
-    const items = names
-      .filter((n) => n.toLowerCase().startsWith(partial))
-      .map((n) => ({
-        name: `/backend ${n}`,
-        description: n === active ? "(active)" : "",
+    const items = cmd.options()
+      .filter((o) => o.value.toLowerCase().includes(partial) || (o.label ?? "").toLowerCase().includes(partial))
+      .slice(0, 200)
+      .map((o) => ({
+        name: `${cmd.name} ${o.value}`,
+        description: [o.description, o.active ? "(active)" : ""].filter(Boolean).join(" "),
+        active: o.active,
       }));
     if (items.length === 0) return payload;
     return { ...payload, items: [...payload.items, ...items] };
   });
 
   // ── Dispatch ──────────────────────────────────────────────────
+
+  const reportError = (err: unknown): void => {
+    bus.emit("ui:error", { message: err instanceof Error ? err.message : String(err) });
+  };
+
+  const runCommand = (name: string, args: string): void => {
+    try {
+      const result = ctx.call(`command:${name}`, args);
+      if (result instanceof Promise) result.catch(reportError);
+    } catch (err) {
+      reportError(err);
+    }
+  };
+
+  const pickAndRun = async (cmd: SlashCommand, options: CommandOption[]): Promise<void> => {
+    try {
+      const picked = await (ctx.call("ui:select", {
+        title: `${cmd.name} — ${cmd.description} · ↑↓ move · enter: select · esc: cancel`,
+        items: options.map((o) => ({
+          value: o.value,
+          label: o.label ?? o.value,
+          description: [o.description, o.active ? "(active)" : ""].filter(Boolean).join(" ") || undefined,
+        })),
+        selected: options.find((o) => o.active)?.value,
+      }) as Promise<string | undefined>);
+      if (picked !== undefined) runCommand(cmd.name, picked);
+    } catch (err) {
+      reportError(err);
+    }
+  };
 
   bus.on("command:execute", (e) => {
     if (e.name.startsWith("/skill:")) {
@@ -260,14 +277,16 @@ export default function activate(ctx: ExtensionContext): void {
 
     const cmd = commands.get(e.name);
     if (cmd) {
-      const result = ctx.call(`command:${e.name}`, e.args);
-      if (result instanceof Promise) {
-        result.catch((err) => {
-          bus.emit("ui:error", {
-            message: err instanceof Error ? err.message : String(err),
-          });
-        });
+      // Bare, with choices, and a frontend that can show a menu (ashi's
+      // ui:select): pick the argument there. The shell frontend opens its
+      // menu before submitting, so a bare command only reaches here from
+      // frontends without one — then the handler shows the current state.
+      const options = !e.args.trim() && cmd.options && ctx.list().includes("ui:select") ? cmd.options() : [];
+      if (options.length > 0) {
+        void pickAndRun(cmd, options);
+        return;
       }
+      runCommand(cmd.name, e.args);
     } else {
       bus.emit("ui:info", {
         message: `Unknown command: ${e.name}. Type /help for available commands.`,

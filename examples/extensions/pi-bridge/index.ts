@@ -23,6 +23,7 @@ import {
   createAgentSessionRuntime,
   getAgentDir,
   SessionManager,
+  VERSION as PI_VERSION,
   type AgentSessionEvent,
 } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext } from "agent-sh/types";
@@ -339,7 +340,7 @@ export default function activate(ctx: ExtensionContext): void {
       const m = session?.model;
       bus.emit("agent:info", {
         name: "pi",
-        version: "1.6",
+        version: PI_VERSION,
         model: m ? `${m.provider}/${m.id}` : undefined,
       });
     } catch (err) {
@@ -426,7 +427,7 @@ export default function activate(ctx: ExtensionContext): void {
         await session.setModel(full);
         bus.emit("agent:info", {
           name: "pi",
-          version: "1.6",
+          version: PI_VERSION,
           model: `${full.provider}/${full.id}`,
         });
         // Agent-mode presets switch per query (persist: false) and stay quiet.

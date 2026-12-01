@@ -19,7 +19,7 @@ The output is the complete extension tree — `package.json`, `index.ts`, and a 
   "${inputs.agent-shf.packages.${pkgs.system}.pi-bridge}";
 ```
 
-Dependency changes need the standalone lock regenerated OUTSIDE the repo workspace (see `nix/pi-bridge.nix` for the recipe), a new `npmDepsHash` (`nix build .#pi-bridge` reports it), and a rebuild.
+The Nix build pins pi through a standalone lock file. A daily CI job (`.github/workflows/update-bridges.yml`) runs `nix/update-bridges.sh`, which moves that lock to the newest pi release, writes the new `npmDepsHash`, builds `.#pi-bridge`, checks that the new SDK still exports everything the bridge imports, and commits the result once the bridge tests pass. So `nix flake update agent-shf` and a rebuild bring the newest pi. Run the script by hand only to test an update locally.
 
 ## Install (npm)
 
@@ -28,6 +28,8 @@ agent-sh install pi-bridge
 ```
 
 This copies the bundled extension into `~/.agent-sh/extensions/pi-bridge` and runs `npm install`. To overwrite an existing install, pass `--force`. To uninstall, run `agent-sh uninstall pi-bridge`.
+
+agent-sh keeps an installed pi-bridge on the newest pi release by itself: once a day it prepares the update in the background and switches to it on the next start (`agent-sh update pi-bridge` does it right away). See [Updating](../../../docs/usage.md#bridges).
 
 ## Configure
 

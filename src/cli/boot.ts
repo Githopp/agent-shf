@@ -3,10 +3,13 @@ import { loadBuiltinExtensions } from "../extensions/index.js";
 import { loadExtensions } from "../core/extension-loader.js";
 import { getSettings } from "../core/settings.js";
 import { suggestBridgeFor } from "./install.js";
+import { applyPendingBridgeUpdates } from "./bridge-updates.js";
 
 const LOAD_EXTENSIONS_TIMEOUT_MS = 10000;
 
 export async function loadAllExtensions(extCtx: ExtensionContext, extensions: string[] | undefined): Promise<void> {
+  // Switch bridges to updates a background check built since the last start.
+  for (const message of applyPendingBridgeUpdates()) console.error(`agent-sh: ${message}`);
   await loadBuiltinExtensions(extCtx, getSettings().disabledBuiltins);
   let loaded: string[] = [];
   await Promise.race([

@@ -127,7 +127,14 @@ export type ShellContext = CoreContext & { shell: ShellSurface };
  * intersect them at the use site: `ctx: AgentContext & ShellContext`.
  */
 export type ExtensionContext = CoreContext & {
-  registerCommand: (name: string, description: string, handler: (args: string) => Promise<void> | void) => void;
+  /** `options` lists the argument's choices: run bare, the command opens a menu
+   *  over them, and they feed argument autocomplete. */
+  registerCommand: (
+    name: string,
+    description: string,
+    handler: (args: string) => Promise<void> | void,
+    opts?: { options?: () => import("../extensions/slash-commands/events.js").CommandOption[] },
+  ) => void;
   /** Wrap an already-registered command's handler. Name is normalized
    *  (leading `/` optional). */
   adviseCommand: (

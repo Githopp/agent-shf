@@ -101,6 +101,7 @@ const fruit = await ctx.call("ui:select", {
     { value: "apple", label: "Apple", description: "crisp" },
     { value: "banana", label: "Banana" },
   ],
+  selected: "banana",    // optional: highlighted when the menu opens
 });                      // → the chosen value, or undefined if cancelled
 
 const ok = await ctx.call("ui:confirm", { title: "Delete it?" });   // → boolean

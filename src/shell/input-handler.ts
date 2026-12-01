@@ -36,7 +36,9 @@ export class InputHandler {
   private editor = new LineEditor();
   private autocompleteActive = false;
   private autocompleteIndex = 0;
-  private autocompleteItems: { name: string; description: string }[] = [];
+  private autocompleteItems: { name: string; description: string; active?: boolean }[] = [];
+  /** Set while a bare command's choices are open as a menu (see openCommandMenu). */
+  private commandMenu = false;
   private history: string[] = [];
   private historyIndex = -1;
   private savedBuffer = "";
@@ -271,6 +273,7 @@ export class InputHandler {
 
   private exitMode(): void {
     this.dismissAutocomplete();
+    this.commandMenu = false;
     this.activeMode = null;
     this.editor.clear();
     this.view.disableModeKeys();
@@ -334,11 +337,52 @@ export class InputHandler {
       this.autocompleteItems = items;
       this.autocompleteActive = true;
       if (this.autocompleteIndex >= items.length) this.autocompleteIndex = 0;
-      this.view.drawAutocomplete({ items: this.autocompleteItems, selected: this.autocompleteIndex });
+      this.drawDropdown();
     } else {
       this.autocompleteActive = false;
       this.autocompleteItems = [];
     }
+  }
+
+  /** Draw the dropdown; while completing a command's argument, rows show
+   *  just the argument ("swift-1.5", not "/model swift-1.5"). */
+  private drawDropdown(): void {
+    const buf = this.editor.text;
+    const space = buf.indexOf(" ");
+    const stripPrefix = buf.startsWith("/") && space !== -1 ? buf.slice(0, space + 1) : undefined;
+    this.view.drawAutocomplete({ items: this.autocompleteItems, selected: this.autocompleteIndex, stripPrefix });
+  }
+
+  /**
+   * A bare `/command` whose argument has choices (anything answering
+   * autocomplete:request for it, e.g. /model, /thinking, /backend) opens
+   * those choices as a menu instead of running: ↑↓ move, typing filters,
+   * enter runs the command with the pick, esc closes the menu.
+   */
+  private openCommandMenu(query: string): boolean {
+    if (!query.startsWith("/") || /\s/.test(query)) return false;
+    const { items } = this.bus.emitPipe("autocomplete:request", {
+      buffer: `${query} `,
+      command: query,
+      commandArgs: "",
+      items: [],
+    });
+    if (items.length === 0) return false;
+    this.editor.setText(`${query} `);
+    this.historyIndex = -1;
+    this.autocompleteItems = items;
+    this.autocompleteActive = true;
+    this.autocompleteIndex = Math.max(0, items.findIndex((it) => it.active));
+    this.commandMenu = true;
+    this.view.beginFrame();
+    try {
+      this.view.clearAutocomplete();
+      this.drawPrompt();
+      this.drawDropdown();
+    } finally {
+      this.view.endFrame();
+    }
+    return true;
   }
 
   private applyAutocomplete(): void {
@@ -429,6 +473,8 @@ export class InputHandler {
           }
           // Use editor.text (not act.buffer) so autocomplete selections take effect.
           const query = this.editor.text.trim();
+          if (this.openCommandMenu(query)) return;
+          this.commandMenu = false;
           if (query) {
             if (this.history.length === 0 || this.history[this.history.length - 1] !== query) {
               this.history.push(query);
@@ -469,6 +515,9 @@ export class InputHandler {
             this.view.beginFrame();
             try {
               this.dismissAutocomplete();
+              // Closing a command menu drops the "/model " it put there.
+              if (this.commandMenu) this.editor.clear();
+              this.commandMenu = false;
               this.drawPrompt();
             } finally {
               this.view.endFrame();
@@ -499,7 +548,7 @@ export class InputHandler {
             try {
               this.view.clearAutocomplete();
               this.drawPrompt();
-              this.view.drawAutocomplete({ items: this.autocompleteItems, selected: this.autocompleteIndex });
+              this.drawDropdown();
             } finally {
               this.view.endFrame();
             }
@@ -520,7 +569,7 @@ export class InputHandler {
             try {
               this.view.clearAutocomplete();
               this.drawPrompt();
-              this.view.drawAutocomplete({ items: this.autocompleteItems, selected: this.autocompleteIndex });
+              this.drawDropdown();
             } finally {
               this.view.endFrame();
             }

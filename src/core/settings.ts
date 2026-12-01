@@ -224,6 +224,16 @@ export interface Settings {
    * Beats having to rename files to .disabled every time.
    */
   disabledExtensions?: string[];
+
+  /**
+   * Background updates for installed bundled bridges (pi-bridge,
+   * claude-code-bridge): once a day agent-sh prepares the newest SDK release
+   * and switches to it on the next start. Unset means on, except when
+   * agent-sh itself runs from the Nix store — there the flake input and a
+   * rebuild deliver updates. `false` turns it off, `true` forces it on.
+   * The AGENT_SH_NO_AUTO_UPDATE environment variable also turns it off.
+   */
+  autoUpdate?: boolean;
 }
 
 const DEFAULTS: Required<Settings> = {
@@ -255,6 +265,7 @@ const DEFAULTS: Required<Settings> = {
   agentPresets: [],
   disabledBuiltins: [],
   disabledExtensions: [],
+  autoUpdate: undefined as unknown as boolean,
 };
 
 let cached: Settings | null = null;

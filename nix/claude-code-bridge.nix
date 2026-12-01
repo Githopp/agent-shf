@@ -13,14 +13,9 @@
 # packages (~220 MB each). They are left out: their entries are stripped
 # from the STANDALONE package-lock.json and npm runs with --omit=optional,
 # so the bridge falls back to `claude` on PATH (or settings
-# "claude-code": { "executable": ... }). Regenerate the lock after
-# dependency changes with:
-#   T=$(mktemp -d) && cp package.json $T/ && \
-#   (cd $T && npm install --package-lock-only --no-audit --no-fund) && \
-#   node -e 'const f="'$T'/package-lock.json",fs=require("fs"),l=JSON.parse(fs.readFileSync(f));
-#     for (const k of Object.keys(l.packages)) if (/node_modules\/@anthropic-ai\/claude-agent-sdk-/.test(k)) delete l.packages[k];
-#     fs.writeFileSync(f, JSON.stringify(l, null, 2) + "\n")' && \
-#   mv $T/package-lock.json ./
+# "claude-code": { "executable": ... }). nix/update-bridges.sh moves the
+# lock to the newest Agent SDK release, strips those entries, rewrites
+# npmDepsHash below and test-builds the result.
 buildNpmPackage {
   pname = "agent-sh-claude-code-bridge";
   version =
@@ -28,9 +23,9 @@ buildNpmPackage {
 
   src = src + "/examples/extensions/claude-code-bridge";
 
-  # Computed from the standalone package-lock.json; regenerate after
-  # dependency changes (nix build reports the expected hash on mismatch).
-  npmDepsHash = "sha256-BBKCrwAJWjTFidmuN9Ch+EgkivFLPxxUJQUq5kmSh4M=";
+  # Computed from the standalone package-lock.json; nix/update-bridges.sh
+  # rewrites it (nix build reports the expected hash on mismatch).
+  npmDepsHash = "sha256-hs6cjgd3peb/mYqXQs6DKuvCSjpGDUa9+R24I4y2nlg=";
 
   nodejs = nodejs_22;
 

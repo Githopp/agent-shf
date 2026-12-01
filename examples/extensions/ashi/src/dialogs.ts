@@ -9,6 +9,8 @@ export interface SelectChoice {
 export interface SelectOpts {
   title?: string;
   items: SelectChoice[];
+  /** Value of the item highlighted when the menu opens (e.g. the current setting). */
+  selected?: string;
   body?: string[] | ((width: number) => string[]);
 }
 export interface ConfirmOpts {
@@ -45,6 +47,8 @@ export function createDialogs(app: App, renderer: Renderer, guard: DialogGuard):
         opts.items.map((c) => ({ value: c.value, label: c.label, description: c.description })),
         { visibleRows: Math.min(15, Math.max(1, opts.items.length)) },
       );
+      const initial = opts.selected === undefined ? -1 : opts.items.findIndex((c) => c.value === opts.selected);
+      if (initial > 0) picker.setSelectedIndex(initial);
       let settled = false;
       const close = (result?: string): void => {
         if (settled) return;

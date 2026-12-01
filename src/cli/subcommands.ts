@@ -1,6 +1,7 @@
 import { runInit } from "./init.js";
 import { runInstall, runUninstall, runList } from "./install.js";
 import { runAuth } from "./auth/cli.js";
+import { runUpdate } from "./bridge-updates.js";
 
 type Subcommand = (args: string[]) => void | Promise<void>;
 
@@ -12,6 +13,7 @@ const SUBCOMMANDS: Record<string, Subcommand> = {
     dev: args.includes("--dev"),
   }),
   uninstall: (args) => runUninstall(args[0] ?? ""),
+  update: (args) => runUpdate(args),
   list: () => runList(),
   auth: (args) => runAuth(args),
   exit: () => runExit(),

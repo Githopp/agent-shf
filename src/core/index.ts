@@ -9,6 +9,7 @@ import { EventBus, type BackendRegistration } from "./event-bus.js";
 import "../shell/events.js";
 import "../agent/events.js";
 import "../extensions/slash-commands/events.js";
+import type { CommandOption } from "../extensions/slash-commands/events.js";
 import type { AppConfig, ExtensionContext } from "../shell/host-types.js";
 import * as settingsMod from "./settings.js";
 import { HandlerRegistry } from "../utils/handler-registry.js";
@@ -187,8 +188,12 @@ export function createCore(config: AppConfig): AgentShellCore {
           fs.mkdirSync(dir, { recursive: true });
           return dir;
         },
-        registerCommand: (name: string, description: string, handler: (args: string) => Promise<void> | void) =>
-          bus.emit("command:register", { name, description, handler }),
+        registerCommand: (
+          name: string,
+          description: string,
+          handler: (args: string) => Promise<void> | void,
+          opts?: { options?: () => CommandOption[] },
+        ) => bus.emit("command:register", { name, description, handler, options: opts?.options }),
         adviseCommand: (name: string, advisor: (next: (args: string) => Promise<void> | void, args: string) => Promise<void> | void) => {
           const key = name.startsWith("/") ? name : `/${name}`;
           return handlers.advise(`command:${key}`, advisor as Parameters<typeof handlers.advise>[1]);

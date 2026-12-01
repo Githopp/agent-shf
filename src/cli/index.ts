@@ -13,6 +13,7 @@ import { captureShellEnvAsync, mergeShellEnv } from "./shell-env.js";
 import { registerAgentModes, resolveAgentModes, resolveAgentPresets } from "../shell/agent-modes.js";
 import { activateCommandSuggest } from "../extensions/command-suggest.js";
 import { loadAllExtensions, requireBackends } from "./boot.js";
+import { maybeStartBackgroundCheck } from "./bridge-updates.js";
 import { runHeadless } from "./headless.js";
 import { parseRunArgs, runFile } from "./run.js";
 
@@ -153,6 +154,8 @@ async function main(): Promise<void> {
   const agentModes = resolveAgentModes(settings);
   const agentPresets = resolveAgentPresets(settings);
   await loadAllExtensions(extCtx, config.extensions);
+  // Once a day, prepare newer bridge SDKs in the background for the next start.
+  maybeStartBackgroundCheck();
   if (agentModes.some((mode) => mode.readOnly || mode.terminalOnly)) activateCommandSuggest(extCtx);
   const backendNames = requireBackends(core, config.backend);
 

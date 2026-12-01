@@ -21,7 +21,12 @@ export interface PromptVM {
 export interface AutocompleteVM {
   items: { name: string; description: string }[];
   selected: number;
+  /** Left off every shown name — "/model " while picking a model's argument. */
+  stripPrefix?: string;
 }
+
+/** Rows a dropdown shows at once; longer lists scroll with the selection. */
+const MAX_DROPDOWN_ROWS = 10;
 
 export class TuiInputView {
   private cursorRowsBelow = 0;
@@ -177,24 +182,40 @@ export class TuiInputView {
       // prompt (staircase).
       const termW = this.surface.columns;
       const lines: string[] = [];
-      for (let i = 0; i < vm.items.length; i++) {
-        const item = vm.items[i]!;
-        const nameW = Math.max(12, visibleLen(item.name));
+      const total = vm.items.length;
+      const rows = Math.min(total, MAX_DROPDOWN_ROWS);
+      const first = Math.max(0, Math.min(vm.selected - Math.floor(rows / 2), total - rows));
+      const strip = vm.stripPrefix ?? "";
+      const shown = vm.items.slice(first, first + rows)
+        .map((it) => ({ ...it, name: strip && it.name.startsWith(strip) ? it.name.slice(strip.length) : it.name }));
+      // One name column for the rows shown, capped so a long name can't
+      // push a row past the terminal width (a wrapped row breaks clearing).
+      const nameCap = Math.max(12, Math.floor(termW * 0.6));
+      const nameW = Math.min(nameCap, Math.max(12, ...shown.map((it) => visibleLen(it.name))));
+      for (let r = 0; r < shown.length; r++) {
+        const item = { ...shown[r]! };
+        if (visibleLen(item.name) > nameW) item.name = truncateToWidth(item.name, nameW);
         const overhead = 5 + nameW;
         const descBudget = Math.max(1, termW - overhead);
         const desc = visibleLen(item.description) > descBudget
           ? truncateToWidth(item.description, descBudget)
           : item.description;
-        const selected = i === vm.selected;
+        const selected = first + r === vm.selected;
         if (selected) {
           lines.push(
-            `  \x1b[7m ${p.accent}${item.name.padEnd(12)}${p.reset}\x1b[7m ${desc} ${p.reset}`
+            `  \x1b[7m ${p.accent}${item.name.padEnd(nameW)}${p.reset}\x1b[7m ${desc} ${p.reset}`
           );
         } else {
           lines.push(
-            `   ${p.muted}${item.name.padEnd(12)} ${desc}${p.reset}`
+            `   ${p.muted}${item.name.padEnd(nameW)} ${desc}${p.reset}`
           );
         }
+      }
+      if (total > rows) {
+        const above = first;
+        const below = total - first - rows;
+        const parts = [above ? `↑ ${above} more` : "", below ? `↓ ${below} more` : ""].filter(Boolean);
+        lines.push(`   ${p.dim}${parts.join(" · ")} · type to filter${p.reset}`);
       }
 
       this.emit("\n" + lines.join("\n"));

@@ -110,7 +110,7 @@ Picking a narrower type makes host requirements explicit. Under a mismatch (exte
 | `call` | `(name, ...args) => any` | Call a named handler |
 | `list` | `() => string[]` | Names of all registered handlers (for diagnostic/introspection use) |
 | `onDispose` | `(fn: () => void) => void` | Register a teardown callback fired on `/reload` |
-| `registerCommand` | `(name, description, handler) => void` | Register a slash command (e.g. `/mycommand`). Frontend-agnostic — any consumer (TUI input parser, ACP message handler) can dispatch. |
+| `registerCommand` | `(name, description, handler, opts?) => void` | Register a slash command (e.g. `/mycommand`). Frontend-agnostic — any consumer (TUI input parser, ACP message handler) can dispatch. `opts.options` — `() => { value, label?, description?, active? }[]` — lists the argument's choices: run without an argument, the command opens a menu over them (the `active` one highlighted), and they feed argument autocomplete. |
 | `adviseCommand` | `(name, advisor) => () => void` | Wrap an already-registered command's handler |
 
 ### `ctx.agent` — agent host surface

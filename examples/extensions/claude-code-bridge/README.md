@@ -17,7 +17,7 @@ The output is the complete extension tree (`package.json`, `index.ts`, resolved 
   "${inputs.agent-shf.packages.${pkgs.system}.claude-code-bridge}";
 ```
 
-The Nix package leaves out the SDK's bundled Claude Code CLI (eight per-platform packages of ~220 MB each) and uses `claude` from PATH instead, e.g. `pkgs.claude-code`. Dependency changes need the standalone lock regenerated outside the repo workspace (recipe in `nix/claude-code-bridge.nix`) and a new `npmDepsHash`.
+The Nix package leaves out the SDK's bundled Claude Code CLI (eight per-platform packages of ~220 MB each) and uses `claude` from PATH instead, e.g. `pkgs.claude-code`. The SDK is pinned by a standalone lock file, which a daily CI job (`nix/update-bridges.sh`) moves to the newest release, so `nix flake update agent-shf` and a rebuild bring it in. An `agent-sh install`ed copy updates itself instead (see [Updating](../../../docs/usage.md#bridges)).
 
 ## Install (npm)
 

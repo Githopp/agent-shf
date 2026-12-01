@@ -76,6 +76,7 @@ agent-sh init                   # scaffold ~/.agent-sh/ (settings.json + setting
 agent-sh install <name>         # install a bundled extension (e.g. agent-sh install pi-bridge)
 agent-sh install ./path/to/ext  # install from a local path
 agent-sh uninstall <name>       # remove an installed extension
+agent-sh update [bridge]        # update installed bridges to the newest SDK releases now (see Updating)
 agent-sh list                   # show extensions discovered from ~/.agent-sh/extensions/ and settings.json
 agent-sh auth login [provider]  # store an API key; provider list is discovered from built-ins, settings.json, and any extension that calls ctx.agent.providers.register
 agent-sh auth logout <provider> # remove a stored key
@@ -112,6 +113,14 @@ agent-sh auth login my-llama   # prompts for the key, saves to keys.json
 ## Updating
 
 To pick up the latest changes, re-run the install command — npm replaces the global install in place. No uninstall step needed.
+
+### Bridges
+
+Installed bundled bridges (`pi-bridge`, `claude-code-bridge`) keep themselves on the newest SDK release. Once a day an interactive start checks npm in the background; when the SDK or the bridge code bundled with your agent-sh moved on, it builds the new version next to the current one, checks that the SDK still provides everything the bridge imports, and switches to it on the next start (a line at startup says what changed). A failed build leaves the current version in place and is reported once. Sessions already running keep the version they started with. `agent-sh update [bridge]` does the same immediately.
+
+Versions live in `~/.agent-sh/bridges/<bridge>/` (the current one and the previous one); `~/.agent-sh/extensions/<bridge>` links to the current one. The worker logs to `~/.agent-sh/bridges/update.log`.
+
+**Nix:** a bridge linked from the Nix store is never touched, and background updates are off when agent-sh itself runs from the store. The agent-shf flake's bridge packages are bumped daily by CI, so `nix flake update agent-shf` and a rebuild bring the newest SDKs. Set `"autoUpdate": true` to have agent-sh update bridges you installed with `agent-sh install` anyway.
 
 ```bash
 npm install -g agent-sh@latest             # latest npm release (recommended)
@@ -296,7 +305,7 @@ If neither level declares a `contextWindow`, agent-sh falls back to a conservati
 
 ### Switching models at runtime
 
-- **`/model`** — show the current model
+- **`/model`** — open a menu of the available models (↑↓ move, typing filters, enter switches, esc cancels)
 - **`/model <name>`** — switch to a specific model (may cross providers; API key and base URL are reconfigured automatically)
 
 Switching mid-conversation preserves your conversation state — only the LLM endpoint changes.
@@ -444,6 +453,7 @@ tool) and `!` (bash history expansion).
 | `agentPresets` | `[]` | Backend/model choices cycled with ↑/↓ in agent modes (history moves to Ctrl-P/Ctrl-N); see [Agent modes and presets](#agent-modes-and-presets). |
 | `toolMode` | `"api"` | How tools are presented to the LLM. `"api"` sends all tool schemas. `"deferred"` bundles extension tools behind a `use_extension(name, args)` meta-tool (saves prompt tokens, loses schema fidelity). `"deferred-lookup"` keeps extension schemas dormant until the model calls `load_tool(names[])` — loaded tools then become first-class on the next turn with full schemas. `"inline"` describes tools as text. |
 | `disabledExtensions` | `[]` | Names of user extensions in `~/.agent-sh/extensions/` to skip when auto-discovering. Match by basename without extension for files (`"peer-mesh"` matches `peer-mesh.ts`) or by directory name for dir-style extensions (`"superash"` matches `superash/index.ts`). Avoids having to rename files to `.disabled`. |
+| `autoUpdate` | unset | Background updates for installed bundled bridges (see [Updating](#updating)). Unset: on, except when agent-sh runs from the Nix store. `false` turns them off, `true` forces them on. `AGENT_SH_NO_AUTO_UPDATE=1` also turns them off. |
 | `disabledBuiltins` | `[]` | Names of loader-managed built-in extensions to disable (`slash-commands`, `file-autocomplete`, `codex-provider`). Note: `rolling-history` is dormant stock — no backend activates it, so it can't be "disabled" (or enabled) via settings |
 
 ## Startup Banner
@@ -472,13 +482,15 @@ This means you can run a failing command, then type `> fix this` and the agent k
 | Command | Description |
 |---|---|
 | `/help` | Show available commands |
-| `/model [name]` | Show current model; with a name, switch to that model |
-| `/backend [name]` | List backends, or switch to a named backend |
-| `/thinking [level]` | Set reasoning effort (off, low, medium, high) |
+| `/model [name]` | Pick a model from a menu; with a name, switch to it directly |
+| `/backend [name]` | Pick a backend from a menu; with a name, switch to it directly |
+| `/thinking [level]` | Pick a reasoning effort from a menu, or set one directly (off, low, medium, high) |
 | `/compact` | Fire the compaction handler (a no-op stock — no strategy installed; active only with an installed `conversation:compact` advisor) |
 | `/context` | Show context budget usage (active tokens vs. budget) |
 | `/history [on\|off\|status]` | Only with an active `rolling-history` strategy: pause/resume cross-session history writes for this session (no cache invalidation). Stock, the command isn't registered |
 | `/reload` | Reload user extensions from `~/.agent-sh/extensions/` |
 | `/exit`, `/quit` | Leave agent-sh (same as typing `exit` at the shell prompt) |
+
+Any command whose argument has a fixed set of choices opens them as a menu when run without one — the built-ins above, and extension commands registered with `options` (see [Extensions](extensions.md)). The current choice is highlighted; type to filter, enter to pick, esc to cancel.
 
 See [Context Management](context-management.md) for how `/compact` and `/context` work, and [Extensions: Custom Agent Backends](extensions.md#custom-agent-backends) for `/backend`.

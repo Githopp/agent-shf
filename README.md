@@ -104,7 +104,7 @@ agent-sh
 
 Set `OPENAI_API_KEY` too if your server requires auth.
 
-Once running, switch models at any time with `/model <name>` (tab-completes; selection persists across sessions).
+Once running, switch models at any time with `/model` (opens a menu) or `/model <name>` (tab-completes); the selection persists across sessions.
 
 For richer configuration (multiple providers, extensions), run `agent-sh init` to scaffold `~/.agent-sh/settings.json` with copy-pasteable examples. See the [Usage Guide](docs/usage.md) for the full list of supported providers.
 

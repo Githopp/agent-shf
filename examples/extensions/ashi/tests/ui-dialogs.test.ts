@@ -10,6 +10,7 @@ function harness() {
   let onSelect: ((i: SelectItem) => void) | null = null;
   let onCancel: (() => void) | null = null;
   let focusInput = 0;
+  const selectedIndexes: number[] = [];
   const app = {
     footerSlot: {
       node: node("footer"),
@@ -19,7 +20,7 @@ function harness() {
     },
     createSelectList: (_items: SelectItem[]): SelectView => ({
       node: node("picker"),
-      setSelectedIndex: () => {},
+      setSelectedIndex: (i: number) => { selectedIndexes.push(i); },
       getSelectedItem: () => undefined,
       onSelect: (fn: (i: SelectItem) => void) => { onSelect = fn; },
       onCancel: (fn: () => void) => { onCancel = fn; },
@@ -40,6 +41,7 @@ function harness() {
     footerCount: () => footer.length,
     isOpen: () => open,
     focusInputCount: () => focusInput,
+    selectedIndexes: () => selectedIndexes,
   };
 }
 
@@ -54,6 +56,17 @@ test("ui:select resolves with the chosen value and cleans up", async () => {
   assert.equal(h.isOpen(), false, "guard cleared");
   assert.equal(h.footerCount(), 0, "footer cleaned up");
   assert.equal(h.focusInputCount(), 1, "input refocused");
+});
+
+test("ui:select opens on the item named by selected", async () => {
+  const h = harness();
+  const p = h.dialogs.select({
+    items: [{ value: "a", label: "A" }, { value: "b", label: "B" }, { value: "c", label: "C" }],
+    selected: "c",
+  });
+  assert.deepEqual(h.selectedIndexes(), [2]);
+  h.cancel();
+  await p;
 });
 
 test("ui:select cancel resolves undefined", async () => {

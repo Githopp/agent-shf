@@ -67,7 +67,8 @@ declare module "../core/event-bus.js" {
       command: string | null;
       /** Text after the command name, or null. */
       commandArgs: string | null;
-      items: { name: string; description: string }[];
+      /** `active` marks the current setting among a command's choices. */
+      items: { name: string; description: string; active?: boolean }[];
     };
   }
 }
