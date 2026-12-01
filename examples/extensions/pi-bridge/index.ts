@@ -144,6 +144,27 @@ export default function activate(ctx: ExtensionContext): void {
   // Snapshot disk content before pi writes; diffed against args.content at end.
   const pendingWriteSnapshot = new Map<string, { oldContent: string; isNewFile: boolean }>();
 
+  // agent-sh asks for the model list through a synchronous pipe
+  // (config:get-models: /model, its completion), but pi 1.x lists models
+  // asynchronously. Keep a copy, filled at boot and refreshed on every ask.
+  let modelCache: Array<{ id: string; provider: string }> = [];
+  let refreshing: Promise<void> | null = null;
+  const refreshModels = (): Promise<void> => {
+    if (!modelRuntime) return Promise.resolve();
+    if (!refreshing) {
+      const source = modelRuntime;
+      refreshing = Promise.resolve()
+        .then(() => source.getAvailable())
+        .then((all: any[]) => {
+          if (source === modelRuntime) {
+            modelCache = all.map((m) => ({ id: m.id, provider: m.provider }));
+          }
+        }, () => { /* keep the last good list */ })
+        .finally(() => { refreshing = null; });
+    }
+    return refreshing;
+  };
+
   let fullResponseText = "";
   // Between agent_start and agent_settled the session cannot take a fresh
   // prompt() — mid-run submits queue via followUp() instead.
@@ -312,6 +333,7 @@ export default function activate(ctx: ExtensionContext): void {
         sessionManager,
       });
       await bindSession();
+      await refreshModels();
 
       booting = false;
       const m = session?.model;
@@ -371,17 +393,19 @@ export default function activate(ctx: ExtensionContext): void {
       await bindSession();
     };
 
-    const onListModels = async () => {
+    // config:get-models is a sync pipe (an async listener there is rejected),
+    // so answer from the cache and refresh it for the next ask.
+    const onListModels = () => {
       if (!session || !modelRuntime) return { models: [], active: null };
-      const all = await modelRuntime.getAvailable();
+      void refreshModels();
       const cur = session.model;
       return {
-        models: all.map((m: any) => ({ id: m.id, provider: m.provider })),
+        models: modelCache.slice(),
         active: cur ? { id: cur.id, provider: cur.provider } : null,
       };
     };
 
-    const onSwitchModel = async ({ id, provider }: { id: string; provider?: string }) => {
+    const onSwitchModel = async ({ id, provider, persist }: { id: string; provider?: string; persist?: boolean }) => {
       if (!session || !modelRuntime) return;
       let full: any = provider ? modelRuntime.getModel(provider, id) : null;
       if (!full) {
@@ -405,7 +429,8 @@ export default function activate(ctx: ExtensionContext): void {
           version: "1.6",
           model: `${full.provider}/${full.id}`,
         });
-        bus.emit("ui:info", { message: `Model: ${full.provider}: ${full.id}` });
+        // Agent-mode presets switch per query (persist: false) and stay quiet.
+        if (persist !== false) bus.emit("ui:info", { message: `Model: ${full.provider}: ${full.id}` });
         bus.emit("config:changed", {});
       } catch (err) {
         bus.emit("ui:error", {
@@ -506,6 +531,7 @@ export default function activate(ctx: ExtensionContext): void {
       session = null;
       runtime = null;
       modelRuntime = null;
+      modelCache = [];
       booting = true;
     },
   });

@@ -15,7 +15,9 @@ const stubModule = await import(
   __reset(): void;
   __emit(event: unknown): void;
   __promptCalls(): string[];
+  __followUpCalls(): string[];
   __abortCalls(): number[];
+  __setModelCalls(): Array<{ id: string; provider: string }>;
 };
 
 const BRIDGE_URL = pathToFileURL(path.resolve("examples/extensions/pi-bridge/index.ts")).href;
@@ -132,7 +134,7 @@ test("tool_execution_start/end flow to agent:tool-started + agent:tool-completed
   assert.equal(completed[0]!.exitCode, 0);
 });
 
-test("agent_end fires agent:response-done and agent:processing-done", async () => {
+test("agent_end fires agent:response-done; agent_settled ends processing", async () => {
   const { bus } = await loadBridge();
   const dones = collect<{ response: string }>(bus, "agent:response-done");
   const procs = collect<unknown>(bus, "agent:processing-done");
@@ -146,7 +148,19 @@ test("agent_end fires agent:response-done and agent:processing-done", async () =
 
   assert.equal(dones.length, 1);
   assert.equal(dones[0]!.response, "ok.");
+  assert.equal(procs.length, 0, "queued or retried work may still follow agent_end");
+
+  stubModule.__emit({ type: "agent_settled" });
   assert.equal(procs.length, 1);
+});
+
+test("a submit while pi is still running queues via followUp instead of prompt", async () => {
+  const { bus } = await loadBridge();
+  stubModule.__emit({ type: "agent_start" });
+  bus.emit("agent:submit", { query: "and also this" });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(stubModule.__promptCalls(), []);
+  assert.deepEqual(stubModule.__followUpCalls(), ["and also this"]);
 });
 
 test("agent:cancel-request triggers session.abort", async () => {
@@ -155,4 +169,54 @@ test("agent:cancel-request triggers session.abort", async () => {
   bus.emit("agent:cancel-request" as any, {});
   await new Promise((r) => setImmediate(r));
   assert.equal(stubModule.__abortCalls().length, before + 1);
+});
+
+test("config:get-models answers synchronously from pi's model list (what /model reads)", async () => {
+  const { bus } = await loadBridge();
+  const errors = collect<{ message: string }>(bus, "ui:error");
+  const listed = bus.emitPipe("config:get-models", { models: [], active: null });
+  assert.deepEqual(errors, [], "no 'async handler in sync pipe' fault");
+  assert.deepEqual(listed.models.map((m) => `${m.provider}/${m.id}`), [
+    "stub/stub-model",
+    "stub/other-model",
+    "deepseek/deepseek-chat",
+  ]);
+  assert.deepEqual(listed.active, { id: "stub-model", provider: "stub" });
+});
+
+test("config:switch-model sets pi's model and announces it", async () => {
+  const { bus } = await loadBridge();
+  const infos = collect<{ name: string; model?: string }>(bus, "agent:info");
+  const notes = collect<{ message: string }>(bus, "ui:info");
+
+  bus.emit("config:switch-model", { id: "other-model", provider: "stub" });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(stubModule.__setModelCalls().map((m) => m.id), ["other-model"]);
+  assert.equal(infos.at(-1)!.model, "stub/other-model");
+  assert.match(notes.at(-1)!.message, /Model: stub: other-model/);
+
+  // Agent-mode presets pass a bare id and persist: false — resolved, and quiet.
+  const before = notes.length;
+  bus.emit("config:switch-model", { id: "deepseek-chat", provider: "", persist: false });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(infos.at(-1)!.model, "deepseek/deepseek-chat");
+  assert.equal(notes.length, before);
+  const listed = bus.emitPipe("config:get-models", { models: [], active: null });
+  assert.deepEqual(listed.active, { id: "deepseek-chat", provider: "deepseek" });
+});
+
+test("/model lists and switches pi's models end to end", async () => {
+  const { core, bus } = await loadBridge();
+  const slash = (await import("../../src/extensions/slash-commands/index.js")).default;
+  slash(core.extensionContext({ quit: () => {} }) as never);
+  const errors = collect<{ message: string }>(bus, "ui:error");
+  const notes = collect<{ message: string }>(bus, "ui:info");
+
+  bus.emit("command:execute", { name: "/model", args: "" });
+  assert.match(notes.at(-1)!.message, /Model: stub-model \[stub\]/);
+
+  bus.emit("command:execute", { name: "/model", args: "other-model" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(stubModule.__setModelCalls().map((m) => m.id), ["other-model"]);
 });

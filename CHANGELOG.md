@@ -64,6 +64,16 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Fixed
 
+- pi-bridge: `/model` (and its completion) failed with "async handler in sync
+  pipe" since pi 1.x lists models asynchronously; `/model` printed "Model:
+  none" and `/model <id>` "Unknown model". The bridge now answers
+  `config:get-models` from a model list cached at boot and refreshed on each
+  ask. Preset switches (`persist: false`) no longer print a "Model:" line.
+- pi-bridge tests ran against the real pi SDK (with the developer's own
+  `~/.pi` config and credentials): the mock loader only intercepted the old
+  `@mariozechner` package name. It now intercepts `@earendil-works` too, and
+  the stub implements the 1.x surface (`getAgentDir`, async `modelRuntime`,
+  `bindExtensions`, `followUp`, `setModel`).
 - `agent-sh install` from a read-only bundle source (notably a Nix-built
   agent-sh, whose packaged `examples/extensions` are world-read-only) copied
   the extension with its 0444/0555 store modes; `npm install` then failed with

@@ -1,16 +1,31 @@
-// Loader at pi-sdk-mock-loader.mjs reroutes `@mariozechner/pi-coding-agent`
-// here so the bridge and tests share this module instance.
+// Loader at pi-sdk-mock-loader.mjs reroutes `@earendil-works/pi-coding-agent`
+// here so the bridge and tests share this module instance. Mirrors the pi SDK
+// 1.x surface pi-bridge uses: createAgentSessionServices (with an async
+// modelRuntime), createAgentSessionFromServices, createAgentSessionRuntime,
+// getAgentDir, SessionManager.inMemory, and the session methods below.
+
+const MODELS = [
+  { id: "stub-model", provider: "stub" },
+  { id: "other-model", provider: "stub" },
+  { id: "deepseek-chat", provider: "deepseek" },
+];
 
 let capturedSubscriber = null;
 let queuedEvents = [];
 const promptCalls = [];
+const followUpCalls = [];
 const abortCalls = [];
+const setModelCalls = [];
 
 export function __reset() {
   capturedSubscriber = null;
   queuedEvents = [];
   promptCalls.length = 0;
+  followUpCalls.length = 0;
   abortCalls.length = 0;
+  setModelCalls.length = 0;
+  fakeSession.model = { ...MODELS[0] };
+  fakeSession.thinkingLevel = "off";
 }
 
 export function __emit(event) {
@@ -25,31 +40,55 @@ export function __promptCalls() {
   return promptCalls.slice();
 }
 
+export function __followUpCalls() {
+  return followUpCalls.slice();
+}
+
 export function __abortCalls() {
   return abortCalls.slice();
+}
+
+export function __setModelCalls() {
+  return setModelCalls.slice();
 }
 
 const fakeSession = {
   subscribe(fn) {
     capturedSubscriber = fn;
     while (queuedEvents.length > 0) fn(queuedEvents.shift());
+    return () => {
+      if (capturedSubscriber === fn) capturedSubscriber = null;
+    };
   },
+  async bindExtensions() {},
   async prompt(text) {
     promptCalls.push(text);
+  },
+  async followUp(text) {
+    followUpCalls.push(text);
   },
   async abort() {
     abortCalls.push(Date.now());
   },
   async compact() {},
+  async setModel(model) {
+    setModelCalls.push(model);
+    this.model = model;
+  },
+  setThinkingLevel(level) {
+    this.thinkingLevel = level;
+  },
   getContextUsage() {
     return { tokens: 0, contextWindow: 100_000 };
   },
-  model: { provider: "stub", id: "stub-model" },
+  model: { ...MODELS[0] },
+  thinkingLevel: "off",
 };
 
 const fakeRuntime = {
   session: fakeSession,
   async newSession() {},
+  dispose() {},
 };
 
 export class SessionManager {
@@ -58,11 +97,18 @@ export class SessionManager {
   }
 }
 
+export function getAgentDir() {
+  return "/nonexistent/pi-stub-agent";
+}
+
 export async function createAgentSessionServices() {
   return {
-    modelRegistry: {
-      getAvailable: () => [{ id: "stub-model", provider: "stub" }],
+    modelRuntime: {
+      // Async in pi 1.x — the reason pi-bridge caches the list.
+      getAvailable: async () => MODELS.map((m) => ({ ...m })),
+      getModel: (provider, id) => MODELS.find((m) => m.provider === provider && m.id === id),
     },
+    diagnostics: [],
   };
 }
 
