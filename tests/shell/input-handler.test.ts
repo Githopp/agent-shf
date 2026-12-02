@@ -608,3 +608,14 @@ test("kitty keyboard protocol: Esc (\\x1b[27u) leaves the mode, and backs out of
   p.handler.handleInput("\r");
   assert.deepEqual(p.submitted, ["still here"]);
 });
+
+test("kitty keyboard protocol: Ctrl+T (thinking on/off) reaches its listener during a run and at the prompt", () => {
+  const keys: string[] = [];
+  const running = makeHarness({ agentActive: () => true });
+  running.bus.on("input:keypress", (e) => keys.push(e.key));
+  running.handler.handleInput("\x1b[116;5u");
+  const idle = makeHarness();
+  idle.bus.on("input:keypress", (e) => keys.push(e.key));
+  idle.handler.handleInput("\x1b[116;5u");
+  assert.deepEqual(keys, ["\x14", "\x14"]);
+});
