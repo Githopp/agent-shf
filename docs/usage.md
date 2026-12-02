@@ -464,7 +464,8 @@ Only these keys can open a mode:
 
 Each is plain ASCII, so it exists on every keyboard layout, and none starts a
 command you type by hand in bash, zsh or fish. Any other key in `agentModes`
-is ignored with a warning that lists these. Left out on purpose:
+is ignored with a warning that lists these, and the startup banner shows the
+ones still free as "Configurable keys". Left out on purpose:
 
 | Keys | Why |
 |---|---|
@@ -549,6 +550,7 @@ On launch, agent-sh displays a structured startup banner showing:
 - **Model** — current model with provider in brackets (e.g. `deepseek-v4-flash [deepseek]`)
 - **Extensions** — loaded extensions (from CLI `-e`, settings, or `~/.agent-sh/extensions/`)
 - **Skills** — discovered skills (global + project)
+- **Keys** — the characters that open an agent mode, how to pick the model (← then ↑↓), and the **configurable keys**: the safe keys still free for `agentModes` (see [Choosing trigger characters](#choosing-trigger-characters))
 
 Set `startupBanner: false` in settings to disable.
 

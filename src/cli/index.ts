@@ -3,14 +3,16 @@ import { activateShell, registerShellHandlers, type ShellHandle } from "../shell
 import { activateAgent } from "../agent/index.js";
 import { createCore } from "../core/index.js";
 import { palette as p } from "../utils/palette.js";
-import { getSettings } from "../core/settings.js";
+import * as os from "node:os";
+import * as path from "node:path";
+import { CONFIG_DIR, getSettings } from "../core/settings.js";
 import { dispatchSubcommand } from "./subcommands.js";
 import { anyProviderConfigured, KNOWN_PROVIDERS } from "./auth/keys.js";
 import { clearOpost } from "../utils/tty.js";
 import { parseArgs } from "./args.js";
 import { resolveShellPath } from "./shell-detect.js";
 import { captureShellEnvAsync, mergeShellEnv } from "./shell-env.js";
-import { registerAgentModes, resolveAgentModes, resolveAgentPresets } from "../shell/agent-modes.js";
+import { registerAgentModes, resolveAgentModes, resolveAgentPresets, SAFE_TRIGGERS } from "../shell/agent-modes.js";
 import { activateCommandSuggest } from "../extensions/command-suggest.js";
 import { loadAllExtensions, requireBackends } from "./boot.js";
 import { maybeStartBackgroundCheck } from "./bridge-updates.js";
@@ -182,16 +184,28 @@ async function main(): Promise<void> {
       }
     }
 
-    const triggers = agentModes.flatMap((mode) => [mode.trigger, ...mode.aliases]).join(" ") || ">";
-    const presetHint = agentPresets.length > 0 ? ` · ${p.warning}↑↓${p.muted} picks the model` : "";
-    const hint = `${p.muted}Type ${p.warning}${triggers}${p.muted} to ask AI${presetHint} · ${p.warning}>/help${p.muted} for commands · ${p.warning}exit${p.muted} leaves${p.reset}`;
+    const used = agentModes.flatMap((mode) => [mode.trigger, ...mode.aliases]);
+    const triggers = used.join(" ") || ">";
+    const hints = [
+      `${p.muted}Type ${p.warning}${triggers}${p.muted} to ask AI · ${p.warning}>/help${p.muted} for commands · ${p.warning}exit${p.muted} leaves${p.reset}`,
+      agentPresets.length > 0
+        ? `${p.warning}↑↓${p.muted} in the prompt picks the preset${p.reset}`
+        : `${p.warning}←${p.muted} then ${p.warning}↑↓${p.muted} in the prompt picks the model${p.reset}`,
+    ];
+    // The safe keys still free for agentModes (see SAFE_TRIGGERS for why
+    // the others are refused).
+    const free = SAFE_TRIGGERS.filter((key) => !used.includes(key));
+    if (free.length > 0) {
+      const settingsFile = path.join(CONFIG_DIR, "settings.json").replace(os.homedir(), "~");
+      hints.push(`${p.muted}Configurable keys: ${p.warning}${free.join(" ")}${p.muted} (agentModes in ${settingsFile})${p.reset}`);
+    }
     const borderLine = `${p.muted}${"─".repeat(bannerW)}${p.reset}`;
 
     process.stdout.write(
       "\n" + borderLine + "\n" +
       "  " + productName +
       sections + "\n" +
-      "\n  " + hint + "\n" +
+      "\n" + hints.map((line) => `  ${line}\n`).join("") +
       borderLine + "\n\n",
     );
   }
