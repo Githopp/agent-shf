@@ -20,6 +20,8 @@ export class OutputParser {
   private currentOutputCapture = "";
   private lastCommand = "";
   private foregroundBusy = false;
+  /** The shell reported (preexec) that the entered line started running. */
+  private commandStarted = false;
   private promptReady = false;
 
   constructor(bus: EventBus, initialCwd: string, ownTag: string, opts: OutputParserOpts = {}) {
@@ -42,8 +44,24 @@ export class OutputParser {
     this.bus.emit("shell:command-start", { command, cwd });
     if (!this.foregroundBusy) {
       this.foregroundBusy = true;
+      this.commandStarted = false;
       this.bus.emit("shell:foreground-busy", { busy: true });
     }
+  }
+
+  /**
+   * Ctrl-C was pressed. If Enter made the shell busy but no command started
+   * (fish took the line for editing: a history or completion pick, an
+   * unfinished quote), the shell just cleared its line, and no prompt
+   * marker follows (fish redraws without a new-prompt event): the shell is
+   * idle again and nothing ran. A started command keeps the shell busy.
+   */
+  onLineCancelled(): void {
+    if (!this.foregroundBusy || this.commandStarted) return;
+    this.foregroundBusy = false;
+    this.lastCommand = "";
+    this.currentOutputCapture = "";
+    this.bus.emit("shell:foreground-busy", { busy: false });
   }
 
   isPromptReady(): boolean {
@@ -74,6 +92,7 @@ export class OutputParser {
     this.lastCommand = command;
     // Discard echo accumulated before preexec.
     this.currentOutputCapture = "";
+    this.commandStarted = true;
 
     if (!this.foregroundBusy) {
       this.foregroundBusy = true;
@@ -109,6 +128,7 @@ export class OutputParser {
         this.currentOutputCapture += data.slice(0, markerIdx);
       }
       this.promptReady = false;
+      this.commandStarted = false;
       if (this.foregroundBusy) {
         this.foregroundBusy = false;
         this.bus.emit("shell:foreground-busy", { busy: false });

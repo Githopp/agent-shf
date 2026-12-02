@@ -297,6 +297,10 @@ export class Shell implements InputContext {
     this.outputParser.onCommandEntered(command, cwd);
   }
 
+  onLineCancelled(): void {
+    this.outputParser.onLineCancelled();
+  }
+
   // ── PTY I/O wiring ─────────────────────────────────────────
 
   private setupOutput(): void {

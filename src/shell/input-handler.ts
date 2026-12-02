@@ -82,6 +82,8 @@ export interface InputContext {
   isAgentActive(): boolean;
   writeToPty(data: string): void;
   onCommandEntered(command: string, cwd: string): void;
+  /** Ctrl-C reached the shell (see OutputParser.onLineCancelled). */
+  onLineCancelled?(): void;
   redrawPrompt(): void;
   freshPrompt(): void;
 }
@@ -362,6 +364,7 @@ export class InputHandler {
     } else if (ch === "\x03" || ch === "\x04") {
       this.lineBuffer = "";
       this.lineUnknown = false;
+      if (ch === "\x03") this.ctx.onLineCancelled?.();
     } else if (ch === "\x0b" || ch === "\x15") {
       // Ctrl-K / Ctrl-U: shell kills the line; mirror so lineBuffer stays in sync.
       this.lineBuffer = "";

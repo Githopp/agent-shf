@@ -167,3 +167,27 @@ test("cleanOutput hook runs before stripAnsi so the strategy can match SGR-wrapp
     | undefined;
   assert.equal(done?.payload.output, "bodymore");
 });
+
+test("Ctrl-C after an Enter that started nothing (fish pager pick, open quote) makes the shell idle again", () => {
+  const { parser, events } = makeParser();
+  parser.onCommandEntered("ech", "/start/cwd");
+  assert.equal(parser.isForegroundBusy(), true);
+  parser.onLineCancelled();
+  assert.equal(parser.isForegroundBusy(), false);
+  parser.processData(osc(9999, OWN, "PROMPT"));
+  assert.equal(events.filter((e) => e.name === "shell:command-done").length, 0, "no phantom command recorded");
+});
+
+test("Ctrl-C during a command the shell reported (preexec) keeps it busy until the prompt", () => {
+  const { parser } = makeParser();
+  parser.onCommandEntered("sleep 10", "/start/cwd");
+  parser.processData(osc(9997, OWN, "sleep 10"));
+  parser.onLineCancelled();
+  assert.equal(parser.isForegroundBusy(), true);
+  parser.processData(osc(9999, OWN, "PROMPT"));
+  assert.equal(parser.isForegroundBusy(), false);
+  // The next Enter starts over: without a preexec, Ctrl-C frees it again.
+  parser.onCommandEntered("echo \"open", "/start/cwd");
+  parser.onLineCancelled();
+  assert.equal(parser.isForegroundBusy(), false);
+});
