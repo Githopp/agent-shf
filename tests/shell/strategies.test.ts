@@ -277,6 +277,19 @@ test("fish strategy chains onto an existing fish_prompt rather than clobbering i
   }
 });
 
+test("fish strategy passes --final-rendering (transient prompts) through and sends no READY for it", () => {
+  const cfg = fishStrategy.prepareSpawn(makeOpts());
+  try {
+    const init = fs.readFileSync(path.join(cfg.tmpDir!, "init.fish"), "utf8");
+    assert.match(init, /__agent_sh_orig_fish_prompt \$argv/);
+    const readyLines = init.split("\n").filter((l) => l.includes("9998;"));
+    assert.equal(readyLines.length, 2);
+    for (const line of readyLines) assert.match(line, /contains -- --final-rendering \$argv; or printf/);
+  } finally {
+    cleanup(cfg.tmpDir);
+  }
+});
+
 test("fish envCaptureCommand just runs env -0 (fish -l sources config itself)", () => {
   assert.equal(fishStrategy.envCaptureCommand(), "env -0");
 });
