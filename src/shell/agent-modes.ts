@@ -73,10 +73,10 @@ export function resolveAgentModes(
   const out: ResolvedAgentMode[] = [];
   const aliases: Array<[string, string]> = [];
   for (const [trigger, value] of entries) {
-    // InputHandler keys modes on one UTF-16 code unit. Keep validation tight so
-    // a typo (or an emoji) can't silently create an unreachable mode.
     if (!validTrigger(trigger)) {
-      console.warn(`[agent-sh] agentModes: ignoring trigger ${JSON.stringify(trigger)} (must be one non-space character)`);
+      console.warn(
+        `[agent-sh] agentModes: ignoring trigger ${JSON.stringify(trigger)} ` +
+        `(not a safe key; use one of ${SAFE_TRIGGERS.join(" ")})`);
       continue;
     }
     if (typeof value === "string") {
@@ -101,8 +101,22 @@ export function resolveAgentModes(
   return out;
 }
 
+/**
+ * The keys an agent mode may use. Each is plain ASCII, so it is on every
+ * keyboard layout, and none starts a command you type by hand in bash, zsh
+ * or fish. Left out on purpose:
+ * - `.` `~` `/`: paths (`./x`, `. file`, `.venv/…`, `~/bin/x`, `/usr/…`)
+ * - `!` `$` `%` `^` `` ` `` `\`: history, variables, jobs, `^a^b`,
+ *   command substitution, `\ls`
+ * - `(` `[` `{` `*` `:` `_`: subshells and fish's `(cmd)`, `[ -f x ]`,
+ *   groups, globs, the `:` builtin, fish's `_functions`
+ * - `;` `&` `|` `)` `]` `}`: shell operators
+ * - letters, digits, space, and non-ASCII keys only some layouts have.
+ */
+export const SAFE_TRIGGERS: readonly string[] = [">", "<", "#", "-", "+", ",", "'", "\"", "?", "=", "@"];
+
 function validTrigger(trigger: string): boolean {
-  return trigger.length === 1 && !/\s/.test(trigger) && trigger.charCodeAt(0) >= 32;
+  return SAFE_TRIGGERS.includes(trigger);
 }
 
 /** Validate `settings.agentPresets`: a unique label and something to switch to. */

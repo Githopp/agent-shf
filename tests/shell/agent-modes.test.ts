@@ -281,21 +281,21 @@ test("a string value makes a character an alias of that mode", () => {
   try {
     const modes = resolveAgentModes({
       agentModes: {
-        "#": ">", ".": ">", ",": ">", "'": ">",
+        "#": ">", "<": ">", ",": ">", "'": ">",
         "-": { backend: "claude-code" },
         '"': { backend: "ash", readOnly: true },
-        "!": "?",        // no such mode
-        "~": "#",        // an alias of an alias
-        "%": ">>",       // not a trigger at all
+        "+": "?",        // no such mode
+        "=": "#",        // an alias of an alias
+        "@": ">>",       // not a trigger at all
       },
     });
     assert.deepEqual(modes.map((m) => m.trigger), [">", "-", '"']);
-    assert.deepEqual(modes[0]!.aliases, ["#", ".", ",", "'"]);
+    assert.deepEqual(modes[0]!.aliases, ["#", "<", ",", "'"]);
     assert.deepEqual(modes[1]!.aliases, []);
     assert.equal(warnings.length, 3);
-    assert.match(warnings[0]!, /alias "!": "\?" is not a mode/);
-    assert.match(warnings[1]!, /alias "~": "#" is disabled or itself an alias/);
-    assert.match(warnings[2]!, /alias "%": ">>" is not a mode/);
+    assert.match(warnings[0]!, /alias "\+": "\?" is not a mode/);
+    assert.match(warnings[1]!, /alias "=": "#" is disabled or itself an alias/);
+    assert.match(warnings[2]!, /alias "@": ">>" is not a mode/);
   } finally {
     console.warn = warn;
   }
@@ -426,4 +426,26 @@ test("the active backend's live list wins; a backend that lists nothing has no p
   agent!.picker!()!.cycle(1);
   assert.match(agent!.promptInfo!()!, /pi \(fresh\)/);
   assert.equal(readOnly!.picker!(), undefined);
+});
+
+test("only the safe keys can open a mode; paths, shell syntax and non-ASCII keys are refused", async () => {
+  const { SAFE_TRIGGERS } = await import("../../src/shell/agent-modes.js");
+  assert.deepEqual([...SAFE_TRIGGERS], [">", "<", "#", "-", "+", ",", "'", '"', "?", "=", "@"]);
+  const warnings: string[] = [];
+  const warn = console.warn;
+  console.warn = (msg: string) => { warnings.push(msg); };
+  try {
+    const refused = [".", "~", "/", "!", "$", "%", "^", "`", "\\", "(", "[", "{", "*", ":", "_", ";", "&", "|",
+      "a", "1", " ", "ö", "§", "»"];
+    const modes = resolveAgentModes({
+      agentModes: Object.fromEntries([...refused.map((k) => [k, ">"]), ["@", { readOnly: true }]]),
+    });
+    assert.deepEqual(modes.map((m) => m.trigger), [">", "@"]);
+    assert.deepEqual(modes[0]!.aliases, []);
+    assert.equal(warnings.length, refused.length);
+    // (Integer-like keys such as "1" come first in a JS object, so look it up.)
+    assert.match(warnings.find((w) => w.includes('"."'))!, /ignoring trigger "\." \(not a safe key; use one of > < # - \+ , ' " \? = @\)/);
+  } finally {
+    console.warn = warn;
+  }
 });

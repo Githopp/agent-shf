@@ -442,7 +442,7 @@ keyboard where `>` needs Shift, unshifted keys can open the same agent:
 ```json
 {
   "agentModes": {
-    "#": ">", ".": ">", ",": ">", "'": ">",
+    "#": ">", "<": ">", ",": ">", "'": ">",
     "-": { "label": "claude", "backend": "claude-code" },
     "\"": { "label": "read-only", "backend": "ash", "readOnly": true }
   }
@@ -456,23 +456,43 @@ with a warning.
 
 #### Choosing trigger characters
 
+Only these keys can open a mode:
+
+```text
+>  <  #  -  +  ,  '  "  ?  =  @
+```
+
+Each is plain ASCII, so it exists on every keyboard layout, and none starts a
+command you type by hand in bash, zsh or fish. Any other key in `agentModes`
+is ignored with a warning that lists these. Left out on purpose:
+
+| Keys | Why |
+|---|---|
+| `.` `~` `/` | paths: `./x`, `. file`, `.venv/…`, `~/bin/x`, `/usr/…` |
+| `!` `$` `%` `^` `` ` `` `\` | history (`!!`), variables (`$EDITOR`), jobs (`%1`), `^a^b`, command substitution, `\ls` |
+| `(` `[` `{` `*` `:` `_` | subshells and fish's `(cmd)`, `[ -f x ]`, groups, globs, the `:` builtin, fish's `_functions` |
+| `;` `&` `\|` `)` `]` `}` | shell operators |
+| `ä` `ö` `§` … | only on some keyboard layouts |
+
+Avoid `,` if you use the Nix `comma` tool (`, cowsay`).
+
 A trigger fires only as the first character of an empty line, typed as a
-single key, so it only costs you commands that start with it. `?`, `#`, `"`
-and `'` are safe in bash, zsh and fish (agent-sh clears the shell's copy of
-the keystroke when it enters the mode). Avoid `,` if you use the Nix `comma`
-tool, and `!` (bash history expansion).
+single key. agent-sh keeps triggers out of the way of ordinary shell use:
 
-agent-sh keeps triggers out of the way of ordinary shell use:
-
-- **Paste** never triggers: text pasted at an empty prompt (`./build.sh`,
-  `"$EDITOR" notes`, `# comment`) goes to the shell as is.
+- **Paste** never triggers: text pasted at an empty prompt (`"$EDITOR" notes`,
+  `# comment`) goes to the shell as is.
 - **Recalled lines**: after ↑/↓, Ctrl-P/N, Ctrl-R, Ctrl-Y or Alt-. the shell's
   line holds text agent-sh never saw, so a trigger character is just typed
-  there (`vim notes` ↑ then `.md`). Triggers work again after Enter, Ctrl-C
+  there (`echo 1` ↑ then `+1`). Triggers work again after Enter, Ctrl-C
   or Ctrl-U.
-- **`.`** as a trigger: `/` or `.` typed right after it hands `./` or `..`
-  to the shell, so `./script`, `../x` and `..` keep working. For `. file`
-  use `source file`.
+- **fish autosuggestions**: after you typed something, →, End, Ctrl-E and
+  Ctrl-F accept fish's grey suggestion, so the line counts as unknown too.
+- **Continuation lines** (an open quote, a trailing `\`, fish's history or
+  completion pager): the shell is busy until it runs the command or you press
+  Ctrl-C, so `"` closing a quote or `-` starting a flag is shell text.
+- **The kitty keyboard protocol**, which fish 4 turns on in Ghostty, kitty,
+  WezTerm and foot, changes how Ctrl, Alt and Esc keys arrive; agent-sh reads
+  both encodings the same way.
 - **A leading space** always types at the shell, whatever comes next.
 - Inside a mode, another trigger as the **first** key switches to that mode;
   deleting a query down to one character does not.

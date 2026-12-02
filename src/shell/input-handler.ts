@@ -22,13 +22,6 @@ const PICKER_KEYS: Record<string, "prev" | "next" | "stay" | "keep"> = {
   "\x1b[C": "keep", "\x1bOC": "keep", "\r": "keep",
 };
 
-/**
- * Keys that, typed right after a trigger opened a mode from the shell
- * prompt, mean the trigger was shell syntax after all: with `.` as a
- * trigger, `./build.sh`, `../x` and `..` still reach the shell.
- */
-const SHELL_AFTER_TRIGGER: Record<string, string> = { ".": "./", "~": "/" };
-
 /** Control keys that move the cursor or redraw without changing the line. */
 const LINE_KEEPING_CONTROLS = new Set(["\x01", "\x02", "\x05", "\x06", "\x0c"]);
 
@@ -103,9 +96,6 @@ export class InputHandler {
   private lineUnknown = false;
   /** Inside a bracketed paste (ESC[200~ … ESC[201~): pasted text never triggers. */
   private inPaste = false;
-  /** The trigger that opened the active mode from the shell prompt, until the
-   *  first key typed into it (see SHELL_AFTER_TRIGGER). */
-  private enteredVia: string | null = null;
   /** Mode editor text before the current keystroke was applied. */
   private modeTextBefore = "";
   /** Set while ← has focused the prompt info (the model) for ↑/↓. */
@@ -342,7 +332,7 @@ export class InputHandler {
         // multi-char chunk), and never on a line the shell may already fill.
         if (mode && data.length === 1 && this.lineBuffer === "" && !this.lineUnknown
           && !this.ctx.isForegroundBusy()) {
-          this.enterMode(mode, ch);
+          this.enterMode(mode);
           return;
         }
         this.trackKey(ch);
@@ -394,9 +384,8 @@ export class InputHandler {
     }
   }
 
-  private enterMode(mode: InputModeConfig, via?: string): void {
+  private enterMode(mode: InputModeConfig): void {
     this.activeMode = mode;
-    this.enteredVia = via ?? null;
     this.modeTextBefore = "";
     this.picking = null;
     this.editor.clear();
@@ -413,7 +402,6 @@ export class InputHandler {
   private exitMode(): void {
     this.dismissAutocomplete();
     this.commandMenu = false;
-    this.enteredVia = null;
     this.picking = null;
     this.activeMode = null;
     this.editor.clear();
@@ -425,13 +413,6 @@ export class InputHandler {
 
   printPrompt(): void {
     this.ctx.redrawPrompt();
-  }
-
-  /** Leave the mode and type `text` at the shell prompt instead. */
-  private returnToShell(text: string): void {
-    this.exitMode();
-    this.lineBuffer = text;
-    this.ctx.writeToPty(text);
   }
 
   /** Drop a pending return-to-mode request (e.g. when staging a command). */
@@ -626,15 +607,9 @@ export class InputHandler {
         case "changed": {
           const text = this.editor.text;
           // The first key typed into an empty prompt (not a deletion back
-          // down to one character) can be another trigger or shell syntax.
+          // down to one character) can be another mode's trigger.
           const firstKey = this.modeTextBefore === "" && text.length === 1;
           this.modeTextBefore = text;
-          const via = this.enteredVia;
-          this.enteredVia = null;
-          if (firstKey && via && SHELL_AFTER_TRIGGER[via]?.includes(text)) {
-            this.returnToShell(via + text);
-            return;
-          }
           const switchMode = firstKey ? this.modes.get(text) : undefined;
           if (switchMode && switchMode !== this.activeMode) {
             this.view.beginFrame();

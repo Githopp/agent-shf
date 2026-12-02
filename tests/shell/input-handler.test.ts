@@ -321,7 +321,7 @@ test("a bare command without choices still runs at once", () => {
 
 /** > with aliases plus a second mode on "-" whose submits are tagged. */
 function aliasHarness() {
-  const h = makeHarness({ aliases: ["#", ".", ",", "'"] });
+  const h = makeHarness({ aliases: ["#", "+", ",", "'"] });
   h.bus.emit("input-mode:register", {
     id: "claude",
     trigger: "-",
@@ -337,7 +337,7 @@ function aliasHarness() {
 const type = (h: Harness, text: string) => { for (const ch of text) h.handler.handleInput(ch); };
 
 test("each alias opens the same mode as its trigger", () => {
-  for (const trigger of ["#", ".", ",", "'"]) {
+  for (const trigger of ["#", "+", ",", "'"]) {
     const h = aliasHarness();
     h.handler.handleInput(trigger);
     type(h, "hi");
@@ -363,8 +363,8 @@ test("an alias that clashes with a taken trigger is reported, the rest still reg
 
 test("pasted text starting with a trigger goes to the shell, bracketed or not", () => {
   const h = aliasHarness();
-  h.handler.handleInput("./build.sh --fast");
-  assert.equal(h.ptyWrites.join(""), "./build.sh --fast");
+  h.handler.handleInput("'/opt/my app/run' --fast");
+  assert.equal(h.ptyWrites.join(""), "'/opt/my app/run' --fast");
   h.handler.handleInput("\x15");
 
   // A bracketed paste whose text arrives as its own one-character chunk.
@@ -378,13 +378,13 @@ test("pasted text starting with a trigger goes to the shell, bracketed or not", 
 
 test("after ↑ recalls a shell command, typing a trigger character edits that line", () => {
   const h = aliasHarness();
-  h.handler.handleInput("\x1b[A");   // bash recalls "vim notes" — agent-sh never sees it
-  h.handler.handleInput(".");
-  type(h, "md");
-  assert.deepEqual(h.ptyWrites, ["\x1b[A", ".", "m", "d"]);
+  h.handler.handleInput("\x1b[A");   // bash recalls "echo 1" — agent-sh never sees it
+  h.handler.handleInput("+");
+  type(h, "1");
+  assert.deepEqual(h.ptyWrites, ["\x1b[A", "+", "1"]);
 
   h.handler.handleInput("\r");      // runs it; the next prompt is empty again
-  h.handler.handleInput(".");
+  h.handler.handleInput("+");
   type(h, "hi");
   h.handler.handleInput("\r");
   assert.deepEqual(h.submitted, ["hi"]);
@@ -408,26 +408,6 @@ test("after ↑ recalls a shell command, typing a trigger character edits that l
   type(m, "ok");
   m.handler.handleInput("\r");
   assert.deepEqual(m.submitted, ["ok"]);
-});
-
-test("./ and .. right after the . trigger reach the shell", () => {
-  for (const second of ["/", "."]) {
-    const h = aliasHarness();
-    h.handler.handleInput(".");
-    h.handler.handleInput(second);
-    type(h, "x");
-    assert.equal(h.ptyWrites.at(-2), `.${second}`, "trigger and key go to the shell together");
-    assert.equal(h.ptyWrites.at(-1), "x", "typing continues on the shell line");
-    h.handler.handleInput("\r");
-    assert.deepEqual(h.submitted, []);
-  }
-
-  // Anything else is a query; a later "/" is just text.
-  const q = aliasHarness();
-  q.handler.handleInput(".");
-  type(q, "why/how");
-  q.handler.handleInput("\r");
-  assert.deepEqual(q.submitted, ["why/how"]);
 });
 
 test("another trigger as the first key switches mode; deleting back to one character does not", () => {

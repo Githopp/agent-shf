@@ -208,7 +208,8 @@ export interface Settings {
    * Agent activation triggers, keyed by the character typed at an empty
    * prompt. Omitted -> `{ ">": {} }`. If a map is given, `>` stays available
    * unless it is set to `false`. A string value aliases another trigger
-   * (`"#": ">"` opens the `>` mode with `#`).
+   * (`"#": ">"` opens the `>` mode with `#`). Only the keys in
+   * SAFE_TRIGGERS (src/shell/agent-modes.ts) are accepted.
    */
   agentModes?: Record<string, AgentModeSetting>;
   /**
