@@ -608,3 +608,23 @@ test("kitty keyboard protocol: Ctrl-C still cancels a running agent", () => {
   h.handler.handleInput("\x03");
   assert.equal(cancels.length, 2);
 });
+
+test("kitty keyboard protocol: Esc (\\x1b[27u) leaves the mode, and backs out of the model picker", () => {
+  const h = makeHarness();
+  h.handler.handleInput(">");
+  type(h, "half a question");
+  h.handler.handleInput("\x1b[27u");
+  h.handler.handleInput("x");
+  assert.equal(h.ptyWrites.at(-1), "x", "back at the shell");
+  assert.deepEqual(h.submitted, []);
+
+  const p = pickerHarness();
+  p.handler.handleInput(">");
+  p.handler.handleInput("\x1b[D");
+  p.handler.handleInput("\x1b[B");
+  p.handler.handleInput("\x1b[27u");
+  assert.equal(p.model(), "deepseek");
+  type(p, "still here");
+  p.handler.handleInput("\r");
+  assert.deepEqual(p.submitted, ["still here"]);
+});

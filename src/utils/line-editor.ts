@@ -364,6 +364,9 @@ export class LineEditor {
   private readonly bindings: Record<string, () => LineEditAction | null> = {
     "enter":         () => ({ action: "submit", buffer: this.text }),
     "ctrl+c":        () => ({ action: "cancel" }),
+    // Kitty protocol Esc (\x1b[27u); a legacy bare \x1b cancels through
+    // flushPendingEscape once no sequence follows it.
+    "escape":        () => ({ action: "cancel" }),
     "tab":           () => ({ action: "tab" }),
     "backspace":     () => this.deleteBackward(),
     "ctrl+d":        () => this._buf.length === 0 ? { action: "delete-empty" } : this.deleteForward(),
