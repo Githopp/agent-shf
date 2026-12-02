@@ -353,6 +353,8 @@ export default function agentBackend(ctx: ExtensionContext): void {
     bus.emit("agent:register-backend", {
       name: "ash",
       capabilities: { readOnly: true, terminalOnly: true, systemPrompt: true },
+      models: () => ((ctx.call("agent:get-models") as Model[] | undefined) ?? [])
+        .map(({ id, provider }) => ({ id, provider })),
       kill: () => {
         ashActive = false;
         bus.emit("command:unregister", { name: "/compact" });

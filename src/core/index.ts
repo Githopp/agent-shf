@@ -144,6 +144,15 @@ export function createCore(config: AppConfig): AgentShellCore {
     };
   });
   handlers.define("backend:names", () => [...backends.keys()]);
+  /** A backend's model list, also while another backend is active. */
+  handlers.define("backend:models", (name: string) => {
+    try {
+      const listed = backends.get(name)?.models?.();
+      return Array.isArray(listed) ? listed : [];
+    } catch {
+      return [];
+    }
+  });
 
   bus.on("config:list-backends", () => {
     const list = [...backends.keys()]

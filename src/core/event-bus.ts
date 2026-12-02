@@ -17,6 +17,10 @@ export interface BackendRegistration {
   kill: () => void;
   start?: () => Promise<void>;
   capabilities?: BackendCapabilities;
+  /** Models this backend can switch to, answered while it is inactive too
+   *  (config:get-models only reaches the active backend). A backend that
+   *  lists asynchronously returns what it last saw. */
+  models?: () => Array<{ id: string; provider: string }>;
 }
 
 /** Typed event map — every event has a known payload shape. */

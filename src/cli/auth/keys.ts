@@ -1,7 +1,7 @@
 // Resolution order: settings.json → keys.json → env var.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { CONFIG_DIR, getSettings, expandEnvVars } from "../../core/settings.js";
+import { CONFIG_DIR, getSettings, resolveSecret } from "../../core/settings.js";
 
 export const KEYS_PATH = path.join(CONFIG_DIR, "keys.json");
 
@@ -122,7 +122,7 @@ export function reloadKeysFile(): void {
 export function resolveApiKey(providerId: string): ResolvedKey {
   const settingsKey = getSettings().providers?.[providerId]?.apiKey;
   if (settingsKey) {
-    const expanded = expandEnvVars(settingsKey);
+    const expanded = resolveSecret(settingsKey);
     if (expanded) return { key: expanded, source: "settings" };
   }
 

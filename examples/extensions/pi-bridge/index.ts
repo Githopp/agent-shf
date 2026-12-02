@@ -487,6 +487,12 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.emit("agent:register-backend", {
     name: "pi",
+    // The list pi gave at its last boot or /model, also while another
+    // backend is active (agent-sh's prompt picker: ← then ↑/↓).
+    models: () => {
+      void refreshModels();
+      return modelCache.slice();
+    },
     start: async () => {
       await boot();
       wireListeners();
@@ -532,7 +538,8 @@ export default function activate(ctx: ExtensionContext): void {
       session = null;
       runtime = null;
       modelRuntime = null;
-      modelCache = [];
+      // modelCache stays: it answers `models` while pi is inactive, and the
+      // next boot refreshes it (config:get-models checks the session first).
       booting = true;
     },
   });

@@ -40,6 +40,7 @@ export function ashEngine(options: AshEngineOptions): HostExtension {
       ctx.bus.emit("agent:register-backend", {
         name: "ash",
         capabilities: { readOnly: true, terminalOnly: true, systemPrompt: true },
+        models: () => [{ id: model.id, provider: model.provider }],
         start: async () => {
           if (loop) await loop.dispose();
           loop = new AgentLoop({

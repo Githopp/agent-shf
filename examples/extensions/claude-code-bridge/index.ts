@@ -107,7 +107,11 @@ export default function activate(ctx: ExtensionContext): void {
   const listeners: Array<{ event: string; fn: Function; pipe?: boolean }> = [];
 
   const emitIdentity = () => {
-    bus.emit("agent:info", { name: "claude-code", version: "1.0", ...(model ? { model } : {}) } as any);
+    // provider matches the one config:get-models lists, so a mode that
+    // switches to a listed model sees the switch confirmed.
+    bus.emit("agent:info", {
+      name: "claude-code", version: "1.0", provider: "claude-code", ...(model ? { model } : {}),
+    } as any);
   };
 
   // ── suggest_command: stage a command at the user's shell prompt ──
@@ -546,6 +550,8 @@ export default function activate(ctx: ExtensionContext): void {
     name: "claude-code",
     // Enforced by runOptions(): tool allowlist + PreToolUse guard + bwrap.
     capabilities: { readOnly: true, terminalOnly: true, systemPrompt: true },
+    // What /model offers, also before claude-code was first activated.
+    models: () => models.map((id) => ({ id, provider: "claude-code" })),
     start: async () => {
       wireListeners();
       emitIdentity();

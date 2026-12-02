@@ -43,7 +43,10 @@ export interface RemoteSession {
 export interface InputModeConfig {
   id: string;              // unique identifier, e.g. "agent", "translate"
   trigger: string;         // single char trigger at empty line start: "?", ">"
-  label: string;           // human-readable label shown in prompt
+  /** More single-char triggers that open this same mode, e.g. ["#", "."]
+   *  as easier-to-type alternatives to ">". */
+  aliases?: string[];
+  label: string;         // human-readable label shown in prompt
   promptIcon: string;      // the chevron/icon character, e.g. "❯", "⟩"
   indicator: string;       // status indicator shown before the icon, e.g. "❓", "●"
   onSubmit(query: string, bus: EventBus): void;
@@ -55,6 +58,18 @@ export interface InputModeConfig {
   /** Text shown before the indicator in place of the backend/model info;
    *  undefined keeps the default. */
   promptInfo?(): string | undefined;
+  /** ← with the cursor at the start of the input highlights the prompt info
+   *  and asks for a picker; ↑/↓ then step it (promptInfo shows the pick),
+   *  Enter, → or typing keep the pick, Esc restores the one from before ←.
+   *  Undefined when there is nothing to pick. */
+  picker?(): ModePicker | undefined;
+}
+
+export interface ModePicker {
+  /** Step the choice; false when it did not change. */
+  cycle(delta: -1 | 1): boolean;
+  /** Restore the choice from before the picker opened. */
+  cancel(): void;
 }
 
 export interface TerminalSession {

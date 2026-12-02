@@ -182,7 +182,7 @@ async function main(): Promise<void> {
       }
     }
 
-    const triggers = agentModes.map((mode) => mode.trigger).join(" ") || ">";
+    const triggers = agentModes.flatMap((mode) => [mode.trigger, ...mode.aliases]).join(" ") || ">";
     const presetHint = agentPresets.length > 0 ? ` · ${p.warning}↑↓${p.muted} picks the model` : "";
     const hint = `${p.muted}Type ${p.warning}${triggers}${p.muted} to ask AI${presetHint} · ${p.warning}>/help${p.muted} for commands · ${p.warning}exit${p.muted} leaves${p.reset}`;
     const borderLine = `${p.muted}${"─".repeat(bannerW)}${p.reset}`;

@@ -4,10 +4,18 @@ import * as path from "node:path";
 import type { BackendCapabilities, EventBus } from "../core/event-bus.js";
 import type { AgentModeConfig, AgentModeSetting, AgentPreset, Settings } from "../core/settings.js";
 import { palette as p } from "../utils/palette.js";
-import type { InputModeConfig } from "./host-types.js";
+import type { InputModeConfig, ModePicker } from "./host-types.js";
+
+/** One entry of a backend's model list. */
+interface ModelRef {
+  id: string;
+  provider: string;
+}
 
 export interface ResolvedAgentMode extends AgentModeConfig {
   trigger: string;
+  /** More characters that open this same mode (settings: `"#": ">"`). */
+  aliases: string[];
   label: string;
   promptIcon: string;
   indicator: string;
@@ -18,6 +26,7 @@ export interface ResolvedAgentMode extends AgentModeConfig {
 function defaultMode(trigger: string): ResolvedAgentMode {
   return {
     trigger,
+    aliases: [],
     label: trigger === ">" ? "agent" : `agent ${trigger}`,
     promptIcon: trigger === ">" ? "❯" : trigger,
     indicator: "●",
@@ -26,7 +35,7 @@ function defaultMode(trigger: string): ResolvedAgentMode {
   };
 }
 
-function resolveOne(trigger: string, raw: AgentModeSetting): ResolvedAgentMode | null {
+function resolveOne(trigger: string, raw: AgentModeConfig | boolean): ResolvedAgentMode | null {
   if (raw === false || raw === null) return null;
   const cfg: AgentModeConfig = raw === true ? {} : raw;
   const base = defaultMode(trigger);
@@ -35,6 +44,7 @@ function resolveOne(trigger: string, raw: AgentModeSetting): ResolvedAgentMode |
     ...base,
     ...cfg,
     trigger,
+    aliases: [],
     label: cfg.label ?? base.label,
     promptIcon: cfg.promptIcon ?? base.promptIcon,
     indicator: cfg.indicator ?? (restricted ? "○" : base.indicator),
@@ -48,7 +58,8 @@ function resolveOne(trigger: string, raw: AgentModeSetting): ResolvedAgentMode |
  *
  * An absent/empty map means the historical single `>` mode. When a map is
  * present, `>` stays available unless explicitly disabled with `false`, so
- * users can add `'`/`"` without re-declaring the default.
+ * users can add `'`/`"` without re-declaring the default. A string value
+ * makes that character an alias: `"#": ">"` opens the `>` mode with `#`.
  */
 export function resolveAgentModes(
   settings: Pick<Settings, "agentModes"> = {},
@@ -60,17 +71,38 @@ export function resolveAgentModes(
   if (!Object.prototype.hasOwnProperty.call(raw, ">")) entries.unshift([">", {}]);
 
   const out: ResolvedAgentMode[] = [];
+  const aliases: Array<[string, string]> = [];
   for (const [trigger, value] of entries) {
     // InputHandler keys modes on one UTF-16 code unit. Keep validation tight so
     // a typo (or an emoji) can't silently create an unreachable mode.
-    if (trigger.length !== 1 || /\s/.test(trigger) || trigger.charCodeAt(0) < 32) {
+    if (!validTrigger(trigger)) {
       console.warn(`[agent-sh] agentModes: ignoring trigger ${JSON.stringify(trigger)} (must be one non-space character)`);
+      continue;
+    }
+    if (typeof value === "string") {
+      aliases.push([trigger, value]);
       continue;
     }
     const mode = resolveOne(trigger, value);
     if (mode) out.push(mode);
   }
+
+  for (const [alias, target] of aliases) {
+    const mode = out.find((m) => m.trigger === target);
+    if (!mode) {
+      const why = validTrigger(target) && Object.prototype.hasOwnProperty.call(raw, target)
+        ? "is disabled or itself an alias"
+        : "is not a mode";
+      console.warn(`[agent-sh] agentModes: ignoring alias ${JSON.stringify(alias)}: ${JSON.stringify(target)} ${why}`);
+      continue;
+    }
+    mode.aliases.push(alias);
+  }
   return out;
+}
+
+function validTrigger(trigger: string): boolean {
+  return trigger.length === 1 && !/\s/.test(trigger) && trigger.charCodeAt(0) >= 32;
 }
 
 /** Validate `settings.agentPresets`: a unique label and something to switch to. */
@@ -204,6 +236,17 @@ class PresetSelector {
 
   rematch(): void { this.matched = false; }
 
+  /** The presets as the prompt picker (← then ↑/↓); cancel restores the pick. */
+  picker(): ModePicker | undefined {
+    if (this.presets.length === 0) return undefined;
+    this.match();
+    const before = this.index;
+    return {
+      cycle: (delta) => this.cycle(delta),
+      cancel: () => { this.index = before; },
+    };
+  }
+
   private match(): void {
     if (this.matched) return;
     const { backend, identity } = this.active();
@@ -243,12 +286,32 @@ export function registerAgentModes(
   const registered: InputModeConfig[] = [];
 
   let identity: Identity | null = deps.initialIdentity ?? null;
+  /** The last agent:info of each backend, for prompt labels. */
+  const identities = new Map<string, Identity>();
+  if (identity) identities.set(identity.name, identity);
   bus.on("agent:info", (info) => {
     identity = { name: info.name, model: info.model, provider: info.provider };
+    identities.set(info.name, identity);
   });
 
   const activeBackend = (): ActiveBackend | null =>
     (call?.("backend:active") as ActiveBackend | null | undefined) ?? null;
+
+  // The backend you chose: the one agent-sh started on, or your last
+  // /backend. A pinned mode (`"-": { "backend": "claude-code" }`) switches
+  // away for its own queries only; a mode without a pin or preset pick goes
+  // back here rather than answering on whatever the last pinned query left.
+  let home: string | null = null;
+  const homeBackend = (): string | null => (home ??= activeBackend()?.name ?? null);
+  bus.on("config:switch-backend", (e) => { if (e.persist !== false) home = e.name; });
+
+  /** "name (model)", dimmed, like the default prompt info. */
+  const describe = (backend: string | undefined, model?: string): string | undefined => {
+    if (!backend && !model) return undefined;
+    const name = backend ?? activeBackend()?.name ?? "";
+    const shown = model ?? identities.get(name)?.model;
+    return `${p.dim}${name}${shown ? ` (${shown})` : ""}${p.reset}`;
+  };
 
   const selector = new PresetSelector(presets, () => ({
     backend: activeBackend()?.name ?? null,
@@ -258,6 +321,19 @@ export function registerAgentModes(
   // switch with persist:false and leave the selection alone.
   bus.on("config:switch-backend", (e) => { if (e.persist !== false) selector.rematch(); });
   bus.on("config:switch-model", (e) => { if (e.persist !== false) selector.rematch(); });
+
+  /** What `backend` can switch to: the live list while it is active, else
+   *  what its registration answers (pi: the list from its last boot). */
+  const listModels = (backend: string): ModelRef[] => {
+    if (backend === activeBackend()?.name) {
+      const live = bus.emitPipe("config:get-models", { models: [], active: null });
+      if (Array.isArray(live?.models) && live.models.length > 0) {
+        return live.models.map(({ id, provider }) => ({ id, provider }));
+      }
+    }
+    const listed = call?.("backend:models", backend);
+    return Array.isArray(listed) ? (listed as ModelRef[]) : [];
+  };
 
   /** Ask the backend for a model and wait until it confirms (pi switches asynchronously). */
   const switchModel = (target: Target): Promise<string | null> => {
@@ -308,7 +384,52 @@ export function registerAgentModes(
     }
 
     const pinned = pinnedTarget(mode, presets);
-    const target = (): Target | undefined => pinned ?? selector.current();
+    /** The model picked in this mode's prompt (← then ↑/↓): it answers this
+     *  mode's queries for the rest of the session, settings stay untouched. */
+    let picked: ModelRef | null = null;
+    const withPick = (t: Target): Target =>
+      picked ? { ...t, model: picked.id, provider: picked.provider } : t;
+    const target = (): Target | undefined => {
+      if (pinned) return withPick(pinned);
+      const pick = selector.current();
+      if (pick) return pick;
+      const backend = call ? homeBackend() : null;
+      return backend ? withPick({ backend }) : undefined;
+    };
+    if (!pinned) {
+      // A mode that follows your backend drops its pick when you choose a
+      // backend or model by hand (/backend, /model persist; modes do not).
+      const drop = (e: { persist?: boolean }) => { if (e.persist !== false) picked = null; };
+      bus.on("config:switch-backend", drop);
+      bus.on("config:switch-model", drop);
+    }
+
+    /** The backend this mode's queries go to, whose models the picker lists. */
+    const modelPicker = (): ModePicker | undefined => {
+      const backend = pinned ? (pinned.backend ?? activeBackend()?.name) : homeBackend();
+      if (!backend) return undefined;
+      const models = listModels(backend);
+      if (models.length === 0) return undefined;
+      const own = identities.get(backend);
+      const current: Target = picked
+        ? { model: picked.id, provider: picked.provider }
+        : pinned?.model ? { model: pinned.model, provider: pinned.provider }
+        : { model: own?.model, provider: own?.provider };
+      const start = models.findIndex((m) => modelMatches({ name: backend, model: m.id, provider: m.provider }, current));
+      let index = start;
+      const before = picked;
+      return {
+        cycle(delta) {
+          const n = models.length;
+          const next = index === -1 ? (delta > 0 ? 0 : n - 1) : (index + delta + n) % n;
+          if (next === index) return false;
+          index = next;
+          picked = models[index]!;
+          return true;
+        },
+        cancel() { picked = before; index = start; },
+      };
+    };
 
     const submit = (query: string, b: EventBus, chosen: Target | undefined): void => {
       const active = activeBackend();
@@ -368,6 +489,7 @@ export function registerAgentModes(
     const config: InputModeConfig = {
       id: modeId(mode.trigger),
       trigger: mode.trigger,
+      ...(mode.aliases.length > 0 ? { aliases: mode.aliases } : {}),
       label: mode.label,
       promptIcon: mode.promptIcon,
       indicator: mode.indicator,
@@ -403,12 +525,27 @@ export function registerAgentModes(
 
     if (!pinned && presets.length > 0) {
       config.onArrow = (delta) => selector.cycle(delta);
+      config.picker = () => selector.picker();
       config.promptInfo = () => {
         const preset = selector.current();
         return preset ? `${p.accent}${preset.label}${p.reset}${p.dim} ↕${p.reset}` : undefined;
       };
     } else if (pinned?.label) {
-      config.promptInfo = () => `${p.dim}${pinned.label}${p.reset}`;
+      config.picker = modelPicker;
+      config.promptInfo = () =>
+        `${p.dim}${pinned.label}${picked ? ` (${picked.id})` : ""}${p.reset}`;
+    } else if (pinned) {
+      config.picker = modelPicker;
+      // Name where the query goes, not the backend that happens to be active.
+      config.promptInfo = () => describe(pinned.backend, picked?.id ?? pinned.model);
+    } else if (call) {
+      config.picker = modelPicker;
+      config.promptInfo = () => {
+        const backend = homeBackend();
+        if (!backend) return undefined;
+        if (picked) return describe(backend, picked.id);
+        return backend !== activeBackend()?.name ? describe(backend) : undefined;
+      };
     }
 
     bus.emit("input-mode:register", config);

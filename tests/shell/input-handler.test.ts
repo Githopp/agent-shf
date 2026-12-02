@@ -10,6 +10,7 @@ process.env.AGENT_SH_HOME = TEST_HOME;
 const { InputHandler } = await import("../../src/shell/input-handler.js");
 const { TuiInputView } = await import("../../src/shell/tui-input-view.js");
 const { EventBus } = await import("../../src/core/event-bus.js");
+type InputModeConfig = import("../../src/shell/host-types.js").InputModeConfig;
 const HISTORY_FILE = join(TEST_HOME, "input-history");
 
 interface Harness {
@@ -18,14 +19,17 @@ interface Harness {
   submitted: string[];
   commands: { name: string; args: string }[];
   ptyWrites: string[];
+  /** Everything the prompt view wrote to the terminal. */
+  screen: string[];
 }
 
-function makeHarness(): Harness {
+function makeHarness(opts: { aliases?: string[]; mode?: Partial<InputModeConfig> } = {}): Harness {
   const bus = new EventBus();
   const handlerMap = new Map<string, (...a: unknown[]) => unknown>();
   const ptyWrites: string[] = [];
+  const screen: string[] = [];
   const surface = {
-    write: () => {},
+    write: (s: string) => { screen.push(s); },
     writeLine: () => {},
     columns: 80,
     rows: 24,
@@ -57,13 +61,15 @@ function makeHarness(): Harness {
   bus.emit("input-mode:register", {
     id: "agent",
     trigger: ">",
+    ...(opts.aliases ? { aliases: opts.aliases } : {}),
     label: "agent",
     promptIcon: "❯",
     indicator: "●",
     onSubmit(query, b) { b.emit("agent:submit", { query }); },
     returnToSelf: true,
+    ...opts.mode,
   });
-  return { handler, bus, submitted, commands, ptyWrites };
+  return { handler, bus, submitted, commands, ptyWrites, screen };
 }
 
 test.afterEach(() => {
@@ -309,4 +315,239 @@ test("a bare command without choices still runs at once", () => {
   h.handler.handleInput("/help");
   h.handler.handleInput("\r");
   assert.deepEqual(h.commands, [{ name: "/help", args: "" }]);
+});
+
+// ── Alternative triggers ─────────────────────────────────────────
+
+/** > with aliases plus a second mode on "-" whose submits are tagged. */
+function aliasHarness() {
+  const h = makeHarness({ aliases: ["#", ".", ",", "'"] });
+  h.bus.emit("input-mode:register", {
+    id: "claude",
+    trigger: "-",
+    label: "claude",
+    promptIcon: "-",
+    indicator: "●",
+    onSubmit(query, b) { b.emit("agent:submit", { query: `claude:${query}` }); },
+    returnToSelf: false,
+  });
+  return h;
+}
+
+const type = (h: Harness, text: string) => { for (const ch of text) h.handler.handleInput(ch); };
+
+test("each alias opens the same mode as its trigger", () => {
+  for (const trigger of ["#", ".", ",", "'"]) {
+    const h = aliasHarness();
+    h.handler.handleInput(trigger);
+    type(h, "hi");
+    h.handler.handleInput("\r");
+    assert.deepEqual(h.submitted, ["hi"], `trigger ${trigger}`);
+  }
+});
+
+test("an alias that clashes with a taken trigger is reported, the rest still register", () => {
+  const h = aliasHarness();
+  const errors: string[] = [];
+  h.bus.on("ui:error", ({ message }) => errors.push(message));
+  h.bus.emit("input-mode:register", {
+    id: "other", trigger: "?", aliases: ["-", "!"], label: "other", promptIcon: "?", indicator: "●",
+    onSubmit(query, b) { b.emit("agent:submit", { query: `other:${query}` }); }, returnToSelf: false,
+  });
+  assert.match(errors[0]!, /alias "-" — already taken by "claude"/);
+  h.handler.handleInput("!");
+  type(h, "x");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["other:x"]);
+});
+
+test("pasted text starting with a trigger goes to the shell, bracketed or not", () => {
+  const h = aliasHarness();
+  h.handler.handleInput("./build.sh --fast");
+  assert.equal(h.ptyWrites.join(""), "./build.sh --fast");
+  h.handler.handleInput("\x15");
+
+  // A bracketed paste whose text arrives as its own one-character chunk.
+  h.handler.handleInput("\x1b[200~");
+  h.handler.handleInput('"');
+  h.handler.handleInput('$EDITOR"\x1b[201~');
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, []);
+  assert.ok(h.ptyWrites.includes('"'), "the pasted quote reached the shell");
+});
+
+test("after ↑ recalls a shell command, typing a trigger character edits that line", () => {
+  const h = aliasHarness();
+  h.handler.handleInput("\x1b[A");   // bash recalls "vim notes" — agent-sh never sees it
+  h.handler.handleInput(".");
+  type(h, "md");
+  assert.deepEqual(h.ptyWrites, ["\x1b[A", ".", "m", "d"]);
+
+  h.handler.handleInput("\r");      // runs it; the next prompt is empty again
+  h.handler.handleInput(".");
+  type(h, "hi");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["hi"]);
+
+  for (const key of ["\x10", "\x12", "\x1b.", "\x19"]) {   // Ctrl-P, Ctrl-R, Alt-., Ctrl-Y
+    const k = aliasHarness();
+    k.handler.handleInput(key);
+    k.handler.handleInput("-");
+    assert.ok(k.ptyWrites.includes("-"), `after ${JSON.stringify(key)} the trigger is typed text`);
+    k.handler.handleInput("\x15");    // Ctrl-U empties the line: triggers work again
+    k.handler.handleInput("-");
+    type(k, "q");
+    k.handler.handleInput("\r");
+    assert.deepEqual(k.submitted, ["claude:q"]);
+  }
+
+  // ←/→, focus reports and cursor keys leave an empty line empty.
+  const m = aliasHarness();
+  for (const key of ["\x1b[D", "\x1b[I", "\x01", "\x05"]) m.handler.handleInput(key);
+  m.handler.handleInput("#");
+  type(m, "ok");
+  m.handler.handleInput("\r");
+  assert.deepEqual(m.submitted, ["ok"]);
+});
+
+test("./ and .. right after the . trigger reach the shell", () => {
+  for (const second of ["/", "."]) {
+    const h = aliasHarness();
+    h.handler.handleInput(".");
+    h.handler.handleInput(second);
+    type(h, "x");
+    assert.equal(h.ptyWrites.at(-2), `.${second}`, "trigger and key go to the shell together");
+    assert.equal(h.ptyWrites.at(-1), "x", "typing continues on the shell line");
+    h.handler.handleInput("\r");
+    assert.deepEqual(h.submitted, []);
+  }
+
+  // Anything else is a query; a later "/" is just text.
+  const q = aliasHarness();
+  q.handler.handleInput(".");
+  type(q, "why/how");
+  q.handler.handleInput("\r");
+  assert.deepEqual(q.submitted, ["why/how"]);
+});
+
+test("another trigger as the first key switches mode; deleting back to one character does not", () => {
+  const h = aliasHarness();
+  h.handler.handleInput(">");
+  h.handler.handleInput("-");          // first key: switch to the claude mode
+  type(h, "a");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["claude:a"]);
+
+  const k = aliasHarness();
+  k.handler.handleInput(">");
+  type(k, "x-");
+  k.handler.handleInput("\x7f");     // "x-" → "x"
+  k.handler.handleInput("\x7f");     // "x" → ""
+  type(k, "-v");                       // "-" typed into the empty prompt switches…
+  k.handler.handleInput("\r");
+  assert.deepEqual(k.submitted, ["claude:v"]);
+
+  const d = aliasHarness();
+  d.handler.handleInput("-");
+  d.handler.handleInput("\x1b[200~#ab\x1b[201~");
+  d.handler.handleInput("\x7f");
+  d.handler.handleInput("\x7f");     // "#ab" → "#": a trigger, but reached by deleting
+  type(d, "c");
+  d.handler.handleInput("\r");
+  assert.deepEqual(d.submitted, ["claude:#c"]);
+});
+
+/** A mode whose prompt info names a model that ← then ↑/↓ can change. */
+function pickerHarness() {
+  const models = ["deepseek", "large", "qwen"];
+  let index = 0;
+  const log: string[] = [];
+  const h = makeHarness({
+    mode: {
+      promptInfo: () => `pi (${models[index]})`,
+      picker: () => {
+        const before = index;
+        log.push("open");
+        return {
+          cycle(delta: -1 | 1) {
+            index = (index + delta + models.length) % models.length;
+            log.push(models[index]!);
+            return true;
+          },
+          cancel() { index = before; log.push("cancel"); },
+        };
+      },
+    },
+  });
+  return { ...h, log, model: () => models[index] };
+}
+
+test("← on the empty input highlights the model, ↑/↓ step it, Enter keeps it and sends nothing", () => {
+  const h = pickerHarness();
+  h.handler.handleInput(">");
+  h.screen.length = 0;
+  h.handler.handleInput("\x1b[D");
+  assert.deepEqual(h.log, ["open"]);
+  assert.ok(h.screen.join("").includes("\x1b[7mpi (deepseek)\x1b[27m"), "the model is shown highlighted");
+  h.handler.handleInput("\x1b[B");
+  h.handler.handleInput("\x1b[B");
+  h.handler.handleInput("\x1bOA");   // application cursor mode ↑
+  assert.equal(h.model(), "large");
+  h.screen.length = 0;
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, [], "Enter only leaves the picker");
+  assert.ok(!h.screen.join("").includes("\x1b[7m"), "the highlight is gone");
+  type(h, "hi");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["hi"]);
+  assert.equal(h.model(), "large");
+  assert.deepEqual(h.log, ["open", "large", "qwen", "large"]);
+});
+
+test("Esc and Ctrl-C restore the model from before ←; typing keeps the pick and types", async () => {
+  const h = pickerHarness();
+  h.handler.handleInput(">");
+  h.handler.handleInput("\x1b[D");
+  h.handler.handleInput("\x1b[B");
+  h.handler.handleInput("\x03");     // Ctrl-C: back out of the picker, not the mode
+  assert.equal(h.model(), "deepseek");
+
+  h.handler.handleInput("\x1b[D");
+  h.handler.handleInput("\x1b[B");
+  h.handler.handleInput("\x1b");
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(h.model(), "deepseek");
+
+  h.handler.handleInput("\x1b[D");
+  h.handler.handleInput("\x1b[B");
+  type(h, "ok");
+  h.handler.handleInput("\r");
+  assert.equal(h.model(), "large");
+  assert.deepEqual(h.submitted, ["ok"]);
+  assert.deepEqual(h.log, ["open", "large", "cancel", "open", "large", "cancel", "open", "large"]);
+});
+
+test("← moves through the text first; a mode without a picker keeps ← and ↑ as before", () => {
+  const h = pickerHarness();
+  h.handler.handleInput(">");
+  type(h, "ab");
+  h.handler.handleInput("\x1b[D");
+  h.handler.handleInput("\x1b[D");   // cursor at the start of the text
+  assert.deepEqual(h.log, []);
+  h.handler.handleInput("\x1b[D");   // one more: the model
+  assert.deepEqual(h.log, ["open"]);
+  h.handler.handleInput("\x1b[C");   // → back to the text, the cursor where it was
+  type(h, "X");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["Xab"]);
+
+  const plain = makeHarness();
+  plain.handler.handleInput(">");
+  type(plain, "first");
+  plain.handler.handleInput("\r");
+  plain.handler.handleInput(">");
+  plain.handler.handleInput("\x1b[D");
+  plain.handler.handleInput("\x1b[A"); // history, as without the picker
+  plain.handler.handleInput("\r");
+  assert.deepEqual(plain.submitted, ["first", "first"]);
 });

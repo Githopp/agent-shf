@@ -262,7 +262,7 @@ agent-sh --provider ollama        # use a specific provider
 agent-sh --provider ollama --model gemma4  # override the default model
 ```
 
-The `apiKey` field supports `$ENV_VAR` and `${ENV_VAR}` syntax — variables are expanded at runtime, so you don't store secrets in the file.
+The `apiKey` field supports `$ENV_VAR` and `${ENV_VAR}` syntax — variables are expanded at runtime, so you don't store secrets in the file. A value starting with `!` is a command whose output is the key, run once per start with `/bin/sh` (as in pi's `models.json`): `"apiKey": "!pass show mistral"`, or `"!jq -r .mistral.key ~/.pi/agent/auth.json"` to share pi's stored key. A failing command leaves the provider without a key and prints the command (never its output).
 
 ### Declaring model capabilities
 
@@ -339,6 +339,29 @@ own system prompt.
 Settings are read once, at startup. After editing `settings.json`, leave
 agent-sh (`exit`, Ctrl-D, `agent-sh exit` or `> /exit`) and start it again.
 
+#### ← then ↑/↓: pick the model in the prompt
+
+The agent prompt names the backend and model it answers on
+(`pi (deepseek-v4-1-flash-1017) ● ❯`). Press **←** on the empty input (or
+with the cursor at the start of your text) and that name is highlighted:
+
+| Key | While the name is highlighted |
+|---|---|
+| ↑ / ↓ | the previous / next model of that backend |
+| Enter, → | keep the pick and go back to the input (Enter sends nothing) |
+| Esc, Ctrl-C | go back to the model you had before ← |
+| any other key | keep the pick and type as usual |
+
+The list is what `/model` lists for the backend the mode answers on: pi's
+models, ash's providers, or claude-code's `models` setting. A mode pinned to
+another backend (`"-": { "backend": "claude-code" }`) lists that backend's
+models, also before it ever ran. The pick belongs to the mode: its queries
+switch to it first, without saving anything, for the rest of the session, and
+a pinned mode keeps its other options (`readOnly` stays read-only). A
+`/model` or `/backend` command, which saves, replaces the pick of the modes
+that follow your backend. With `agentPresets` set, ← then ↑/↓ steps through
+the presets instead.
+
 #### Presets: ↑/↓ picks the backend and model
 
 With `agentPresets` set, ↑/↓ in an agent prompt cycles the list and the prompt
@@ -373,6 +396,13 @@ refuses the query rather than answering with the previous model.
 | `backend`, `provider`, `model` | Pin the mode to a backend and/or model directly. |
 | `label`, `promptIcon`, `indicator` | Prompt cosmetics; default `agent <trigger>`, the trigger itself, and `●` (`○` for read-only/terminal-only). |
 
+A mode pinned to a backend (`"-": { "backend": "claude-code" }`) switches to it
+for its own queries only. Modes without a pin or preset pick answer on *your*
+backend, the one agent-sh started on or your last `/backend`, so after a `-`
+query `>` goes back there instead of staying on claude-code; its prompt names
+that backend while another one is active. A pinned mode's prompt shows where its
+query goes (`ash (deepseek-v4)`), not the backend that happens to be running.
+
 `readOnly`, `terminalOnly` and system prompts need a backend that enforces
 them:
 
@@ -404,13 +434,48 @@ preset on ash or claude-code with ↑/↓, or pin the mode with `backend`.
   service, edit a config, install a package), it explains and stages one shell
   command at your prompt. Review it and press Enter to run it yourself.
 
+#### Aliases: more keys for one mode
+
+A string instead of an object makes a character open another mode. On a
+keyboard where `>` needs Shift, unshifted keys can open the same agent:
+
+```json
+{
+  "agentModes": {
+    "#": ">", ".": ">", ",": ">", "'": ">",
+    "-": { "label": "claude", "backend": "claude-code" },
+    "\"": { "label": "read-only", "backend": "ash", "readOnly": true }
+  }
+}
+```
+
+An alias is the same mode as its target (same history, same pin, the same
+`input-mode` id for extensions). It must name a trigger that is a mode itself;
+aliases of aliases, of disabled modes or of unknown characters are ignored
+with a warning.
+
 #### Choosing trigger characters
 
-A trigger fires only as the first character of an empty line, so it only
-costs you commands that start with it. `?`, `#`, `"` and `'` are safe in bash,
-zsh and fish (agent-sh clears the shell's copy of the keystroke when it
-enters the mode). Avoid `.` (`. file` sources in bash), `,` (the Nix `comma`
-tool) and `!` (bash history expansion).
+A trigger fires only as the first character of an empty line, typed as a
+single key, so it only costs you commands that start with it. `?`, `#`, `"`
+and `'` are safe in bash, zsh and fish (agent-sh clears the shell's copy of
+the keystroke when it enters the mode). Avoid `,` if you use the Nix `comma`
+tool, and `!` (bash history expansion).
+
+agent-sh keeps triggers out of the way of ordinary shell use:
+
+- **Paste** never triggers: text pasted at an empty prompt (`./build.sh`,
+  `"$EDITOR" notes`, `# comment`) goes to the shell as is.
+- **Recalled lines**: after ↑/↓, Ctrl-P/N, Ctrl-R, Ctrl-Y or Alt-. the shell's
+  line holds text agent-sh never saw, so a trigger character is just typed
+  there (`vim notes` ↑ then `.md`). Triggers work again after Enter, Ctrl-C
+  or Ctrl-U.
+- **`.`** as a trigger: `/` or `.` typed right after it hands `./` or `..`
+  to the shell, so `./script`, `../x` and `..` keep working. For `. file`
+  use `source file`.
+- **A leading space** always types at the shell, whatever comes next.
+- Inside a mode, another trigger as the **first** key switches to that mode;
+  deleting a query down to one character does not.
 
 ### CLI Flags
 
@@ -449,7 +514,7 @@ tool) and `!` (bash history expansion).
 | `diagnose` | `false` | Enable the `diagnose` tool — lets the agent evaluate JS expressions against its own runtime state (introspection; agent already has bash, so this is convenience, not new capability) |
 | `startupBanner` | `true` | Show the startup banner (backend / model / extensions / skills) on launch |
 | `promptIndicator` | `true` | Show a subtle agent-sh indicator in the shell prompt |
-| `agentModes` | `{ ">": {} }` | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt) and optionally a pinned preset/backend/model; see [Agent modes and presets](#agent-modes-and-presets). |
+| `agentModes` | `{ ">": {} }` | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); see [Agent modes and presets](#agent-modes-and-presets). |
 | `agentPresets` | `[]` | Backend/model choices cycled with ↑/↓ in agent modes (history moves to Ctrl-P/Ctrl-N); see [Agent modes and presets](#agent-modes-and-presets). |
 | `toolMode` | `"api"` | How tools are presented to the LLM. `"api"` sends all tool schemas. `"deferred"` bundles extension tools behind a `use_extension(name, args)` meta-tool (saves prompt tokens, loses schema fidelity). `"deferred-lookup"` keeps extension schemas dormant until the model calls `load_tool(names[])` — loaded tools then become first-class on the next turn with full schemas. `"inline"` describes tools as text. |
 | `disabledExtensions` | `[]` | Names of user extensions in `~/.agent-sh/extensions/` to skip when auto-discovering. Match by basename without extension for files (`"peer-mesh"` matches `peer-mesh.ts`) or by directory name for dir-style extensions (`"superash"` matches `superash/index.ts`). Avoids having to rename files to `.disabled`. |

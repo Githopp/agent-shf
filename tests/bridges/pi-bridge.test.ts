@@ -220,3 +220,14 @@ test("/model lists and switches pi's models end to end", async () => {
   assert.deepEqual(errors, []);
   assert.deepEqual(stubModule.__setModelCalls().map((m) => m.id), ["other-model"]);
 });
+
+test("backend:models lists pi's models, also after another backend took over", async () => {
+  const { core } = await loadBridge();
+  const names = () => (core.handlers.call("backend:models", "pi") as Array<{ id: string; provider: string }>)
+    .map((m) => `${m.provider}/${m.id}`);
+  const expected = ["stub/stub-model", "stub/other-model", "deepseek/deepseek-chat"];
+  assert.deepEqual(names(), expected);
+  core.bus.emit("agent:register-backend", { name: "other", kill: () => {}, start: async () => {} });
+  await core.activateBackend("other");
+  assert.deepEqual(names(), expected, "the list from pi's last boot");
+});

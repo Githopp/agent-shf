@@ -338,11 +338,23 @@ test("config:switch-model sets the model for the next query and announces it", a
   const { bus } = await loadBridge();
   const infos = collect<{ name: string; model?: string }>(bus, "agent:info");
   bus.emit("config:switch-model", { id: "opus", provider: "", persist: false });
-  assert.deepEqual(infos.at(-1), { name: "claude-code", version: "1.0", model: "opus" });
+  assert.deepEqual(infos.at(-1), { name: "claude-code", version: "1.0", provider: "claude-code", model: "opus" });
   const opts = await submitAndGetOptions(bus, { query: "q" }) as unknown as { model?: string };
   assert.equal(opts.model, "opus");
 
   const errors = collect<{ message: string }>(bus, "ui:error");
   bus.emit("config:switch-model", { id: "qwen", provider: "strata" });
   assert.match(errors[0]!.message, /cannot use strata models/);
+});
+
+test("backend:models lists claude-code's models before it was ever activated", async () => {
+  const core = createCore({} as AppConfig);
+  const ctx = core.extensionContext({ quit: () => {} });
+  stubModule.__reset();
+  const mod = await import(`${BRIDGE_URL}?t=${Date.now()}`);
+  (mod.default ?? mod.activate)(ctx);
+  const listed = core.handlers.call("backend:models", "claude-code") as Array<{ id: string; provider: string }>;
+  assert.ok(listed.length > 0);
+  assert.ok(listed.every((m) => m.provider === "claude-code"));
+  assert.deepEqual(core.handlers.call("backend:models", "nope"), []);
 });

@@ -4,6 +4,7 @@
  * Settings are loaded once at startup and available synchronously
  * throughout the app. Unknown keys are preserved on write.
  */
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
@@ -87,12 +88,17 @@ export interface AgentPreset {
   model?: string;
 }
 
-/** A mode entry may be `false` to disable an inherited default (notably `>`). */
-export type AgentModeSetting = AgentModeConfig | boolean;
+/**
+ * A mode entry may be `false` to disable an inherited default (notably `>`),
+ * or another trigger character to make this one an alias of that mode
+ * (`"#": ">"` opens the `>` mode with `#`).
+ */
+export type AgentModeSetting = AgentModeConfig | boolean | string;
 
 /** Provider profile — a named LLM configuration. */
 export interface ProviderConfig {
-  /** API key (supports $ENV_VAR syntax for runtime expansion). */
+  /** API key: a literal, `$ENV_VAR`/`${ENV_VAR}` references, or `!command`
+   *  whose output is the key (e.g. `!pass show mistral`). */
   apiKey?: string;
   /** Base URL for OpenAI-compatible API. */
   baseURL?: string;
@@ -201,7 +207,8 @@ export interface Settings {
   /**
    * Agent activation triggers, keyed by the character typed at an empty
    * prompt. Omitted -> `{ ">": {} }`. If a map is given, `>` stays available
-   * unless it is set to `false`.
+   * unless it is set to `false`. A string value aliases another trigger
+   * (`"#": ">"` opens the `>` mode with `#`).
    */
   agentModes?: Record<string, AgentModeSetting>;
   /**
@@ -501,6 +508,36 @@ export function expandEnvVars(value: string): string {
   });
 }
 
+const commandSecrets = new Map<string, string>();
+
+/**
+ * A secret from settings.json. `!command` runs the command with /bin/sh and
+ * uses its trimmed output (once per process), like pi's models.json, so a
+ * key can stay in a password manager or another tool's credential file;
+ * anything else goes through expandEnvVars. A failing command yields "".
+ */
+export function resolveSecret(value: string): string {
+  if (!value.startsWith("!")) return expandEnvVars(value);
+  const command = value.slice(1).trim();
+  let secret = commandSecrets.get(command);
+  if (secret === undefined) {
+    try {
+      secret = execFileSync("/bin/sh", ["-c", command], {
+        encoding: "utf-8",
+        timeout: 10_000,
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    } catch (err) {
+      // Name the command, never its output: it may hold the secret.
+      const code = (err as { status?: number | null }).status;
+      console.error(`[agent-sh] apiKey command failed${code != null ? ` (exit ${code})` : ""}: ${command}`);
+      secret = "";
+    }
+    commandSecrets.set(command, secret);
+  }
+  return secret;
+}
+
 /** Resolved provider ready for use (env vars expanded, defaults applied). */
 export interface ResolvedProvider {
   id: string;
@@ -551,7 +588,7 @@ function resolveProviderFromSettings(name: string, settings: Settings): Resolved
 
   return {
     id: name,
-    apiKey: provider.apiKey ? expandEnvVars(provider.apiKey) : undefined,
+    apiKey: provider.apiKey ? resolveSecret(provider.apiKey) : undefined,
     baseURL: provider.baseURL,
     defaultModel,
     models: modelIds.length ? modelIds : (defaultModel ? [defaultModel] : []),

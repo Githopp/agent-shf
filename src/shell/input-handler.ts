@@ -3,10 +3,41 @@ import * as path from "node:path";
 import { LineEditor } from "../utils/line-editor.js";
 import { CONFIG_DIR, getSettings } from "../core/settings.js";
 import type { EventBus } from "../core/event-bus.js";
-import type { InputModeConfig } from "./host-types.js";
+import type { InputModeConfig, ModePicker } from "./host-types.js";
 import { TuiInputView } from "./tui-input-view.js";
+import { stripAnsi } from "../utils/ansi.js";
+import { palette as p } from "../utils/palette.js";
 
 const HISTORY_FILE = path.join(CONFIG_DIR, "input-history");
+
+const LEFT_KEYS = new Set(["\x1b[D", "\x1bOD"]);
+
+/** Keys the prompt picker takes while it is focused (← at the input start).
+ *  Esc and Ctrl-C reach it through the editor's "cancel"; any other key
+ *  keeps the pick and does what it normally does. */
+const PICKER_KEYS: Record<string, "prev" | "next" | "stay" | "keep"> = {
+  "\x1b[A": "prev", "\x1bOA": "prev",
+  "\x1b[B": "next", "\x1bOB": "next",
+  "\x1b[D": "stay", "\x1bOD": "stay",
+  "\x1b[C": "keep", "\x1bOC": "keep", "\r": "keep",
+};
+
+/**
+ * Keys that, typed right after a trigger opened a mode from the shell
+ * prompt, mean the trigger was shell syntax after all: with `.` as a
+ * trigger, `./build.sh`, `../x` and `..` still reach the shell.
+ */
+const SHELL_AFTER_TRIGGER: Record<string, string> = { ".": "./", "~": "/" };
+
+/** Control keys that move the cursor or redraw without changing the line. */
+const LINE_KEEPING_CONTROLS = new Set(["\x01", "\x02", "\x05", "\x06", "\x0c"]);
+
+/**
+ * Keys that can fill the shell's line with text agent-sh never sees:
+ * ↑/↓ and PgUp/PgDn (history), and Esc or Alt-<key> (Alt-. inserts the
+ * last argument, Alt-y yanks). Not focus reports, OSC replies or ←/→.
+ */
+const LINE_FILLING_SEQ = /^\x1b(?:\[[0-9;]*[AB]|O[AB]|\[[56]~|[^[O\]P_^]?)$/;
 
 /** Narrow contract between InputHandler and its host (Shell). */
 export interface InputContext {
@@ -29,6 +60,18 @@ export interface InputHandlers {
 export class InputHandler {
   private ctx: InputContext;
   private lineBuffer = "";
+  /** The shell's line may hold text lineBuffer never saw (history recall,
+   *  yank, Alt-.): no trigger fires until the line is submitted or killed. */
+  private lineUnknown = false;
+  /** Inside a bracketed paste (ESC[200~ … ESC[201~): pasted text never triggers. */
+  private inPaste = false;
+  /** The trigger that opened the active mode from the shell prompt, until the
+   *  first key typed into it (see SHELL_AFTER_TRIGGER). */
+  private enteredVia: string | null = null;
+  /** Mode editor text before the current keystroke was applied. */
+  private modeTextBefore = "";
+  /** Set while ← has focused the prompt info (the model) for ↑/↓. */
+  private picking: ModePicker | null = null;
   private activeMode: InputModeConfig | null = null;
   private pendingReturnMode: string | null = null;
   private modes = new Map<string, InputModeConfig>();
@@ -83,6 +126,16 @@ export class InputHandler {
       return;
     }
     this.modes.set(config.trigger, config);
+    for (const alias of config.aliases ?? []) {
+      const taken = this.modes.get(alias);
+      if (taken) {
+        this.bus.emit("ui:error", {
+          message: `Input mode "${config.id}" cannot register alias "${alias}" — already taken by "${taken.id}"`,
+        });
+        continue;
+      }
+      this.modes.set(alias, config);
+    }
     this.modesById.set(config.id, config);
     this.handlers.define(`input-mode:${config.id}:submit`, config.onSubmit.bind(config));
   }
@@ -121,7 +174,11 @@ export class InputHandler {
   /** A mode with a selector (agent presets) names its pick; else backend/model. */
   private promptAgentInfo(): { info: string; model?: string } {
     const own = this.activeMode?.promptInfo?.();
-    return own !== undefined ? { info: own } : this.onShowAgentInfo();
+    const shown = own !== undefined ? { info: own } : this.onShowAgentInfo();
+    if (!this.picking || !shown.info) return shown;
+    // Focused by ←: the info in reverse video, ↕ for the keys that step it.
+    const text = stripAnsi(shown.info).replace(/ ↕$/, "");
+    return { ...shown, info: `\x1b[7m${text}\x1b[27m${p.dim} ↕${p.reset}` };
   }
 
   private redrawModePrompt(): void {
@@ -190,21 +247,29 @@ export class InputHandler {
     for (let i = 0; i < data.length; i++) {
       const ch = data[i]!;
 
-      if (ch === "\r") {
+      if (this.inPaste && ch !== "\x1b") {
+        // Pasted text, line breaks included, lands on the shell's line
+        // without running anything (the shell enabled bracketed paste).
+        if (!this.ctx.isForegroundBusy()) this.lineBuffer += ch === "\r" ? "\n" : ch;
+        this.ctx.writeToPty(ch);
+      } else if (ch === "\r" || ch === "\n") {
         if (this.lineBuffer.trim()) {
           this.ctx.onCommandEntered(this.lineBuffer.trim(), this.ctx.getCwd());
         }
         this.lineBuffer = "";
+        this.lineUnknown = false;
         this.ctx.writeToPty(ch);
       } else if (ch === "\x7f" || ch === "\b") {
         this.lineBuffer = this.lineBuffer.slice(0, -1);
         this.ctx.writeToPty(ch);
       } else if (ch === "\x03" || ch === "\x04") {
         this.lineBuffer = "";
+        this.lineUnknown = false;
         this.ctx.writeToPty(ch);
       } else if (ch === "\x0b" || ch === "\x15") {
         // Ctrl-K / Ctrl-U: shell kills the line; mirror so lineBuffer stays in sync.
         this.lineBuffer = "";
+        if (ch === "\x15") this.lineUnknown = false;
         this.ctx.writeToPty(ch);
       } else if (ch === "\x1b") {
         // Forward whole escape sequence as a unit — otherwise payload bytes
@@ -243,13 +308,21 @@ export class InputHandler {
             seq += next; i++;
           }
         }
+        if (seq === "\x1b[200~") this.inPaste = true;
+        else if (seq === "\x1b[201~") this.inPaste = false;
+        else if (LINE_FILLING_SEQ.test(seq)) this.lineUnknown = true;
         this.ctx.writeToPty(seq);
       } else if (ch.charCodeAt(0) < 32 && ch !== "\t") {
+        // Ctrl-P/N/R/Y and friends recall or insert text the shell owns.
+        if (!LINE_KEEPING_CONTROLS.has(ch)) this.lineUnknown = true;
         this.ctx.writeToPty(ch);
       } else {
         const mode = this.modes.get(ch);
-        if (this.lineBuffer === "" && mode && !this.ctx.isForegroundBusy()) {
-          this.enterMode(mode);
+        // Only a lone keystroke triggers: never pasted text (bracketed or a
+        // multi-char chunk), and never on a line the shell may already fill.
+        if (data.length === 1 && this.lineBuffer === "" && !this.lineUnknown
+          && mode && !this.ctx.isForegroundBusy()) {
+          this.enterMode(mode, ch);
           return;
         }
         if (!this.ctx.isForegroundBusy()) this.lineBuffer += ch;
@@ -258,8 +331,11 @@ export class InputHandler {
     }
   }
 
-  private enterMode(mode: InputModeConfig): void {
+  private enterMode(mode: InputModeConfig, via?: string): void {
     this.activeMode = mode;
+    this.enteredVia = via ?? null;
+    this.modeTextBefore = "";
+    this.picking = null;
     this.editor.clear();
     this.view.enableModeKeys();
     // The trigger keystroke reached the pty before mode detection (the raw
@@ -274,6 +350,8 @@ export class InputHandler {
   private exitMode(): void {
     this.dismissAutocomplete();
     this.commandMenu = false;
+    this.enteredVia = null;
+    this.picking = null;
     this.activeMode = null;
     this.editor.clear();
     this.view.disableModeKeys();
@@ -284,6 +362,13 @@ export class InputHandler {
 
   printPrompt(): void {
     this.ctx.redrawPrompt();
+  }
+
+  /** Leave the mode and type `text` at the shell prompt instead. */
+  private returnToShell(text: string): void {
+    this.exitMode();
+    this.lineBuffer = text;
+    this.ctx.writeToPty(text);
   }
 
   /** Drop a pending return-to-mode request (e.g. when staging a command). */
@@ -430,11 +515,30 @@ export class InputHandler {
       this.escapeTimer = null;
     }
 
+    if (this.picking) {
+      const key = PICKER_KEYS[data];
+      if (key) {
+        if (key === "prev" || key === "next") this.picking.cycle(key === "prev" ? -1 : 1);
+        else if (key === "keep") this.picking = null;
+        this.redrawModePrompt();
+        return;
+      }
+    } else if (LEFT_KEYS.has(data) && this.editor.cursor === 0 && !this.autocompleteActive) {
+      const picker = this.activeMode?.picker?.();
+      if (picker) {
+        this.picking = picker;
+        this.redrawModePrompt();
+        return;
+      }
+    }
+
+    this.modeTextBefore = this.editor.text;
     const actions = this.editor.feed(data);
 
     if (this.editor.hasPendingEscape()) {
       this.escapeTimer = setTimeout(() => {
         this.escapeTimer = null;
+        this.modeTextBefore = this.editor.text;
         const flushed = this.editor.flushPendingEscape();
         if (flushed.length > 0) this.processModeActions(flushed);
       }, 50);
@@ -445,16 +549,38 @@ export class InputHandler {
 
   private processModeActions(actions: ReturnType<typeof this.editor.feed>): void {
     for (const act of actions) {
+      if (this.picking) {
+        // Esc and Ctrl-C leave the picker with the choice from before ←;
+        // Backspace on the empty input only leaves it. Any other key keeps
+        // the pick and does what it does without the picker.
+        const picker = this.picking;
+        this.picking = null;
+        if (act.action === "cancel") picker.cancel();
+        this.redrawModePrompt();
+        if (act.action === "cancel" || act.action === "delete-empty") return;
+      }
       switch (act.action) {
         case "changed": {
-          const switchMode = this.modes.get(this.editor.text);
-          if (this.editor.text.length === 1 && switchMode && switchMode !== this.activeMode) {
+          const text = this.editor.text;
+          // The first key typed into an empty prompt (not a deletion back
+          // down to one character) can be another trigger or shell syntax.
+          const firstKey = this.modeTextBefore === "" && text.length === 1;
+          this.modeTextBefore = text;
+          const via = this.enteredVia;
+          this.enteredVia = null;
+          if (firstKey && via && SHELL_AFTER_TRIGGER[via]?.includes(text)) {
+            this.returnToShell(via + text);
+            return;
+          }
+          const switchMode = firstKey ? this.modes.get(text) : undefined;
+          if (switchMode && switchMode !== this.activeMode) {
             this.view.beginFrame();
             try {
               this.dismissAutocomplete();
               this.view.clearPromptArea();
               this.activeMode = switchMode;
               this.editor.clear();
+              this.modeTextBefore = "";
               this.drawPrompt(false);
             } finally {
               this.view.endFrame();

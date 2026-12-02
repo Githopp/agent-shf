@@ -85,7 +85,14 @@ const FULL: BackendCapabilities = { readOnly: true, terminalOnly: true, systemPr
  * A fake registry with two backends. Switching a model answers with
  * agent:info like real backends do (ash synchronously, pi later).
  */
-function withBackends(opts: { active?: string; caps?: Record<string, BackendCapabilities>; asyncModelSwitch?: boolean; rejectModels?: string[] } = {}) {
+function withBackends(opts: {
+  active?: string;
+  caps?: Record<string, BackendCapabilities>;
+  asyncModelSwitch?: boolean;
+  rejectModels?: string[];
+  /** What each backend lists through backend:models. */
+  models?: Record<string, Array<{ id: string; provider: string }>>;
+} = {}) {
   const h = captureModes();
   const caps = opts.caps ?? { ash: FULL, "claude-code": FULL, pi: {} };
   let active = opts.active ?? "ash";
@@ -110,6 +117,7 @@ function withBackends(opts: { active?: string; caps?: Record<string, BackendCapa
       active = target;
       return Promise.resolve(true);
     }
+    if (name === "backend:models") return opts.models?.[args[0] as string] ?? [];
     return undefined;
   };
   return { ...h, call, activations, errors, refusals, get active() { return active; } };
@@ -167,7 +175,7 @@ test("without presets the arrows fall through to history and the prompt keeps ba
   const h = withBackends();
   const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
   assert.equal(agent!.onArrow, undefined);
-  assert.equal(agent!.promptInfo, undefined);
+  assert.equal(agent!.promptInfo?.(), undefined);
 });
 
 test("a mode pinned to a preset has no selector and always uses that preset", async () => {
@@ -262,4 +270,160 @@ test("a model switch the backend rejects refuses the query instead of using the 
   await flush();
   assert.deepEqual(h.submits, []);
   assert.match(h.refusals.at(-1)!, /could not switch to nope: Unknown model/);
+});
+
+// ── Aliases and the home backend ────────────────────────────────────
+
+test("a string value makes a character an alias of that mode", () => {
+  const warnings: string[] = [];
+  const warn = console.warn;
+  console.warn = (msg: string) => { warnings.push(msg); };
+  try {
+    const modes = resolveAgentModes({
+      agentModes: {
+        "#": ">", ".": ">", ",": ">", "'": ">",
+        "-": { backend: "claude-code" },
+        '"': { backend: "ash", readOnly: true },
+        "!": "?",        // no such mode
+        "~": "#",        // an alias of an alias
+        "%": ">>",       // not a trigger at all
+      },
+    });
+    assert.deepEqual(modes.map((m) => m.trigger), [">", "-", '"']);
+    assert.deepEqual(modes[0]!.aliases, ["#", ".", ",", "'"]);
+    assert.deepEqual(modes[1]!.aliases, []);
+    assert.equal(warnings.length, 3);
+    assert.match(warnings[0]!, /alias "!": "\?" is not a mode/);
+    assert.match(warnings[1]!, /alias "~": "#" is disabled or itself an alias/);
+    assert.match(warnings[2]!, /alias "%": ">>" is not a mode/);
+  } finally {
+    console.warn = warn;
+  }
+
+  const h = captureModes();
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({ agentModes: { "#": ">" } }));
+  assert.deepEqual(agent!.aliases, ["#"]);
+  assert.equal(agent!.id, "agent");
+});
+
+test("after a pinned mode answered on another backend, > goes back to the one you chose", async () => {
+  const h = withBackends({ active: "pi" });
+  const infos: string[] = [];
+  h.bus.on("ui:info", ({ message }) => infos.push(message));
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "-": { backend: "claude-code" }, '"': { backend: "ash", model: "deepseek", readOnly: true } },
+  }), { presets: [], call: h.call });
+  const [agent, claude, readOnly] = modes;
+
+  assert.equal(agent!.promptInfo!(), undefined, "on its own backend > shows the default info");
+  claude!.onSubmit("refactor this", h.bus);
+  await flush();
+  assert.equal(h.active, "claude-code");
+  assert.match(agent!.promptInfo!()!, /pi/, "> names the backend it will answer on");
+
+  agent!.onSubmit("and now?", h.bus);
+  await flush();
+  assert.deepEqual(h.activations, ["claude-code", "pi"]);
+  assert.deepEqual(infos, ["→ claude-code", "→ pi"]);
+
+  readOnly!.onSubmit("look only", h.bus);
+  await flush();
+  agent!.onSubmit("back", h.bus);
+  await flush();
+  assert.deepEqual(h.activations, ["claude-code", "pi", "ash", "pi"]);
+  assert.deepEqual(h.submits.map((e) => e.query), ["refactor this", "and now?", "look only", "back"]);
+  assert.equal(h.submits[2]!.readOnly, true);
+
+  // /backend (persisting) moves the home; > then stays there.
+  h.bus.emit("config:switch-backend", { name: "ash" });
+  agent!.onSubmit("on ash", h.bus);
+  await flush();
+  assert.deepEqual(h.activations, ["claude-code", "pi", "ash", "pi", "ash"]);
+});
+
+test("a mode pinned to a backend/model shows that target, not the active backend", () => {
+  const h = withBackends({ active: "pi" });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { '"': { backend: "ash", provider: "mistral", model: "deepseek-v4" }, "-": { backend: "claude-code" } },
+  }), { presets: [], call: h.call });
+  assert.match(modes[1]!.promptInfo!()!, /ash \(deepseek-v4\)/);
+  assert.match(modes[2]!.promptInfo!()!, /claude-code/);
+  assert.doesNotMatch(modes[2]!.promptInfo!()!, /\(/, "no model known for claude-code yet");
+  h.bus.emit("agent:info", { name: "claude-code", version: "t", model: "opus" });
+  assert.match(modes[2]!.promptInfo!()!, /claude-code \(opus\)/);
+});
+
+const MODEL_LISTS = {
+  pi: [{ id: "deepseek", provider: "mistral" }, { id: "large", provider: "mistral" }, { id: "qwen", provider: "strata" }],
+  "claude-code": [{ id: "opus", provider: "claude-code" }, { id: "sonnet", provider: "claude-code" }],
+  ash: [{ id: "deepseek", provider: "mistral" }, { id: "qwen", provider: "strata" }],
+};
+
+test("the prompt picker steps through the home backend's models; the pick answers > until /model", async () => {
+  const h = withBackends({ active: "pi", models: MODEL_LISTS });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  h.bus.emit("agent:info", { name: "pi", version: "t", model: "deepseek", provider: "mistral" });
+
+  const picker = agent!.picker!()!;
+  assert.ok(picker, "pi lists models, so > has a picker");
+  assert.equal(picker.cycle(1), true);
+  assert.match(agent!.promptInfo!()!, /pi \(large\)/, "the prompt names the pick");
+  agent!.onSubmit("q1", h.bus);
+  await flush();
+  assert.deepEqual(h.switches.at(-1), { id: "large", provider: "mistral", persist: false });
+  assert.deepEqual(h.submits.map((e) => e.query), ["q1"]);
+
+  const again = agent!.picker!()!;
+  again.cycle(1);
+  assert.match(agent!.promptInfo!()!, /pi \(qwen\)/, "starts from the current pick");
+  again.cancel();
+  assert.match(agent!.promptInfo!()!, /pi \(large\)/, "cancel restores the pick from before");
+  const third = agent!.picker!()!;
+  third.cycle(-1);
+  third.cycle(-1);
+  assert.match(agent!.promptInfo!()!, /pi \(qwen\)/, "↑ wraps around");
+
+  h.bus.emit("config:switch-model", { id: "deepseek", provider: "mistral" });
+  assert.equal(agent!.promptInfo!(), undefined, "a /model by hand replaces the pick");
+});
+
+test("a pinned mode picks among its own backend's models, also before that backend ran", async () => {
+  const h = withBackends({ active: "pi", models: MODEL_LISTS });
+  const [, claude, readOnly] = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: {
+      "-": { backend: "claude-code" },
+      '"': { backend: "ash", provider: "mistral", model: "deepseek", readOnly: true },
+    },
+  }), { presets: [], call: h.call });
+
+  const cp = claude!.picker!()!;
+  cp.cycle(1);                       // no claude-code model known yet: the first
+  assert.match(claude!.promptInfo!()!, /claude-code \(opus\)/);
+  cp.cycle(1);
+  claude!.onSubmit("q", h.bus);
+  await flush();
+  assert.equal(h.active, "claude-code");
+  assert.deepEqual(h.switches.at(-1), { id: "sonnet", provider: "claude-code", persist: false });
+
+  const rp = readOnly!.picker!()!;
+  rp.cycle(1);                       // from the pinned deepseek to the next
+  assert.match(readOnly!.promptInfo!()!, /ash \(qwen\)/);
+  readOnly!.onSubmit("look", h.bus);
+  await flush();
+  assert.deepEqual(h.switches.at(-1), { id: "qwen", provider: "strata", persist: false });
+  assert.equal(h.submits.at(-1)!.readOnly, true, "the pick keeps the mode's restrictions");
+});
+
+test("the active backend's live list wins; a backend that lists nothing has no picker", () => {
+  const h = withBackends({ active: "pi", models: { pi: MODEL_LISTS.pi } });
+  h.bus.onPipe("config:get-models", (payload) => ({
+    ...payload,
+    models: [{ id: "fresh", provider: "mistral" } as never],
+  }));
+  const [agent, readOnly] = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { '"': { backend: "ash", readOnly: true } },
+  }), { presets: [], call: h.call });
+  agent!.picker!()!.cycle(1);
+  assert.match(agent!.promptInfo!()!, /pi \(fresh\)/);
+  assert.equal(readOnly!.picker!(), undefined);
 });
