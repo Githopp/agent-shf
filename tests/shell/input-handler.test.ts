@@ -23,7 +23,7 @@ interface Harness {
   screen: string[];
 }
 
-function makeHarness(opts: { aliases?: string[]; mode?: Partial<InputModeConfig> } = {}): Harness {
+function makeHarness(opts: { aliases?: string[]; mode?: Partial<InputModeConfig>; agentActive?: () => boolean } = {}): Harness {
   const bus = new EventBus();
   const handlerMap = new Map<string, (...a: unknown[]) => unknown>();
   const ptyWrites: string[] = [];
@@ -39,7 +39,7 @@ function makeHarness(opts: { aliases?: string[]; mode?: Partial<InputModeConfig>
     ctx: {
       isForegroundBusy: () => false,
       getCwd: () => "/tmp",
-      isAgentActive: () => false,
+      isAgentActive: opts.agentActive ?? (() => false),
       writeToPty: (data: string) => { ptyWrites.push(data); },
       onCommandEntered: () => {},
       redrawPrompt: () => {},
@@ -550,4 +550,61 @@ test("← moves through the text first; a mode without a picker keeps ← and �
   plain.handler.handleInput("\x1b[A"); // history, as without the picker
   plain.handler.handleInput("\r");
   assert.deepEqual(plain.submitted, ["first", "first"]);
+});
+
+test("fish: after typed text, keys that accept the autosuggestion leave the line unknown", () => {
+  for (const accept of ["\x1b[C", "\x1bOC", "\x1b[F", "\x1b[1;3C", "\x05", "\x06"]) {
+    const h = aliasHarness();
+    type(h, "ec");
+    h.handler.handleInput(accept);       // fish: "ec" + suggestion → "echo hi"
+    h.handler.handleInput("\x7f");
+    h.handler.handleInput("\x7f");       // fish still holds "echo "
+    h.handler.handleInput("#");
+    assert.equal(h.ptyWrites.at(-1), "#", `${JSON.stringify(accept)}: # stays shell text`);
+  }
+  // On an empty line there is nothing to accept: → then # still opens the mode.
+  const e = aliasHarness();
+  e.handler.handleInput("\x1b[C");
+  e.handler.handleInput("#");
+  type(e, "q");
+  e.handler.handleInput("\r");
+  assert.deepEqual(e.submitted, ["q"]);
+});
+
+test("kitty keyboard protocol (fish 4 in Ghostty): Ctrl and Alt keys are tracked like legacy bytes", () => {
+  const ctrl = (letter: string) => `\x1b[${letter.charCodeAt(0)};5u`;
+  // Ctrl-R / Ctrl-P recall history and Alt-. inserts a word: the line is unknown.
+  for (const fill of [ctrl("r"), ctrl("p"), "\x1b[46;3u"]) {
+    const h = aliasHarness();
+    h.handler.handleInput(fill);
+    h.handler.handleInput("#");
+    assert.equal(h.ptyWrites.at(-1), "#", `${JSON.stringify(fill)}: # stays shell text`);
+    assert.equal(h.ptyWrites.at(-2), fill, "the key itself reaches the shell unchanged");
+  }
+  // Ctrl-C and Ctrl-U empty the line again: the next # opens the mode.
+  for (const clear of [ctrl("c"), ctrl("u")]) {
+    const h = aliasHarness();
+    type(h, "abc");
+    h.handler.handleInput(ctrl("r"));
+    h.handler.handleInput(clear);
+    h.handler.handleInput("#");
+    type(h, "q");
+    h.handler.handleInput("\r");
+    assert.deepEqual(h.submitted, ["q"], `${JSON.stringify(clear)} clears the line`);
+  }
+  // Ctrl-K with alternate-key fields and Caps Lock still reads as Ctrl-K (keeps unknown).
+  const k = aliasHarness();
+  k.handler.handleInput(ctrl("r"));
+  k.handler.handleInput("\x1b[107:75;69u");
+  k.handler.handleInput("#");
+  assert.equal(k.ptyWrites.at(-1), "#");
+});
+
+test("kitty keyboard protocol: Ctrl-C still cancels a running agent", () => {
+  const cancels: number[] = [];
+  const h = makeHarness({ agentActive: () => true });
+  h.bus.on("agent:cancel-request", () => cancels.push(1));
+  h.handler.handleInput("\x1b[99;5u");
+  h.handler.handleInput("\x03");
+  assert.equal(cancels.length, 2);
 });

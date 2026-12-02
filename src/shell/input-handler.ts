@@ -39,6 +39,42 @@ const LINE_KEEPING_CONTROLS = new Set(["\x01", "\x02", "\x05", "\x06", "\x0c"]);
  */
 const LINE_FILLING_SEQ = /^\x1b(?:\[[0-9;]*[AB]|O[AB]|\[[56]~|[^[O\]P_^]?)$/;
 
+/**
+ * Keys that, after some typed text, accept fish's autosuggestion (the grey
+ * rest of a remembered command): →, End, Ctrl-→/Alt-→, Ctrl-E, Ctrl-F.
+ * Elsewhere they only move the cursor.
+ */
+const SUGGESTION_SEQ = /^\x1b(?:\[[0-9;]*[CF]|O[CF]|\[[48]~)$/;
+const SUGGESTION_CONTROLS = new Set(["\x05", "\x06"]);
+
+/**
+ * fish 4 turns on the kitty keyboard protocol in terminals that have it
+ * (Ghostty, kitty, WezTerm, foot). Ctrl and Alt keys and Esc then arrive as
+ * CSI <key code>[:alternates] ; <1 + modifier bits> u, not as legacy bytes.
+ */
+const KITTY_KEY = /^\x1b\[(\d+)[\d:]*(?:;(\d+)[\d:]*)?(?:;[\d:]*)?u$/;
+
+/**
+ * The legacy bytes a kitty-protocol key stands for: Ctrl-C → "\x03",
+ * Esc → "\x1b", Alt-. → "\x1b.". Undefined when `data` is not one kitty
+ * key, null for one with no legacy byte (Ctrl+Shift+x, Super+x…).
+ */
+function legacyKey(data: string): string | null | undefined {
+  const m = KITTY_KEY.exec(data);
+  if (!m) return undefined;
+  const code = Number(m[1]);
+  // Shift 1, Alt 2, Ctrl 4, Super 8…; Caps Lock 64 and Num Lock 128 change nothing here.
+  const mods = (Number(m[2] ?? 1) - 1) & ~(64 | 128);
+  const key = code === 13 ? "\r" : code === 9 ? "\t" : code === 127 ? "\x7f" : code === 27 ? "\x1b"
+    : code >= 32 ? String.fromCodePoint(code) : null;
+  if (key === null) return null;
+  if (mods === 0) return key;
+  if (mods === 2) return `\x1b${key}`;
+  if (mods === 4 && code >= 64 && code < 128) return String.fromCharCode(code & 0x1f);
+  if (mods === 4 && code === 32) return "\x00";
+  return null;
+}
+
 /** Narrow contract between InputHandler and its host (Shell). */
 export interface InputContext {
   isForegroundBusy(): boolean;
@@ -219,23 +255,28 @@ export class InputHandler {
     const intercepted = this.bus.emitPipe("input:intercept", { data, consumed: false });
     if (intercepted.consumed) return;
 
+    // Under the kitty keyboard protocol (fish 4 in Ghostty and others) a
+    // Ctrl key arrives as CSI <code>;5u: read it as its legacy byte here.
+    const legacy = legacyKey(data);
+    const key = typeof legacy === "string" ? legacy : data;
+
     if (this.ctx.isAgentActive()) {
-      if (data === "\x03") {
+      if (key === "\x03") {
         this.bus.emit("agent:cancel-request", {});
-      } else if (data.length === 1 && data.charCodeAt(0) < 32) {
-        this.bus.emit("input:keypress", { key: data });
+      } else if (key.length === 1 && key.charCodeAt(0) < 32) {
+        this.bus.emit("input:keypress", { key });
       }
       return;
     }
 
-    if (data.length === 1 && data.charCodeAt(0) < 32 && !this.activeMode) {
-      const code = data.charCodeAt(0);
+    if (key.length === 1 && key.charCodeAt(0) < 32 && !this.activeMode) {
+      const code = key.charCodeAt(0);
       if (code === 0x14 || code === 0x0f) { // Ctrl+T, Ctrl+O
-        this.bus.emit("input:keypress", { key: data });
+        this.bus.emit("input:keypress", { key });
         return;
       }
       if (code !== 0x0d && code !== 0x03 && code !== 0x04 && code !== 0x09) {
-        this.bus.emit("input:keypress", { key: data });
+        this.bus.emit("input:keypress", { key });
       }
     }
 
@@ -251,25 +292,6 @@ export class InputHandler {
         // Pasted text, line breaks included, lands on the shell's line
         // without running anything (the shell enabled bracketed paste).
         if (!this.ctx.isForegroundBusy()) this.lineBuffer += ch === "\r" ? "\n" : ch;
-        this.ctx.writeToPty(ch);
-      } else if (ch === "\r" || ch === "\n") {
-        if (this.lineBuffer.trim()) {
-          this.ctx.onCommandEntered(this.lineBuffer.trim(), this.ctx.getCwd());
-        }
-        this.lineBuffer = "";
-        this.lineUnknown = false;
-        this.ctx.writeToPty(ch);
-      } else if (ch === "\x7f" || ch === "\b") {
-        this.lineBuffer = this.lineBuffer.slice(0, -1);
-        this.ctx.writeToPty(ch);
-      } else if (ch === "\x03" || ch === "\x04") {
-        this.lineBuffer = "";
-        this.lineUnknown = false;
-        this.ctx.writeToPty(ch);
-      } else if (ch === "\x0b" || ch === "\x15") {
-        // Ctrl-K / Ctrl-U: shell kills the line; mirror so lineBuffer stays in sync.
-        this.lineBuffer = "";
-        if (ch === "\x15") this.lineUnknown = false;
         this.ctx.writeToPty(ch);
       } else if (ch === "\x1b") {
         // Forward whole escape sequence as a unit — otherwise payload bytes
@@ -310,24 +332,62 @@ export class InputHandler {
         }
         if (seq === "\x1b[200~") this.inPaste = true;
         else if (seq === "\x1b[201~") this.inPaste = false;
-        else if (LINE_FILLING_SEQ.test(seq)) this.lineUnknown = true;
+        else this.trackSequence(seq);
         this.ctx.writeToPty(seq);
-      } else if (ch.charCodeAt(0) < 32 && ch !== "\t") {
-        // Ctrl-P/N/R/Y and friends recall or insert text the shell owns.
-        if (!LINE_KEEPING_CONTROLS.has(ch)) this.lineUnknown = true;
-        this.ctx.writeToPty(ch);
       } else {
         const mode = this.modes.get(ch);
         // Only a lone keystroke triggers: never pasted text (bracketed or a
         // multi-char chunk), and never on a line the shell may already fill.
-        if (data.length === 1 && this.lineBuffer === "" && !this.lineUnknown
-          && mode && !this.ctx.isForegroundBusy()) {
+        if (mode && data.length === 1 && this.lineBuffer === "" && !this.lineUnknown
+          && !this.ctx.isForegroundBusy()) {
           this.enterMode(mode, ch);
           return;
         }
-        if (!this.ctx.isForegroundBusy()) this.lineBuffer += ch;
+        this.trackKey(ch);
         this.ctx.writeToPty(ch);
       }
+    }
+  }
+
+  /** Mirror what one legacy key does to the shell's line (lineBuffer, lineUnknown). */
+  private trackKey(ch: string): void {
+    if (ch === "\r" || ch === "\n") {
+      if (this.lineBuffer.trim()) {
+        this.ctx.onCommandEntered(this.lineBuffer.trim(), this.ctx.getCwd());
+      }
+      this.lineBuffer = "";
+      this.lineUnknown = false;
+    } else if (ch === "\x7f" || ch === "\b") {
+      this.lineBuffer = this.lineBuffer.slice(0, -1);
+    } else if (ch === "\x03" || ch === "\x04") {
+      this.lineBuffer = "";
+      this.lineUnknown = false;
+    } else if (ch === "\x0b" || ch === "\x15") {
+      // Ctrl-K / Ctrl-U: shell kills the line; mirror so lineBuffer stays in sync.
+      this.lineBuffer = "";
+      if (ch === "\x15") this.lineUnknown = false;
+    } else if (ch.charCodeAt(0) < 32 && ch !== "\t") {
+      // Ctrl-P/N/R/Y and friends recall or insert text the shell owns;
+      // Ctrl-E/Ctrl-F after typed text accept fish's autosuggestion.
+      const fills = SUGGESTION_CONTROLS.has(ch) ? this.lineBuffer !== "" : !LINE_KEEPING_CONTROLS.has(ch);
+      if (fills) this.lineUnknown = true;
+    } else if (!this.ctx.isForegroundBusy()) {
+      this.lineBuffer += ch;
+    }
+  }
+
+  /** Mirror what an escape sequence (a key, or a terminal reply) does to the line. */
+  private trackSequence(seq: string): void {
+    const key = legacyKey(seq);
+    if (key !== undefined) {
+      // A kitty-protocol key: a lone legacy key is tracked as that key;
+      // Alt+key and keys without a legacy byte may change the line.
+      if (key !== null && key.length === 1) this.trackKey(key);
+      else this.lineUnknown = true;
+      return;
+    }
+    if (LINE_FILLING_SEQ.test(seq) || (this.lineBuffer !== "" && SUGGESTION_SEQ.test(seq))) {
+      this.lineUnknown = true;
     }
   }
 
