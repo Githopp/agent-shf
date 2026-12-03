@@ -18,6 +18,10 @@ const stubModule = await import(
   __followUpCalls(): string[];
   __abortCalls(): number[];
   __setModelCalls(): Array<{ id: string; provider: string }>;
+  __loadExtensions(): Promise<{
+    handlers: Array<(event: any) => any>;
+    tools: Array<{ name: string; execute(id: string, params: any): Promise<any> }>;
+  }>;
 };
 
 const BRIDGE_URL = pathToFileURL(path.resolve("examples/extensions/pi-bridge/index.ts")).href;
@@ -230,4 +234,41 @@ test("backend:models lists pi's models, also after another backend took over", a
   core.bus.emit("agent:register-backend", { name: "other", kill: () => {}, start: async () => {} });
   await core.activateBackend("other");
   assert.deepEqual(names(), expected, "the list from pi's last boot");
+});
+
+test("a mode's system prompt reaches pi's run: appended as a section, or replacing it", async () => {
+  const { core, bus } = await loadBridge();
+  const { handlers } = await stubModule.__loadExtensions();
+  assert.equal(handlers.length, 1, "the bridge hooks before_agent_start");
+  const run = () => {
+    const event = { systemPromptOptions: { sections: { other: "kept" } } };
+    const result = handlers[0]!(event);
+    return { sections: event.systemPromptOptions.sections, result };
+  };
+
+  bus.emit("agent:submit", { query: "q1", systemPrompt: { text: "Be a terminal helper.", mode: "append" } });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(run(), { sections: { other: "kept", agent_sh_mode: "Be a terminal helper." }, result: undefined });
+
+  bus.emit("agent:submit", { query: "q2", systemPrompt: { text: "Only this.", mode: "replace" } });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(run().result, { systemPrompt: "Only this." });
+
+  bus.emit("agent:submit", { query: "q3" });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(run(), { sections: { other: "kept" }, result: undefined }, "a plain query adds nothing");
+
+  const caps = core.handlers.call("backend:capabilities", "pi");
+  assert.deepEqual(caps, { systemPrompt: true }, "read-only and terminal-only stay refused on pi");
+});
+
+test("pi gets suggest_command: it stages the command at the shell prompt", async () => {
+  const { bus } = await loadBridge();
+  const queued = collect<{ command: string }>(bus, "shell:queue-command");
+  const { tools } = await stubModule.__loadExtensions();
+  const suggest = tools.find((t) => t.name === "suggest_command");
+  assert.ok(suggest, "registered as a pi tool");
+  const result = await suggest!.execute("call-1", { command: "git status\n--short" });
+  assert.deepEqual(queued, [{ command: "git status --short" }]);
+  assert.match(result.content[0].text, /git status --short/);
 });

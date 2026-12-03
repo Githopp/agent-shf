@@ -103,7 +103,23 @@ export function getAgentDir() {
   return "/nonexistent/pi-stub-agent";
 }
 
-export async function createAgentSessionServices() {
+let extensionFactories = [];
+
+/** Run the inline extensions the bridge passed in, against a fake pi API:
+ *  returns their before_agent_start handlers and registered tools. */
+export async function __loadExtensions() {
+  const handlers = [];
+  const tools = [];
+  const api = {
+    on(event, fn) { if (event === "before_agent_start") handlers.push(fn); },
+    registerTool(tool) { tools.push(tool); },
+  };
+  for (const ext of extensionFactories) await (typeof ext === "function" ? ext : ext.factory)(api);
+  return { handlers, tools };
+}
+
+export async function createAgentSessionServices(options = {}) {
+  extensionFactories = options.resourceLoaderOptions?.extensionFactories ?? [];
   return {
     modelRuntime: {
       // Async in pi 1.x — the reason pi-bridge caches the list.

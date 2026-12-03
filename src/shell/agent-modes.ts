@@ -20,6 +20,18 @@ type Segment = "f" | "h" | "rw" | "model";
 /** Lines of a mode's own instructions the card shows before "… more lines". */
 const CARD_INSTRUCTION_LINES = 5;
 
+/**
+ * What a mode with terminal history on (and no system prompt of its own)
+ * adds to the backend's prompt: the terminal helper. With history off the
+ * mode is a folder agent and the backend keeps its own instructions only.
+ */
+export const TERMINAL_HELPER_PROMPT = [
+  "You are a terminal helper: the user works in their shell, and the commands they ran, with their output, reach you as <shell_events>.",
+  "- When the user wants something done in the terminal, give them the command: stage it at their prompt with suggest_command, and say in a sentence what it does and why. One command at a time — the next step, not a script.",
+  "- When <shell_events> shows a command they just ran, start from its result: say what happened (an error, a surprise, success) and what it means, then stage the next command if there is one.",
+  "- When they ask you to do the work yourself, or it needs many steps, use your tools as usual.",
+].join("\n");
+
 export interface ResolvedAgentMode extends AgentModeConfig {
   trigger: string;
   /** More characters that open this same mode (settings: `"#": ">"`). */
@@ -529,7 +541,9 @@ export function registerAgentModes(
         const own = loadSystemPrompt(mode);
         instructions = own
           ? [`${own.mode === "replace" ? "replaces" : "adds to"} the backend's own:`, ...own.text.trim().split("\n")]
-          : ["the backend's own (CLAUDE.md, AGENTS.md, skills)"];
+          : state.history
+            ? ["terminal helper, added to the backend's own:", ...TERMINAL_HELPER_PROMPT.split("\n")]
+            : ["the backend's own (CLAUDE.md, AGENTS.md, skills)"];
       } catch (err) {
         instructions = [`cannot read systemPromptFile: ${err instanceof Error ? err.message : String(err)}`];
       }
@@ -618,6 +632,12 @@ export function registerAgentModes(
             `or set "backend" on this mode.`);
           return;
         }
+      }
+
+      // History on and no instructions of its own: the terminal helper, where
+      // the backend takes a system prompt (a nicety, never a reason to refuse).
+      if (!systemPrompt && state.history && active?.capabilities.systemPrompt) {
+        systemPrompt = { text: TERMINAL_HELPER_PROMPT, mode: "append" };
       }
 
       const run = () => {

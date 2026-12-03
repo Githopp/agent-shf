@@ -159,7 +159,9 @@ async function main(): Promise<void> {
   await loadAllExtensions(extCtx, config.extensions);
   // Once a day, prepare newer bridge SDKs in the background for the next start.
   maybeStartBackgroundCheck();
-  if (agentModes.some((mode) => mode.readOnly || mode.terminalOnly)) activateCommandSuggest(extCtx);
+  // Every mode can stage commands: read-only can be switched on with ←, and
+  // the terminal helper (history on) stages its commands at your prompt.
+  activateCommandSuggest(extCtx);
   const backendNames = requireBackends(core, config.backend);
 
   if (settings.startupBanner !== false) {

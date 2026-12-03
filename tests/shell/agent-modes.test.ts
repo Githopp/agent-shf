@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventBus } from "../../src/core/event-bus.js";
-import { registerAgentModes, resolveAgentModes } from "../../src/shell/agent-modes.js";
+import { registerAgentModes, resolveAgentModes, TERMINAL_HELPER_PROMPT } from "../../src/shell/agent-modes.js";
 import type { InputModeConfig, ModePicker } from "../../src/shell/host-types.js";
 
 const strip = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, "");
@@ -11,10 +11,21 @@ function captureModes() {
   const modes: InputModeConfig[] = [];
   const switches: Array<{ id: string; provider: string; persist?: boolean }> = [];
   const submits: Array<{ query: string; readOnly?: boolean }> = [];
+  /** Queries sent with the built-in terminal-helper prompt; `submits` leaves
+   *  that prompt out so the other tests compare only what they are about. */
+  const helped: string[] = [];
   bus.on("input-mode:register", (mode) => modes.push(mode));
   bus.on("config:switch-model", (event) => switches.push(event));
-  bus.on("agent:submit", (event) => submits.push(event));
-  return { bus, modes, switches, submits };
+  bus.on("agent:submit", (event) => {
+    if (event.systemPrompt?.text === TERMINAL_HELPER_PROMPT) {
+      helped.push(event.query);
+      const { systemPrompt: _helper, ...rest } = event;
+      submits.push(rest);
+    } else {
+      submits.push(event);
+    }
+  });
+  return { bus, modes, switches, submits, helped };
 }
 
 test("no agentModes setting keeps the historical single > mode", () => {
@@ -574,4 +585,34 @@ test("only the safe keys can open a mode; paths, shell syntax and non-ASCII keys
   } finally {
     console.warn = warn;
   }
+});
+
+test("history on: the terminal helper prompt goes along where the backend takes one; off: none", async () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const [agent, folder, own] = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "-": { history: false }, "?": { systemPrompt: "Mine." } },
+  }), { presets: [], call: h.call });
+  agent!.onSubmit("helper", h.bus);
+  folder!.onSubmit("folder", h.bus);
+  own!.onSubmit("own", h.bus);
+  await flush();
+  assert.deepEqual(h.helped, ["helper"], "only the history mode without its own prompt");
+  assert.deepEqual(h.submits.find((s) => s.query === "own"), {
+    query: "own", systemPrompt: { text: "Mine.", mode: "append" },
+  });
+
+  const card = agent!.picker!()!.card!(80).map(strip).join("\n");
+  assert.match(card, /terminal helper, added to the backend's own/);
+  const folderCard = folder!.picker!()!.card!(80).map(strip).join("\n");
+  assert.match(folderCard, /the backend's own \(CLAUDE\.md/);
+});
+
+test("the terminal helper is left out, not refused, on a backend without system prompts", async () => {
+  const h = withBackends({ active: "pi", caps: { pi: {} }, models: MODEL_LISTS });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  agent!.onSubmit("plain", h.bus);
+  await flush();
+  assert.deepEqual(h.submits, [{ query: "plain" }]);
+  assert.deepEqual(h.helped, []);
+  assert.deepEqual(h.refusals, []);
 });

@@ -28,6 +28,15 @@ Releases before this file are recorded in the git tags and GitHub releases.
   and `followUp` set them for good; `--help`, the startup banner and the man
   page show the keys as arrow pictograms. Core handler
   `backend:capabilities` answers what any registered backend enforces.
+- Terminal helper: a mode with history on and no system prompt of its own
+  sends a short built-in prompt (stage the next command with
+  `suggest_command`, explain what the last one did) to backends that take
+  system prompts; a folder agent (history off) gets none. `suggest_command`
+  is now available in every mode, not only read-only ones.
+- pi-bridge: mode system prompts (appended as an `<agent_sh_mode>` section
+  through pi's `before_agent_start`, or replacing the prompt) and a
+  `suggest_command` tool; it declares `capabilities: { systemPrompt: true }`.
+- ash reads a project `AGENTS.md` too (after `CLAUDE.md`, before `AGENT.md`).
 - `shellHistoryWindow` setting (default 10): a fresh agent conversation (the
   first query, the first after the active backend changed, or after a session
   reset) starts with your last commands and their output.

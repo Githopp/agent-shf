@@ -3,7 +3,7 @@ import type { ExtensionContext } from "../shell/host-types.js";
 /**
  * Built-in equivalent of examples/extensions/command-suggest.ts.
  *
- * Read-only agent modes load this automatically so the model can stage the
+ * agent-sh loads this for every mode so the model can stage the
  * command that would make a change, instead of trying to run it. Shell owns
  * the injection (see `shell:queue-command`) so it can also clear any pending
  * input-mode return before typing into the prompt.

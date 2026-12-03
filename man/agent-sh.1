@@ -134,8 +134,13 @@ starts a new conversation.
 command from this mode ran in your terminal.
 .PP
 A mode with \fBreadOnly\fR, \fBterminalOnly\fR or a system prompt only runs on a
-backend that enforces it (ash and claude-code do; pi and opencode do not).
+backend that enforces it (ash and claude-code enforce all three, pi system
+prompts only, opencode none).
 On any other backend the query is refused, never run unrestricted.
+.PP
+With history on and no system prompt of its own, a mode sends a short
+built-in \fIterminal helper\fR prompt where the backend takes one: stage the
+next command at the prompt, explain what the last one did.
 .PP
 Avoid triggers you type at the start of commands: \fB.\fR (source in bash),
 \fB,\fR (the Nix \fIcomma\fR tool), \fB!\fR (bash history).

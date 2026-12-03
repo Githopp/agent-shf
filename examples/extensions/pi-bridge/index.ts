@@ -140,6 +140,55 @@ export default function activate(ctx: ExtensionContext): void {
   // at runtime — pi's own persisted session context uses exactly that value.
   const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
+  /** The agent mode's system prompt for the query being sent (agent:submit's
+   *  systemPrompt); pi's before_agent_start hook applies it to that run. */
+  let runPrompt: { text: string; mode: "append" | "replace" } | undefined;
+
+  /**
+   * Gives pi what agent-sh modes need: a mode's system prompt per run
+   * (appended as an <agent_sh_mode> section, or replacing the prompt) and
+   * suggest_command, which stages a command at the user's shell prompt.
+   */
+  const agentShExtension = {
+    name: "agent-sh",
+    hidden: true,
+    factory: (pi: any) => {
+      pi.on("before_agent_start", (event: any) => {
+        const mode = runPrompt;
+        if (!mode) return undefined;
+        if (mode.mode === "replace") return { systemPrompt: mode.text };
+        event.systemPromptOptions.sections = {
+          ...(event.systemPromptOptions.sections ?? {}),
+          agent_sh_mode: mode.text,
+        };
+        return undefined;
+      });
+      pi.registerTool({
+        name: "suggest_command",
+        label: "suggest command",
+        description:
+          "Stage a shell command at the user's prompt. After this response completes, the " +
+          "command appears in their shell prompt, ready to edit or run with Enter. Use it " +
+          "whenever the user asks for a command, instead of telling them to copy-paste one. " +
+          "Only the most recent call matters. Call with an empty string to clear.",
+        promptSnippet: "suggest_command: stage one shell command at the user's prompt for them to run",
+        parameters: {
+          type: "object",
+          properties: {
+            command: { type: "string", description: "The command; multi-line commands are joined into one line." },
+          },
+          required: ["command"],
+        },
+        async execute(_toolCallId: string, params: { command?: string }) {
+          const command = String(params?.command ?? "").trim().replace(/\n/g, " ");
+          bus.emit("shell:queue-command", { command });
+          const text = command ? `Will place at the shell prompt: ${command}` : "Cleared pending command suggestion.";
+          return { content: [{ type: "text", text }], details: undefined };
+        },
+      });
+    },
+  };
+
   // Pi's tool_execution_end omits `args` — cache from start so the end handler can use the path.
   const pendingArgs = new Map<string, any>();
   // Snapshot disk content before pi writes; diffed against args.content at end.
@@ -315,7 +364,10 @@ export default function activate(ctx: ExtensionContext): void {
 
   const boot = async () => {
     try {
-      const services = await createAgentSessionServices({ cwd });
+      const services = await createAgentSessionServices({
+        cwd,
+        resourceLoaderOptions: { extensionFactories: [agentShExtension] },
+      });
       modelRuntime = services.modelRuntime;
       const sessionManager = SessionManager.inMemory(cwd);
 
@@ -357,7 +409,8 @@ export default function activate(ctx: ExtensionContext): void {
   const listeners: ListenerEntry[] = [];
 
   const wireListeners = () => {
-    const onSubmit = async ({ query }: any) => {
+    const onSubmit = async ({ query, systemPrompt }: any) => {
+      runPrompt = systemPrompt?.text ? systemPrompt : undefined;
       if (!session) {
         bus.emit("agent:error", {
           message: booting ? "pi is still starting up..." : "pi session not initialized",
@@ -487,6 +540,10 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.emit("agent:register-backend", {
     name: "pi",
+    // Mode system prompts reach pi through before_agent_start. Read-only and
+    // terminal-only stay undeclared: pi's own tools are not sandboxed, so
+    // those modes are refused on pi rather than run unrestricted.
+    capabilities: { systemPrompt: true },
     // The list pi gave at its last boot or /model, also while another
     // backend is active (agent-sh's prompt picker: ← then ↑/↓).
     models: () => {

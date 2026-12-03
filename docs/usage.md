@@ -457,11 +457,24 @@ them:
 |---|---|---|---|
 | ash | ✓ | ✓ | ✓ |
 | claude-code | ✓ | ✓ | ✓ |
-| pi, opencode | — | — | — |
+| pi | — | — | ✓ |
+| opencode | — | — | — |
 
 On a backend that cannot enforce what a mode asks for, the query is
 **refused** with an error naming the gap, never run unrestricted. Pick a
 preset on ash or claude-code with ↑/↓, or pin the mode with `backend`.
+
+**The terminal helper.** A mode with history on (`h:on`, the default) and no
+system prompt of its own sends a short built-in one along: the agent stages
+the next command at your prompt with `suggest_command` and says what it does,
+reads the result of what you ran from `<shell_events>`, and still uses its
+tools when you ask it to do the work. With `h:off` (a folder agent) nothing is
+added: the backend works from its own instructions (`CLAUDE.md`, `AGENTS.md`,
+skills), like a coding agent freshly started in the directory. A mode's own
+`systemPrompt` replaces the helper text. The helper is only sent where the
+backend takes a system prompt (ash, claude-code, pi); elsewhere it is left
+out, never a reason to refuse the query. Enter in the ← picker shows which
+instructions a mode uses.
 
 `readOnly: true` gives the run no write access:
 
