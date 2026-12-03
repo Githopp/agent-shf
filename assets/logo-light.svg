@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="80" viewBox="0 0 360 80" role="img" aria-label="agent-sh">
+  <circle cx="40" cy="40" r="27" fill="none" stroke="#1a7f37" stroke-width="5"/>
+  <circle cx="40" cy="40" r="14" fill="#1a7f37"/>
+  <text x="86" y="55" fill="#1f2328" font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="44" font-weight="700" textLength="262" lengthAdjust="spacingAndGlyphs">agent-sh</text>
+</svg>

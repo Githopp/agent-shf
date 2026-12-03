@@ -1,7 +1,14 @@
-# agent-sh
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img alt="agent-sh" src="assets/logo-light.svg" width="360">
+  </picture>
+</h1>
 
-[![npm version](https://img.shields.io/npm/v/agent-sh.svg)](https://www.npmjs.com/package/agent-sh)
-[![license](https://img.shields.io/npm/l/agent-sh.svg)](https://github.com/guanyilun/agent-sh/blob/main/LICENSE)
+<p align="center">
+  <a href="https://www.npmjs.com/package/agent-sh"><img alt="npm version" src="https://img.shields.io/npm/v/agent-sh.svg"></a>
+  <a href="https://github.com/guanyilun/agent-sh/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/npm/l/agent-sh.svg"></a>
+</p>
 
 A composable agent runtime — pair any frontend with any agent backend, over one shared extension layer.
 
@@ -9,15 +16,86 @@ A composable agent runtime — pair any frontend with any agent backend, over on
 
 The frontend bundled with agent-sh: a normal shell on top of node-pty — your rc config, your aliases, vim and tmux all just work. But at the start of any line, type `>` and you're talking to an agent that already sees your cwd, your last command, and its output. Nothing to set up, no project to explain.
 
-![demo](assets/demo.gif)
+## A tour
+
+Seven steps, one picture each. Every picture is a real agent-sh session (fish, the built-in `ash` agent, a small demo project); only the model's answers are scripted, so the pictures come out the same each time ([`scripts/tour-pictures.mjs`](scripts/tour-pictures.mjs) makes them).
+
+### 1. Start it: your shell, as before
+
+```bash
+agent-sh
+```
+
+Your own shell starts, with your rc files, aliases and prompt. The banner is the only new thing: it lists the keys. Work as usual: `cd`, `vim`, `git`, tmux.
+
+![agent-sh starts your shell and shows a banner with the keys](assets/tour/start.svg)
+
+### 2. Ask: type `>` at the start of a line
+
+A command failed. Type `>` and the prompt turns into the agent prompt, which names the agent and the model that will answer (`ash (local/qwen3-coder) ● ❯`). Ask in plain words: the agent already sees the command you ran and what it printed.
+
+When the answer is a command, the agent does not run it: it puts it at your shell prompt. Read it, change it if you like, press Enter.
+
+![git push fails; asked why, the agent explains and stages git remote add at the prompt](assets/tour/ask.svg)
+
+**Esc** leaves the agent prompt, **Ctrl-C** stops an answer, and `exit` leaves agent-sh.
+
+### 3. ← picks the model, and the mode's switches
+
+In the agent prompt, press **←**. The model is highlighted; **↑/↓** step through your models. Each further **←** reaches the next switch to the left, and **↑/↓** change it:
+
+![the picker: each press of the left arrow highlights the next switch](assets/tour/picker.svg)
+
+| Switch | What ↑/↓ changes |
+|---|---|
+| model | the model, or a preset (backend + model) |
+| `rw` → `r` → `j` | what the agent may change: `●` read-write, `○` read-only, `◐` only this project (jailed, step 6) |
+| `h:on` ⇄ `h:off` | terminal history: on, the agent sees your recent commands; off, a fresh *folder agent* that sees none |
+| `f:direct` ⇄ `f:interactive` | follow-up: with interactive, the agent comes back after a command ran (step 5) |
+
+**→** moves back, **Esc** undoes every change, and any other key keeps the picks and lets you type. Picks last for the session; set them for good in `settings.json`.
+
+### 4. Enter: the mode at a glance
+
+**Enter** in the picker prints the mode card: backend, model, access, history, follow-up, and the instructions the agent gets. Nothing is sent.
+
+![the mode card](assets/tour/card.svg)
+
+### 5. `!command`: run it, and let the agent follow up
+
+In the agent prompt, `!` runs the rest of the line in your shell, as if you had typed it there. With `f:interactive` the agent comes back on its own when the command is done: it reads the output and the exit code, explains, and stages the next command.
+
+![!npm run build fails with exit 127; the agent comes back and stages npm install](assets/tour/follow-up.svg)
+
+Press Enter on the staged command and the agent looks at that result too. With `f:direct` you stay at the shell; the output reaches the agent with your next question.
+
+### 6. Let it work, inside a jail
+
+Switch access to `j` (← ← ↓ ↓, indicator `◐`) and the agent may change files in this project only. Its shell commands run in a sandbox: the rest of the system is read-only, `/tmp` is private, the network works, and nix is there, so a missing tool is one `nix run nixpkgs#…` away, without installing anything. A write outside the project is blocked, and you see it:
+
+![in a jail: nix run nixpkgs#jq works, writing ~/.npmrc is blocked, the project's .npmrc is written](assets/tour/jail.svg)
+
+Linux with bubblewrap; see [Jailed mode](docs/usage.md#jailed-mode-nix-tools-in-a-sandbox).
+
+### 7. Bring another agent
+
+`/backend claude-code` (or `pi`, `opencode`, `vibe`) swaps the agent behind `>`; the prompt, the keys and the shell context stay the same. Where a backend cannot enforce a switch, the switch shows `!` and the query is refused, never run unrestricted. See [Bring your own agent](#bring-your-own-agent).
+
+### The keys at a glance
+
+`agent-sh --help` prints this; `man agent-sh` explains every key:
 
 ```
-~ $ ls -la                       # real shell command
-~ $ cd ../tests && npm test      # real cd, env, aliases — all just work
-~ $ vim file.ts                  # opens vim in the same PTY
-~ $ > explain the last error     # agent investigates using its own tools
-~ $ > draft a commit message     # agent reads your diff and shell history
+The ← picker, in an agent mode with the cursor at the start of the input:
+  ←         f:direct  h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
+  ← ←       f:direct  h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j   read-only, jailed
+  ← ← ←     f:direct  [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
+  ← ← ← ←   [f:direct]  h:on  rw  ash (strata/swift) ↕ ● ❯   ↑↓  direct ⇄ interactive
+  →  back to the right (past the model: back to typing)
+  ⏎  show the mode card · Esc  undo every change · picks last for the session
 ```
+
+### Make it yours
 
 Add more activation characters in `settings.json` (`agentModes`): a `?` mode with `readOnly: true` that cannot modify files and stages proposed commands at your prompt instead, a `#` mode with `terminalOnly: true` that answers from your terminal history alone, or one with its own system prompt. Each key shows in its own colour in the prompt and in the title of the box around your query, so the modes are told apart at a glance. A character can also be an alias of another mode (`"#": ">"`) or be pinned to a backend (`"-"` for claude-code). In any agent prompt, ← highlights the model it answers on and ↑/↓ switch it. List backend/model combinations in `agentPresets` (say claude-code opus, a local qwen, pi deepseek) and ↑/↓ picks which one answers. See [Agent modes and presets](docs/usage.md#agent-modes-and-presets).
 

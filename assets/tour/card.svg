@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="709" height="288" viewBox="0 0 709 288" role="img" aria-label="agent-sh · fish · ~/projects/webapp">
+<rect width="709" height="288" rx="10" fill="#0d1117" stroke="#30363d"/>
+<path d="M0 10a10 10 0 0 1 10-10h689a10 10 0 0 1 10 10v20h-709z" fill="#161b22"/>
+<line x1="0" y1="30" x2="709" y2="30" stroke="#30363d"/>
+<text x="354.5" y="20" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="12">agent-sh · fish · ~/projects/webapp</text>
+<g font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
+<text x="14.0" y="57" fill="#c9d1d9" opacity="0.6">╭</text>
+<text x="22.4" y="57" fill="#c9d1d9" textLength="67.2" lengthAdjust="spacingAndGlyphs">  agent </text>
+<text x="89.6" y="57" fill="#d29922" font-weight="700">❯</text>
+<text x="114.8" y="57" fill="#c9d1d9" textLength="411.6" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────</text>
+<text x="526.4" y="57" fill="#c9d1d9" textLength="151.2" lengthAdjust="spacingAndGlyphs">  ← ↑↓ to change  </text>
+<text x="677.6" y="57" fill="#c9d1d9" opacity="0.6">╮</text>
+<text x="14.0" y="75" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="30.8" y="75" fill="#c9d1d9" textLength="84.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">backend   </text>
+<text x="114.8" y="75" fill="#c9d1d9" textLength="562.8" lengthAdjust="spacingAndGlyphs"> ash                                                               </text>
+<text x="677.6" y="75" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="14.0" y="93" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="30.8" y="93" fill="#c9d1d9" textLength="84.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">model     </text>
+<text x="114.8" y="93" fill="#c9d1d9" textLength="562.8" lengthAdjust="spacingAndGlyphs"> local/qwen3-coder                                                 </text>
+<text x="677.6" y="93" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="14.0" y="111" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="30.8" y="111" fill="#c9d1d9" textLength="84.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">access    </text>
+<text x="114.8" y="111" fill="#c9d1d9" textLength="562.8" lengthAdjust="spacingAndGlyphs"> read-write                                                        </text>
+<text x="677.6" y="111" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="14.0" y="129" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="30.8" y="129" fill="#c9d1d9" textLength="84.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">history   </text>
+<text x="114.8" y="129" fill="#c9d1d9" textLength="562.8" lengthAdjust="spacingAndGlyphs"> on — your recent commands and output reach the agent              </text>
+<text x="677.6" y="129" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="14.0" y="147" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="30.8" y="147" fill="#c9d1d9" textLength="84.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">follow-up </text>
+<text x="114.8" y="147" fill="#c9d1d9" textLength="562.8" lengthAdjust="spacingAndGlyphs"> interactive — the agent comes back after a command runs           </text>
+<text x="677.6" y="147" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="14.0" y="165" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="30.8" y="165" fill="#c9d1d9" textLength="84.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">prompt    </text>
+<text x="114.8" y="165" fill="#c9d1d9" textLength="562.8" lengthAdjust="spacingAndGlyphs"> terminal helper, added to the backend's own:                      </text>
+<text x="677.6" y="165" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="14.0" y="183" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="22.4" y="183" fill="#c9d1d9" textLength="655.2" lengthAdjust="spacingAndGlyphs">            You are a terminal helper: the user works in their shell, and th… </text>
+<text x="677.6" y="183" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="14.0" y="201" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="22.4" y="201" fill="#c9d1d9" textLength="655.2" lengthAdjust="spacingAndGlyphs">            - When the user wants something done in the terminal, give them … </text>
+<text x="677.6" y="201" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="14.0" y="219" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="22.4" y="219" fill="#c9d1d9" textLength="655.2" lengthAdjust="spacingAndGlyphs">            - When &lt;shell_events&gt; shows a command they just ran, start from … </text>
+<text x="677.6" y="219" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="14.0" y="237" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="22.4" y="237" fill="#c9d1d9" textLength="655.2" lengthAdjust="spacingAndGlyphs">            - When they ask you to do the work yourself, or it needs many st… </text>
+<text x="677.6" y="237" fill="#c9d1d9" opacity="0.6">│</text>
+<text x="14.0" y="255" fill="#c9d1d9" textLength="672.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">╰──────────────────────────────────────────────────────────────────────────────╯</text>
+<text x="14.0" y="273" fill="#c9d1d9" textLength="193.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash (local/qwen3-coder)</text>
+<text x="215.6" y="273" fill="#3fb950">●</text>
+<text x="232.4" y="273" fill="#d29922" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
+</g>
+</svg>

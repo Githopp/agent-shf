@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="843" height="468" viewBox="0 0 843 468" role="img" aria-label="agent-sh · fish · ~/projects/webapp">
+<rect width="843" height="468" rx="10" fill="#0d1117" stroke="#30363d"/>
+<path d="M0 10a10 10 0 0 1 10-10h823a10 10 0 0 1 10 10v20h-843z" fill="#161b22"/>
+<line x1="0" y1="30" x2="843" y2="30" stroke="#30363d"/>
+<text x="421.5" y="20" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="12">agent-sh · fish · ~/projects/webapp</text>
+<g font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
+<text x="14.0" y="57" fill="#39c5cf" textLength="142.8" lengthAdjust="spacingAndGlyphs">~/projects/webapp</text>
+<text x="156.8" y="57" fill="#c9d1d9" textLength="58.8" lengthAdjust="spacingAndGlyphs"> ❯ npm </text>
+<text x="215.6" y="57" fill="#39c5cf" textLength="25.2" lengthAdjust="spacingAndGlyphs">run</text>
+<text x="249.2" y="57" fill="#39c5cf" textLength="42.0" lengthAdjust="spacingAndGlyphs">build</text>
+<text x="14.0" y="93" fill="#c9d1d9" textLength="806.4" lengthAdjust="spacingAndGlyphs">&gt; webapp@0.1.0 build                                                                            </text>
+<text x="14.0" y="111" fill="#c9d1d9" textLength="806.4" lengthAdjust="spacingAndGlyphs">&gt; tsc -p .                                                                                      </text>
+<text x="14.0" y="147" fill="#c9d1d9" textLength="806.4" lengthAdjust="spacingAndGlyphs">sh: line 1: tsc: command not found                                                              </text>
+<text x="14.0" y="183" fill="#39c5cf">╭</text>
+<text x="30.8" y="183" fill="#d29922" font-weight="700">❯</text>
+<text x="47.6" y="183" fill="#39c5cf" textLength="571.2" lengthAdjust="spacingAndGlyphs">────────────────────────────────────────────────────────────────────</text>
+<text x="627.2" y="183" fill="#c9d1d9" textLength="33.6" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash/</text>
+<text x="660.8" y="183" fill="#c9d1d9" textLength="142.8" lengthAdjust="spacingAndGlyphs" font-weight="700">local/qwen3-coder</text>
+<text x="812.0" y="183" fill="#39c5cf">╮</text>
+<text x="14.0" y="201" fill="#39c5cf">│</text>
+<text x="30.8" y="201" fill="#39c5cf" textLength="688.8" lengthAdjust="spacingAndGlyphs">I ran `npm run build` (exit 127). Explain the result and suggest the next command.</text>
+<text x="812.0" y="201" fill="#39c5cf">│</text>
+<text x="14.0" y="219" fill="#39c5cf" textLength="806.4" lengthAdjust="spacingAndGlyphs">╰──────────────────────────────────────────────────────────────────────────────────────────────╯</text>
+<text x="30.8" y="237" fill="#39c5cf" textLength="781.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="14.0" y="255" fill="#c9d1d9" textLength="201.6" lengthAdjust="spacingAndGlyphs">  The build script runs </text>
+<text x="215.6" y="255" fill="#8abeb7" textLength="25.2" lengthAdjust="spacingAndGlyphs">tsc</text>
+<text x="240.8" y="255" fill="#c9d1d9" textLength="579.6" lengthAdjust="spacingAndGlyphs">, but TypeScript is not installed in this project, so the shell      </text>
+<text x="14.0" y="273" fill="#c9d1d9" textLength="806.4" lengthAdjust="spacingAndGlyphs">  could not find it (exit 127). Install it as a dev dependency, then build again:               </text>
+<text x="30.8" y="309" fill="#d29922">⏎</text>
+<text x="47.6" y="309" fill="#c9d1d9" textLength="277.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">npm install --save-dev typescript</text>
+<text x="333.2" y="309" fill="#3fb950">✓</text>
+<text x="14.0" y="345" fill="#c9d1d9" textLength="806.4" lengthAdjust="spacingAndGlyphs">  Staged: press Enter to install it.                                                            </text>
+<text x="30.8" y="381" fill="#c9d1d9" textLength="268.8" lengthAdjust="spacingAndGlyphs" opacity="0.6">⬆ 1840  ⬇ 96  ctx: 1.8k/60k (3%)</text>
+<text x="30.8" y="399" fill="#39c5cf" textLength="781.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="14.0" y="453" fill="#39c5cf" textLength="142.8" lengthAdjust="spacingAndGlyphs">~/projects/webapp</text>
+<text x="156.8" y="453" fill="#c9d1d9" textLength="58.8" lengthAdjust="spacingAndGlyphs"> ❯ npm </text>
+<text x="215.6" y="453" fill="#39c5cf" textLength="58.8" lengthAdjust="spacingAndGlyphs">install</text>
+<text x="282.8" y="453" fill="#39c5cf" textLength="84.0" lengthAdjust="spacingAndGlyphs">--save-dev</text>
+<text x="375.2" y="453" fill="#39c5cf" textLength="84.0" lengthAdjust="spacingAndGlyphs">typescript</text>
+</g>
+</svg>

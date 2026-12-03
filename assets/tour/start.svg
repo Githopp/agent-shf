@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="843" height="252" viewBox="0 0 843 252" role="img" aria-label="agent-sh · fish · ~/projects/webapp">
+<rect width="843" height="252" rx="10" fill="#0d1117" stroke="#30363d"/>
+<path d="M0 10a10 10 0 0 1 10-10h823a10 10 0 0 1 10 10v20h-843z" fill="#161b22"/>
+<line x1="0" y1="30" x2="843" y2="30" stroke="#30363d"/>
+<text x="421.5" y="20" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="12">agent-sh · fish · ~/projects/webapp</text>
+<g font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
+<text x="14.0" y="57" fill="#6e7681" textLength="504.0" lengthAdjust="spacingAndGlyphs">────────────────────────────────────────────────────────────</text>
+<text x="30.8" y="75" fill="#39c5cf" textLength="67.2" lengthAdjust="spacingAndGlyphs" font-weight="700">agent-sh</text>
+<text x="30.8" y="111" fill="#6e7681" textLength="67.2" lengthAdjust="spacingAndGlyphs">Backend:</text>
+<text x="106.4" y="111" fill="#c9d1d9" textLength="25.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash</text>
+<text x="30.8" y="147" fill="#6e7681" textLength="42.0" lengthAdjust="spacingAndGlyphs">Type </text>
+<text x="72.8" y="147" fill="#d29922">&gt;</text>
+<text x="81.2" y="147" fill="#6e7681" textLength="109.2" lengthAdjust="spacingAndGlyphs"> to ask AI · </text>
+<text x="190.4" y="147" fill="#d29922" textLength="50.4" lengthAdjust="spacingAndGlyphs">&gt;/help</text>
+<text x="240.8" y="147" fill="#6e7681" textLength="134.4" lengthAdjust="spacingAndGlyphs"> for commands · </text>
+<text x="375.2" y="147" fill="#d29922" textLength="33.6" lengthAdjust="spacingAndGlyphs">exit</text>
+<text x="408.8" y="147" fill="#6e7681" textLength="58.8" lengthAdjust="spacingAndGlyphs"> leaves</text>
+<text x="30.8" y="165" fill="#d29922" textLength="33.6" lengthAdjust="spacingAndGlyphs">← ↑↓</text>
+<text x="64.4" y="165" fill="#6e7681" textLength="75.6" lengthAdjust="spacingAndGlyphs"> model · </text>
+<text x="140.0" y="165" fill="#d29922" textLength="42.0" lengthAdjust="spacingAndGlyphs">←← ↑↓</text>
+<text x="182.0" y="165" fill="#6e7681" textLength="84.0" lengthAdjust="spacingAndGlyphs"> rw→r→j · </text>
+<text x="266.0" y="165" fill="#d29922" textLength="50.4" lengthAdjust="spacingAndGlyphs">←←← ↑↓</text>
+<text x="316.4" y="165" fill="#6e7681" textLength="92.4" lengthAdjust="spacingAndGlyphs"> history · </text>
+<text x="408.8" y="165" fill="#d29922">⏎</text>
+<text x="417.2" y="165" fill="#6e7681" textLength="109.2" lengthAdjust="spacingAndGlyphs"> mode card · </text>
+<text x="526.4" y="165" fill="#d29922" textLength="25.2" lengthAdjust="spacingAndGlyphs">Esc</text>
+<text x="551.6" y="165" fill="#6e7681" textLength="42.0" lengthAdjust="spacingAndGlyphs"> undo</text>
+<text x="30.8" y="183" fill="#6e7681" textLength="159.6" lengthAdjust="spacingAndGlyphs">Configurable keys: </text>
+<text x="190.4" y="183" fill="#ffa198" textLength="16.8" lengthAdjust="spacingAndGlyphs">&lt; </text>
+<text x="207.2" y="183" fill="#bc8cff" textLength="16.8" lengthAdjust="spacingAndGlyphs"># </text>
+<text x="224.0" y="183" fill="#3fb950" textLength="16.8" lengthAdjust="spacingAndGlyphs">- </text>
+<text x="240.8" y="183" fill="#58a6ff" textLength="16.8" lengthAdjust="spacingAndGlyphs">+ </text>
+<text x="257.6" y="183" fill="#ff7b72" textLength="16.8" lengthAdjust="spacingAndGlyphs">, </text>
+<text x="274.4" y="183" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs">' </text>
+<text x="291.2" y="183" fill="#d2a8ff" textLength="16.8" lengthAdjust="spacingAndGlyphs">" </text>
+<text x="308.0" y="183" fill="#56d4dd" textLength="16.8" lengthAdjust="spacingAndGlyphs">? </text>
+<text x="324.8" y="183" fill="#56d364" textLength="16.8" lengthAdjust="spacingAndGlyphs">= </text>
+<text x="341.6" y="183" fill="#79c0ff">@</text>
+<text x="350.0" y="183" fill="#6e7681" textLength="352.8" lengthAdjust="spacingAndGlyphs"> (agentModes in ~/.agent-sh/settings.json)</text>
+<text x="14.0" y="201" fill="#6e7681" textLength="504.0" lengthAdjust="spacingAndGlyphs">────────────────────────────────────────────────────────────</text>
+<text x="14.0" y="237" fill="#39c5cf" textLength="142.8" lengthAdjust="spacingAndGlyphs">~/projects/webapp</text>
+<text x="156.8" y="237" fill="#c9d1d9" textLength="663.6" lengthAdjust="spacingAndGlyphs"> ❯                                                                             </text>
+</g>
+</svg>
