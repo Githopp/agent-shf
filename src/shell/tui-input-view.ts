@@ -15,6 +15,8 @@ export interface PromptVM {
   displayCursor: number;
   indicator: string;
   promptIcon: string;
+  /** SGR colour of the icon: each mode key has its own (see mode-style.ts). */
+  iconColor: string;
   agentInfo: { info: string };
 }
 
@@ -117,7 +119,7 @@ export class TuiInputView {
       const infoPrefix = vm.agentInfo.info
         ? `${vm.agentInfo.info} ${p.success}${vm.indicator}${p.reset} `
         : `${p.success}${vm.indicator}${p.reset} `;
-      const promptPrefix = infoPrefix + p.warning + p.bold + vm.promptIcon + " " + p.reset;
+      const promptPrefix = infoPrefix + vm.iconColor + p.bold + vm.promptIcon + " " + p.reset;
       const promptVisLen = visibleLen(infoPrefix) + visibleLen(vm.promptIcon) + 1;
 
       const display = vm.showBuffer ? vm.displayText : "";

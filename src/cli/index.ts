@@ -14,6 +14,7 @@ import { parseArgs } from "./args.js";
 import { resolveShellPath } from "./shell-detect.js";
 import { captureShellEnvAsync, mergeShellEnv } from "./shell-env.js";
 import { registerAgentModes, resolveAgentModes, resolveAgentPresets, SAFE_TRIGGERS } from "../shell/agent-modes.js";
+import { triggerColour } from "../shell/mode-style.js";
 import { activateCommandSuggest } from "../extensions/command-suggest.js";
 import { loadAllExtensions, requireBackends } from "./boot.js";
 import { maybeStartBackgroundCheck } from "./bridge-updates.js";
@@ -188,9 +189,11 @@ async function main(): Promise<void> {
     }
 
     const used = agentModes.flatMap((mode) => [mode.trigger, ...mode.aliases]);
-    const triggers = used.join(" ") || ">";
+    // Each key in the colour its prompt icon has, so the colours are learnt here.
+    const keys = (list: string[]): string => list.map((key) => `${triggerColour(key)}${key}`).join(" ");
+    const triggers = keys(used.length > 0 ? used : [">"]);
     const hints = [
-      `${p.muted}Type ${p.warning}${triggers}${p.muted} to ask AI · ${p.warning}>/help${p.muted} for commands · ${p.warning}exit${p.muted} leaves${p.reset}`,
+      `${p.muted}Type ${triggers}${p.muted} to ask AI · ${p.warning}>/help${p.muted} for commands · ${p.warning}exit${p.muted} leaves${p.reset}`,
       // The ← picker as pictograms: each extra ← reaches one more switch.
       [
         agentPresets.length > 0 ? `${p.warning}↑↓${p.muted} preset` : `${p.warning}← ↑↓${p.muted} model`,
@@ -205,7 +208,7 @@ async function main(): Promise<void> {
     const free = SAFE_TRIGGERS.filter((key) => !used.includes(key));
     if (free.length > 0) {
       const settingsFile = path.join(CONFIG_DIR, "settings.json").replace(os.homedir(), "~");
-      hints.push(`${p.muted}Configurable keys: ${p.warning}${free.join(" ")}${p.muted} (agentModes in ${settingsFile})${p.reset}`);
+      hints.push(`${p.muted}Configurable keys: ${keys(free)}${p.muted} (agentModes in ${settingsFile})${p.reset}`);
     }
     const borderLine = `${p.muted}${"─".repeat(bannerW)}${p.reset}`;
 

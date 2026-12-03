@@ -7,6 +7,7 @@ import type { InputModeConfig, ModePicker } from "./host-types.js";
 import { TuiInputView } from "./tui-input-view.js";
 import { stripAnsi } from "../utils/ansi.js";
 import { palette as p } from "../utils/palette.js";
+import { modePromptIcon, triggerColour } from "./mode-style.js";
 
 const HISTORY_FILE = path.join(CONFIG_DIR, "input-history");
 
@@ -104,6 +105,12 @@ export class InputHandler {
   /** Set while ← has focused the prompt info (the model) for ↑/↓. */
   private picking: ModePicker | null = null;
   private activeMode: InputModeConfig | null = null;
+  /** The key `activeMode` was opened with: its trigger or one of its aliases,
+   *  which the prompt shows as the icon. */
+  private modeKey = "";
+  /** The key each mode was last opened with, kept when it reopens by itself
+   *  (after a response, a follow-up): the sign you keep seeing is yours. */
+  private openedWith = new Map<string, string>();
   private pendingReturnMode: string | null = null;
   private modes = new Map<string, InputModeConfig>();
   private modesById = new Map<string, InputModeConfig>();
@@ -196,12 +203,14 @@ export class InputHandler {
   }
 
   private drawPrompt(showBuffer = true): void {
+    const mode = this.activeMode;
     this.view.drawPrompt({
       showBuffer,
       displayText: this.editor.displayText,
       displayCursor: this.editor.displayCursor,
-      indicator: this.activeMode?.indicator ?? "●",
-      promptIcon: this.activeMode?.promptIcon ?? "❯",
+      indicator: mode?.indicator ?? "●",
+      promptIcon: mode ? modePromptIcon(mode, this.modeKey) : "❯",
+      iconColor: triggerColour(mode ? this.modeKey : ">"),
       agentInfo: this.promptAgentInfo(),
     });
   }
@@ -361,7 +370,7 @@ export class InputHandler {
         // multi-char chunk), and never on a line the shell may already fill.
         if (mode && data.length === 1 && this.lineBuffer === "" && !this.lineUnknown
           && !this.ctx.isForegroundBusy()) {
-          this.enterMode(mode);
+          this.enterMode(mode, ch);
           return;
         }
         this.trackKey(ch);
@@ -413,11 +422,20 @@ export class InputHandler {
     }
   }
 
-  private enterMode(mode: InputModeConfig): void {
+  /** Make `mode` the active one, opened with `key` (its trigger by default,
+   *  else an alias; without a key, the key it was last opened with). */
+  private setActiveMode(mode: InputModeConfig, key?: string): void {
+    const openedBy = key ?? this.openedWith.get(mode.id) ?? mode.trigger;
+    this.openedWith.set(mode.id, openedBy);
+    this.modeKey = openedBy;
     this.activeMode = mode;
     this.modeTextBefore = "";
     this.picking = null;
     this.editor.clear();
+  }
+
+  private enterMode(mode: InputModeConfig, key?: string): void {
+    this.setActiveMode(mode, key);
     this.view.enableModeKeys();
     // The trigger keystroke reached the pty before mode detection (the raw
     // path mirrors every char), so the shell now holds a bare quote/comment
@@ -451,6 +469,7 @@ export class InputHandler {
     this.view.clearPromptArea();
     this.view.disableModeKeys();
     const currentMode = this.activeMode!;
+    const currentKey = this.modeKey;
     this.activeMode = null;
     this.editor.clear();
     this.view.resetCursor();
@@ -475,6 +494,12 @@ export class InputHandler {
       }
     } else if (query) {
       this.pendingReturnMode = currentMode.returnToSelf ? currentMode.id : null;
+      // What is drawn for the query (its box) carries the prompt's sign.
+      this.bus.emit("input-mode:query", {
+        id: currentMode.id,
+        promptIcon: modePromptIcon(currentMode, currentKey),
+        color: triggerColour(currentKey),
+      });
       this.handlers.call(`input-mode:${currentMode.id}:submit`, query, this.bus);
     } else {
       this.exitMode();
@@ -657,7 +682,7 @@ export class InputHandler {
         return;
       }
     } else if (LEFT_KEYS.has(data) && this.editor.cursor === 0 && !this.autocompleteActive) {
-      const picker = this.activeMode?.picker?.();
+      const picker = this.activeMode?.picker?.(this.modeKey);
       if (picker) {
         this.picking = picker;
         this.redrawModePrompt();
@@ -705,9 +730,7 @@ export class InputHandler {
             try {
               this.dismissAutocomplete();
               this.view.clearPromptArea();
-              this.activeMode = switchMode;
-              this.editor.clear();
-              this.modeTextBefore = "";
+              this.setActiveMode(switchMode, text);
               this.drawPrompt(false);
             } finally {
               this.view.endFrame();

@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventBus } from "../../src/core/event-bus.js";
-import { registerAgentModes, resolveAgentModes, TERMINAL_HELPER_PROMPT } from "../../src/shell/agent-modes.js";
+import { registerAgentModes, resolveAgentModes, SAFE_TRIGGERS, TERMINAL_HELPER_PROMPT } from "../../src/shell/agent-modes.js";
+import { modePromptIcon, styledIcon, triggerColour } from "../../src/shell/mode-style.js";
+import { palette as p } from "../../src/utils/palette.js";
 import type { InputModeConfig, ModePicker } from "../../src/shell/host-types.js";
 
 const strip = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, "");
@@ -696,4 +698,31 @@ test("f:interactive: a command the mode's agent staged comes back to the agent w
   picker.cycle(1);                                     // h:on → h:off
   await ranStaged(learn!, "free -m");
   assert.equal(runs.length, 1);
+});
+
+test("every safe key has a colour of its own; > keeps the agent prompt's yellow", () => {
+  const colours = SAFE_TRIGGERS.map((key) => triggerColour(key));
+  assert.equal(new Set(colours).size, SAFE_TRIGGERS.length, "no two keys share a colour");
+  assert.equal(triggerColour(">"), p.warning);
+  for (const colour of colours) assert.match(colour, /^\x1b\[\d+m$/, `basic SGR, so it follows the terminal theme: ${JSON.stringify(colour)}`);
+  assert.equal(triggerColour("?"), triggerColour("?"), "stable");
+  assert.equal(triggerColour("x"), p.warning, "an unknown key falls back to >");
+});
+
+test("the card and the icon name the mode by the key it was opened with: an alias shows its own sign", () => {
+  const h = withBackends({ active: "ash" });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "#": ">", "?": { label: "man", readOnly: true } },
+  }), { presets: [], call: h.call });
+  assert.deepEqual(agent!.aliases, ["#"]);
+
+  const own = agent!.picker!()!.card!(100)[0]!;
+  assert.match(own, /agent \x1b\[33m\x1b\[1m❯\x1b\[0m/, "opened by its trigger: its icon, in >'s yellow");
+  const alias = agent!.picker!("#")!.card!(100)[0]!;
+  assert.match(alias, /agent \x1b\[35m\x1b\[1m#\x1b\[0m/, "opened by #: the #, in #'s magenta");
+  assert.ok(strip(alias).includes("agent # ") && !strip(alias).includes("❯"));
+
+  assert.equal(modePromptIcon(agent!, ">"), "❯");
+  assert.equal(modePromptIcon(agent!, "#"), "#");
+  assert.equal(styledIcon("#", "#"), "\x1b[35m\x1b[1m#\x1b[0m");
 });

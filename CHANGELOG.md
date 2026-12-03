@@ -106,9 +106,23 @@ Releases before this file are recorded in the git tags and GitHub releases.
   `capabilities.jail`; on others jailed queries are refused. claude-code and
   ACP agents can run inside a jail wrapper instead (`executable` /
   `command`); pi cannot be jailed.
+- For extensions: the `input-mode:query` event (mode `id`, the `promptIcon`
+  the prompt showed and its `color`) when a query is handed to an input
+  mode, `InputModeConfig.picker(key)` receives the key the mode was opened
+  with (its trigger or an alias), and `tui:render-user-query` gets that
+  key's styled sign as a fourth argument (the default `❯` when no input mode
+  is behind the query).
 
 ### Changed
 
+- Every agent-mode key has a colour of its own (`>` keeps the yellow of the
+  agent prompt, `#` is magenta, `?` cyan, `-` green …), used for its sign in
+  the prompt, in the mode card and in the title of the box around your query,
+  which so far always said `❯` whatever mode asked. The startup banner shows
+  each key in its colour.
+- An alias (`"#": ">"`) shows the key it was opened with, not its target's
+  icon: the `>` mode opened with `#` says `#`, also in the mode card and the
+  query box, and keeps that sign when it reopens after a response.
 - Starting agent-sh inside a session now says how to leave it and that
   settings only apply after a restart; `--help` lists the agent-prompt keys.
 - `config:switch-backend` takes `persist: false`, and switching to the

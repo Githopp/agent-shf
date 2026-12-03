@@ -64,8 +64,9 @@ export interface InputModeConfig {
   /** ← with the cursor at the start of the input highlights the prompt info
    *  and asks for a picker; ↑/↓ then step it (promptInfo shows the pick),
    *  Enter, → or typing keep the pick, Esc restores the one from before ←.
-   *  Undefined when there is nothing to pick. */
-  picker?(): ModePicker | undefined;
+   *  Undefined when there is nothing to pick. `key` is the key the mode was
+   *  opened with: its trigger, or an alias of it. */
+  picker?(key?: string): ModePicker | undefined;
 }
 
 export interface ModePicker {

@@ -60,6 +60,10 @@ declare module "../core/event-bus.js" {
     /** `!command` typed in a mode with shellEscape: the command was sent to
      *  the shell prompt (it has not finished yet). */
     "input-mode:shell-command": { id: string; command: string };
+    /** A query was handed to input mode `id`: `promptIcon` is the icon the
+     *  prompt showed (an alias: the key it was opened with) and `color` its
+     *  SGR colour, so what is drawn for the query can carry the same sign. */
+    "input-mode:query": { id: string; promptIcon: string; color: string };
     /** Open the mode and submit `query` in it, as if typed. Ignored unless
      *  the shell prompt is idle and empty and no agent turn is running. */
     "input-mode:run": { id: string; query: string };

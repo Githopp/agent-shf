@@ -342,7 +342,9 @@ agent-sh (`exit`, Ctrl-D, `agent-sh exit` or `> /exit`) and start it again.
 #### ← then ↑/↓: pick the model in the prompt
 
 The agent prompt names the backend and model it answers on
-(`pi (deepseek-v4-1-flash-1017) ● ❯`). Press **←** on the empty input (or
+(`pi (deepseek-v4-1-flash-1017) ● ❯`), with the mode's sign in its own colour
+(`#` magenta, `?` cyan …; see [Choosing trigger characters](#choosing-trigger-characters)),
+and the box around your query repeats that sign. Press **←** on the empty input (or
 with the cursor at the start of your text) and the picker opens: the model
 is highlighted, and the mode's switches appear on its left. Every further
 **←** moves one switch to the left, **↑/↓** change what is highlighted:
@@ -623,9 +625,11 @@ keyboard where `>` needs Shift, unshifted keys can open the same agent:
 ```
 
 An alias is the same mode as its target (same history, same pin, the same
-`input-mode` id for extensions). It must name a trigger that is a mode itself;
-aliases of aliases, of disabled modes or of unknown characters are ignored
-with a warning.
+`input-mode` id for extensions), and the prompt shows the key you typed:
+opened with `#`, the `>` mode's prompt says `#`, not `❯`, and keeps doing so
+when it reopens after a response. It must name a trigger that is a mode
+itself; aliases of aliases, of disabled modes or of unknown characters are
+ignored with a warning.
 
 #### Choosing trigger characters
 
@@ -636,9 +640,12 @@ Only these keys can open a mode:
 ```
 
 Each is plain ASCII, so it exists on every keyboard layout, and none starts a
-command you type by hand in bash, zsh or fish. Any other key in `agentModes`
-is ignored with a warning that lists these, and the startup banner shows the
-ones still free as "Configurable keys". Left out on purpose:
+command you type by hand in bash, zsh or fish. Each also has its own colour
+for its sign in the prompt, in the mode card and in the title of the query
+box (`>` yellow, `#` magenta, `?` cyan, `-` green …), so the modes are told
+apart at a glance; the startup banner shows every key in its colour. Any
+other key in `agentModes` is ignored with a warning that lists these, and the
+banner shows the ones still free as "Configurable keys". Left out on purpose:
 
 | Keys | Why |
 |---|---|

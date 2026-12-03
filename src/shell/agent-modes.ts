@@ -7,6 +7,7 @@ import { palette as p } from "../utils/palette.js";
 import { modelDisplayName } from "../utils/model-label.js";
 import { renderBoxFrame } from "../utils/box-frame.js";
 import type { InputModeConfig, ModePicker } from "./host-types.js";
+import { modePromptIcon, styledIcon } from "./mode-style.js";
 import { watchFollowUps } from "./follow-up.js";
 
 /** One entry of a backend's model list. */
@@ -527,7 +528,8 @@ export function registerAgentModes(
       }
     };
 
-    const modeCard = (columns: number): string[] => {
+    /** The card names the mode as opened with `key`: an alias shows its own sign. */
+    const modeCard = (columns: number, key: string = mode.trigger): string[] => {
       const width = Math.max(40, Math.min(columns, 80));
       const chosen = target();
       const backend = targetBackend();
@@ -576,14 +578,14 @@ export function registerAgentModes(
 
       return renderBoxFrame(content, {
         width,
-        title: ` ${mode.label} ${mode.promptIcon} `,
+        title: ` ${mode.label} ${styledIcon(modePromptIcon(mode, key), key)} `,
         titleRight: " ← ↑↓ to change ",
       });
     };
 
     /** ← in the prompt: f, h and rw left of the model (or preset); ←/→ pick
      *  one, ↑/↓ change it, Esc restores them all, Enter prints the card. */
-    const segmentPicker = (): ModePicker => {
+    const segmentPicker = (key?: string): ModePicker => {
       const main = !pinned && presets.length > 0 ? selector.picker() : modelPicker();
       const before = { ...state };
       let focus: Segment = "model";
@@ -628,7 +630,7 @@ export function registerAgentModes(
           focus = list[next]!;
           return true;
         },
-        card: modeCard,
+        card: (columns) => modeCard(columns, key ?? mode.trigger),
       };
     };
 

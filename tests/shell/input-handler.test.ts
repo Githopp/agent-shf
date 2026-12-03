@@ -248,6 +248,66 @@ test("the prompt shows the mode's promptInfo in place of the backend info", () =
   assert.doesNotMatch(drawn, /ash \(m1\)/);
 });
 
+test("the prompt shows the key a mode was opened with, in that key's colour: an alias shows its own sign", () => {
+  const keys: Array<string | undefined> = [];
+  const h = makeHarness({
+    aliases: ["#"],
+    mode: { picker(key) { keys.push(key); return { cycle: () => false, cancel() {}, card: () => [`card for ${key}`] }; } },
+  });
+  h.handler.handleInput("#");
+  const alias = h.screen.join("");
+  assert.match(alias, /\x1b\[35m\x1b\[1m# /, "the # typed, in #'s magenta");
+  assert.doesNotMatch(alias, /❯/);
+  // ← then Enter: the card is asked for with that key too.
+  h.screen.length = 0;
+  h.handler.handleInput("\x1b[D");
+  h.handler.handleInput("\r");
+  assert.deepEqual(keys, ["#"]);
+  assert.ok(h.screen.join("").includes("card for #"));
+
+  // Left with Ctrl-C, opened by the trigger: the mode's icon, in >'s yellow.
+  h.handler.handleInput("\x03");
+  h.screen.length = 0;
+  h.handler.handleInput(">");
+  const own = h.screen.join("");
+  assert.match(own, /\x1b\[33m\x1b\[1m❯ /);
+  assert.doesNotMatch(own, /\x1b\[35m/);
+});
+
+test("a query announces the mode and its sign (input-mode:query); the mode comes back with the key it was opened with", () => {
+  const queries: Array<{ id: string; promptIcon: string; color: string }> = [];
+  const h = makeHarness({ aliases: ["#"], mode: { shellEscape: true } });
+  h.bus.on("input-mode:query", (e) => queries.push(e));
+  h.handler.handleInput("#");
+  h.handler.handleInput("hi");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["hi"]);
+  assert.deepEqual(queries, [{ id: "agent", promptIcon: "#", color: "\x1b[35m" }]);
+
+  // The turn ends: the mode opens again by itself, with the same sign.
+  h.screen.length = 0;
+  assert.equal(h.handler.handleProcessingDone(), true);
+  assert.match(h.screen.join(""), /\x1b\[35m\x1b\[1m# /);
+
+  // Opened by the trigger from now on: its icon, and that is what the next query says.
+  h.handler.handleInput("\x03");
+  h.handler.handleInput(">");
+  h.handler.handleInput("again");
+  h.handler.handleInput("\r");
+  assert.deepEqual(queries[1], { id: "agent", promptIcon: "❯", color: "\x1b[33m" });
+  h.handler.handleProcessingDone();
+
+  // A /command or a !command is not a query of the mode.
+  queries.length = 0;
+  h.handler.handleInput("/help");
+  h.handler.handleInput("\r");
+  h.handler.handleInput("!ls");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands.map((c) => c.name), ["/help"]);
+  assert.deepEqual(h.ptyWrites, ["\x15", "\x15", "\x15", "\x15", "\x15", "ls\r"], "the !command went to the shell, without the !");
+  assert.deepEqual(queries, []);
+});
+
 /** A /pick command whose argument has three choices, "b" being current. */
 function withPickChoices(h: Harness): void {
   h.bus.onPipe("autocomplete:request", (p) => {

@@ -183,7 +183,10 @@ export default function activate(ctx: ExtensionContext): void {
     return `${p.accent}${frame} ${label}...${p.reset}${timer}${hintStr}`;
   });
 
-  define("tui:render-user-query", (query: string, width: number, modelLabel: string | undefined): string[] => {
+  /** `icon`: the sign of the input mode the query came from, styled as the
+   *  prompt shows it; `❯` when no input mode is behind the query (a remote
+   *  session, a script). */
+  define("tui:render-user-query", (query: string, width: number, modelLabel: string | undefined, icon?: string): string[] => {
     const contentW = width - 4;
     let lines: string[] = [];
     for (const raw of query.split("\n")) {
@@ -200,13 +203,24 @@ export default function activate(ctx: ExtensionContext): void {
       width,
       style: "rounded",
       borderColor: p.accent,
-      title: `${p.accent}${p.bold}❯${p.reset}`,
+      title: icon ?? `${p.accent}${p.bold}❯${p.reset}`,
       titleRight: modelLabel,
     });
   });
 
   let backendInfo: { name: string; model?: string; provider?: string; contextWindow?: number } | null = null;
   bus.on("agent:info", (info) => { backendInfo = info; });
+
+  /** The sign of the input mode whose query starts the running turn, so the
+   *  box repeats it (`#` for a `#` mode, not always ❯). It is announced
+   *  before the backend picks the query up, and a message steered into the
+   *  turn belongs to the same mode. */
+  let turnIcon: string | undefined;
+  let announcedIcon: string | undefined;
+  bus.on("input-mode:query", ({ promptIcon, color }) => {
+    announcedIcon = `${color}${p.bold}${promptIcon}${p.reset}`;
+  });
+  bus.on("agent:processing-done", () => { turnIcon = undefined; announcedIcon = undefined; });
 
   // ── Register fenced block transform (code blocks → ContentBlock) ──
   // Nobody is special — tui-renderer uses the same primitive as any extension.
@@ -221,6 +235,10 @@ export default function activate(ctx: ExtensionContext): void {
   // ── Event subscriptions ─────────────────────────────────────
 
   bus.on("agent:query", (e) => {
+    if (announcedIcon !== undefined) {
+      turnIcon = announcedIcon;
+      announcedIcon = undefined;
+    }
     if (!shouldRender()) return;
     s.spinnerStartTime = 0;
     showUserQuery(e.query);
@@ -529,7 +547,7 @@ export default function activate(ctx: ExtensionContext): void {
     }
 
     const querySurface = compositor.surface("query");
-    const framed: string[] = ctx.call("tui:render-user-query", query, querySurface.columns, modelLabel);
+    const framed: string[] = ctx.call("tui:render-user-query", query, querySurface.columns, modelLabel, turnIcon);
     if (framed.length > 0) {
       querySurface.write("\n");
       for (const line of framed) {
