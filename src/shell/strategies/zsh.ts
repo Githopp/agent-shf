@@ -21,7 +21,8 @@ export const zshStrategy: ShellStrategy = {
     // precmd_functions (additive — doesn't clobber p10k/omz).
     const tmpDir = fs.mkdtempSync(path.join(tmpDirRoot, "agent-sh-"));
     const userZdotdir = env.ZDOTDIR || env.HOME || userHome;
-    const promptMarker = `printf "\\e]9999;${instanceTag};PROMPT\\a"`;
+    // The last command's exit status rides on the prompt marker.
+    const promptMarker = `printf "\\e]9999;${instanceTag};PROMPT;%s\\a" "$__agent_sh_last_status"`;
 
     const lines = [
       `ZDOTDIR="${userZdotdir}"`,
@@ -33,6 +34,10 @@ export const zshStrategy: ShellStrategy = {
       `  ${promptMarker}`,
       ...(showIndicator ? [`  ${TITLE_CMD}`] : []),
       "}",
+      "# First of the precmd hooks, so $? is still the command's; it returns",
+      "# the same status for the hooks that follow (p10k, omz).",
+      "__agent_sh_save_status() { __agent_sh_last_status=$?; return $__agent_sh_last_status; }",
+      "precmd_functions=(__agent_sh_save_status $precmd_functions)",
       "precmd_functions+=(__agent_sh_precmd)",
       "",
       "# Preexec hook: emit actual command text so agent-sh can track",

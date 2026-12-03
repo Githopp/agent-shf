@@ -25,9 +25,9 @@ interface Spec {
 }
 
 const SHELLS: Spec[] = [
-  { strategy: bashStrategy, candidates: ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"] },
-  { strategy: zshStrategy,  candidates: ["/bin/zsh",  "/usr/bin/zsh",  "/usr/local/bin/zsh",  "/opt/homebrew/bin/zsh"] },
-  { strategy: fishStrategy, candidates: ["/usr/bin/fish", "/usr/local/bin/fish", "/opt/homebrew/bin/fish"] },
+  { strategy: bashStrategy, candidates: ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash", "/run/current-system/sw/bin/bash"] },
+  { strategy: zshStrategy,  candidates: ["/bin/zsh",  "/usr/bin/zsh",  "/usr/local/bin/zsh",  "/opt/homebrew/bin/zsh",  "/run/current-system/sw/bin/zsh"] },
+  { strategy: fishStrategy, candidates: ["/usr/bin/fish", "/usr/local/bin/fish", "/opt/homebrew/bin/fish", "/run/current-system/sw/bin/fish"] },
 ];
 
 // Kill the whole group: a surviving subshell holds the pty open and hangs the run.
@@ -50,7 +50,12 @@ interface SmokeResult {
   reason: "all-markers" | "timeout" | "exit";
 }
 
-function smokeRun(shellBin: string, strategy: ShellStrategy, timeoutMs: number): Promise<SmokeResult> {
+/** The exit status each prompt marker in `data` carried, in order. */
+function promptStatuses(data: string): string[] {
+  return [...data.matchAll(/\x1b\]9999;id=smoketest;PROMPT(?:;(\d*))?\x07/g)].map((m) => m[1] ?? "");
+}
+
+function smokeRun(shellBin: string, strategy: ShellStrategy, timeoutMs: number, command = "true"): Promise<SmokeResult> {
   const tmpDirRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agent-sh-pty-smoke-"));
   const userHome = process.env.HOME || os.homedir();
   const env: Record<string, string> = {};
@@ -80,7 +85,6 @@ function smokeRun(shellBin: string, strategy: ShellStrategy, timeoutMs: number):
     let commandSent = false;
     let done = false;
 
-    const PROMPT = /\x1b\]9999;id=smoketest;PROMPT\x07/g;
     const PREEXEC = /\x1b\]9997;id=smoketest;[^\x07]*\x07/;
     const READY = /\x1b\]9998;id=smoketest;READY\x07/;
 
@@ -100,16 +104,17 @@ function smokeRun(shellBin: string, strategy: ShellStrategy, timeoutMs: number):
 
     term.onData((chunk) => {
       data += chunk;
-      const promptCount = (data.match(PROMPT) ?? []).length;
+      const promptCount = promptStatuses(data).length;
 
       // First PROMPT means the initial prompt is up — send the command.
       if (!commandSent && promptCount >= 1) {
         commandSent = true;
-        term.write("true\r");
+        term.write(`${command}\r`);
       }
 
-      // After our command, look for all three markers having appeared.
-      if (commandSent && PROMPT.test(data) && PREEXEC.test(data) && READY.test(data)) {
+      // The prompt after our command (it carries the command's status), and
+      // the other two markers.
+      if (commandSent && promptCount >= 2 && PREEXEC.test(data) && READY.test(data)) {
         cleanup("all-markers");
       }
     });
@@ -125,15 +130,24 @@ for (const spec of SHELLS) {
   test(`${spec.strategy.name}: live PTY emits PROMPT, PREEXEC, and READY markers`, { timeout: 20000, skip: skipReason }, async () => {
     const { data, reason } = await smokeRun(bin!, spec.strategy, 15000);
 
-    const promptOk = /\x1b\]9999;id=smoketest;PROMPT\x07/.test(data);
+    const promptOk = promptStatuses(data).length > 0;
     const preexecOk = /\x1b\]9997;id=smoketest;[^\x07]*\x07/.test(data);
     const readyOk = /\x1b\]9998;id=smoketest;READY\x07/.test(data);
 
     const detail = `reason=${reason}\nPROMPT seen: ${promptOk}\nPREEXEC seen: ${preexecOk}\nREADY seen: ${readyOk}\n--- captured (first 1KB) ---\n${data.slice(0, 1024)}`;
 
     assert.ok(promptOk, `PROMPT (OSC 9999) never observed\n${detail}`);
+    assert.equal(promptStatuses(data).at(-1), "0", `the prompt after \`true\` carries status 0\n${detail}`);
     assert.ok(preexecOk, `PREEXEC (OSC 9997) never observed\n${detail}`);
     assert.ok(readyOk, `READY (OSC 9998) never observed\n${detail}`);
+  });
+
+  // (`true` → 0 is checked by the marker test above.)
+  test(`${spec.strategy.name}: the prompt marker carries the command's exit status`, { timeout: 30000, skip: skipReason }, async () => {
+    const { data, reason } = await smokeRun(bin!, spec.strategy, 25000, "false");
+    const statuses = promptStatuses(data);
+    assert.equal(statuses.at(-1), "1",
+      `after \`false\`: statuses ${JSON.stringify(statuses)} (reason=${reason})\n${data.slice(0, 1024)}`);
   });
 
   /**

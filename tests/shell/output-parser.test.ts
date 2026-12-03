@@ -191,3 +191,18 @@ test("Ctrl-C during a command the shell reported (preexec) keeps it busy until t
   parser.onLineCancelled();
   assert.equal(parser.isForegroundBusy(), false);
 });
+
+test("the prompt marker's exit status reaches shell:command-done; without one it is null", () => {
+  const { parser, events } = makeParser();
+  const done = () => events.filter((e) => e.name === "shell:command-done")
+    .map((e) => (e.payload as { command: string; exitCode: number | null }));
+
+  parser.processData(osc(9997, OWN, "false"));
+  parser.processData(osc(9999, OWN, "PROMPT;1"));
+  parser.processData(osc(9997, OWN, "make"));
+  parser.processData("built\r\n" + osc(9999, OWN, "PROMPT;0"));
+  parser.processData(osc(9997, OWN, "old"));
+  parser.processData(osc(9999, OWN, "PROMPT"));        // a shell hook from before exit codes
+
+  assert.deepEqual(done().map((d) => [d.command, d.exitCode]), [["false", 1], ["make", 0], ["old", null]]);
+});

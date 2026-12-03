@@ -22,11 +22,13 @@ export const fishStrategy: ShellStrategy = {
     // around fish_prompt needs to see the user's final definition.
     const tmpDir = fs.mkdtempSync(path.join(tmpDirRoot, "agent-sh-"));
     const initPath = path.join(tmpDir, "init.fish");
-    const promptMarker = `printf "\\e]9999;${instanceTag};PROMPT\\a"`;
+    // The last command's exit status rides on the prompt marker.
+    const promptMarker = `printf "\\e]9999;${instanceTag};PROMPT;%s\\a" $__agent_sh_status`;
 
     const lines = [
       "# agent-sh hooks (invisible OSC sequences for cwd + prompt detection)",
       "function __agent_sh_precmd --on-event fish_prompt",
+      "  set -l __agent_sh_status $status",
       `  ${OSC7_CMD}`,
       `  ${promptMarker}`,
       ...(showIndicator ? [`  ${TITLE_CMD}`] : []),

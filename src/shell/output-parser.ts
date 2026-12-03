@@ -3,7 +3,8 @@ import { stripAnsi } from "../utils/ansi.js";
 
 // Self-emitted form: \e]<num>;id=<own>;<body>\a — only this is honored.
 // Anything else (mismatched tag, untagged) is ignored as opaque foreground output.
-const PROMPT_RE = /\x1b\]9999;(?:id=([a-f0-9]+);)?PROMPT\x07/;
+// The prompt marker may carry the last command's exit status (`PROMPT;<n>`).
+const PROMPT_RE = /\x1b\]9999;(?:id=([a-f0-9]+);)?PROMPT(?:;(\d*))?\x07/;
 const PREEXEC_RE = /\x1b\]9997;(?:id=([a-f0-9]+);)?([^\x07]*)\x07/;
 const READY_RE = /\x1b\]9998;(?:id=([a-f0-9]+);)?READY\x07/;
 
@@ -137,12 +138,13 @@ export class OutputParser {
         const raw = this.cleanOutput(this.currentOutputCapture);
         const output = this.removeEchoedCommand(stripAnsi(raw).trim(), this.lastCommand);
         const outputRaw = this.removeEchoedCommand(raw.trim(), this.lastCommand);
+        const status = match[2] ? Number.parseInt(match[2], 10) : Number.NaN;
         this.bus.emit("shell:command-done", {
           command: this.lastCommand,
           output,
           outputRaw,
           cwd: this.cwd,
-          exitCode: null,
+          exitCode: Number.isFinite(status) ? status : null,
         });
       }
       this.lastCommand = "";

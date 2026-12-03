@@ -28,6 +28,10 @@ Releases before this file are recorded in the git tags and GitHub releases.
   and `followUp` set them for good; `--help`, the startup banner and the man
   page show the keys as arrow pictograms. Core handler
   `backend:capabilities` answers what any registered backend enforces.
+- Exit codes: the shell hooks put the last command's exit status on the
+  prompt marker (bash, zsh, fish), so `shell:command-done` carries a real
+  `exitCode` and the agent sees `exit N` under each command in
+  `<shell_events>` (it was always unknown before).
 - Terminal helper: a mode with history on and no system prompt of its own
   sends a short built-in prompt (stage the next command with
   `suggest_command`, explain what the last one did) to backends that take
@@ -95,6 +99,11 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Fixed
 
+- bash with a prompt that rebuilds `PS1` before every prompt (starship)
+  never sent the end-of-prompt (READY) marker: it was appended to `PS1`
+  once, at startup. The prompt hook now re-appends it when it is missing.
+  The live PTY smoke tests also look for shells under
+  `/run/current-system/sw/bin`, so they run on NixOS instead of skipping.
 - After the active backend changed (a mode pinned to another backend, then
   `>` again), the new conversation never saw the commands you ran before:
   each command was sent once, to whichever backend asked first. pi and ash

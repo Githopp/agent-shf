@@ -23,7 +23,8 @@ export const bashStrategy: ShellStrategy = {
     // bashrc then appends our hooks. No HOME override needed.
     const tmpDir = fs.mkdtempSync(path.join(tmpDirRoot, "agent-sh-"));
     const home = env.HOME || userHome;
-    const promptMarker = `printf "\\e]9999;${instanceTag};PROMPT\\a"`;
+    // The last command's exit status rides on the prompt marker.
+    const promptMarker = `printf "\\e]9999;${instanceTag};PROMPT;%s\\a" "$__agent_sh_last_status"`;
     const originalExecutionString = env.BASH_EXECUTION_STRING;
     const keepExecutionString = Boolean(originalExecutionString);
 
@@ -44,9 +45,15 @@ export const bashStrategy: ShellStrategy = {
       `  ${promptMarker}`,
       ...(showIndicator ? [`  ${TITLE_CMD}`] : []),
       "  __agent_sh_preexec_ran=0",
+      "  # Prompts that rebuild PS1 before each prompt (starship) drop the",
+      "  # READY marker appended below; this hook runs after theirs.",
+      `  case "$PS1" in *9998*) ;; *) PS1="\${PS1}\\[\\e]9998;${instanceTag};READY\\a\\]";; esac`,
       "}",
+      "# First in PROMPT_COMMAND, so $? is still the command's; it returns",
+      "# the same status for the user's own PROMPT_COMMAND that follows.",
+      "__agent_sh_save_status() { __agent_sh_last_status=$?; return $__agent_sh_last_status; }",
       `PROMPT_COMMAND="\${PROMPT_COMMAND%;}"`,
-      `PROMPT_COMMAND="\${PROMPT_COMMAND:+\$PROMPT_COMMAND;}__agent_sh_precmd"`,
+      `PROMPT_COMMAND="__agent_sh_save_status\${PROMPT_COMMAND:+;\$PROMPT_COMMAND};__agent_sh_precmd"`,
       "",
       "# Preexec hook via DEBUG trap: emit actual command text so agent-sh",
       "# can track history-recalled and tab-completed commands accurately.",

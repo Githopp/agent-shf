@@ -72,7 +72,7 @@ test("bash strategy writes a .bashrc that sources the user's bashrc and installs
 
     assert.match(rc, /source "\/home\/test\/\.bashrc"/);
     assert.match(rc, /unset BASH_EXECUTION_STRING/);
-    assert.match(rc, /\\e\]9999;id=deadbeef;PROMPT\\a/);
+    assert.match(rc, /\\e\]9999;id=deadbeef;PROMPT;%s\\a/);
     assert.match(rc, /\\e\]9997;id=deadbeef;%s\\a/);
     assert.match(rc, /\\e\]9998;id=deadbeef;READY\\a/);
     assert.match(rc, /PROMPT_COMMAND=/);
@@ -166,7 +166,7 @@ test("zsh strategy writes a .zshrc that sources the user's zshrc and installs al
     const rc = fs.readFileSync(path.join(cfg.tmpDir!, ".zshrc"), "utf8");
     assert.match(rc, /ZDOTDIR="\/home\/test\/\.config\/zsh"/);
     assert.match(rc, /source "\/home\/test\/\.config\/zsh\/\.zshrc"/);
-    assert.match(rc, /\\e\]9999;id=deadbeef;PROMPT\\a/);
+    assert.match(rc, /\\e\]9999;id=deadbeef;PROMPT;%s\\a/);
     assert.match(rc, /\\e\]9997;id=deadbeef;%s\\a/);
     assert.match(rc, /\\e\]9998;id=deadbeef;READY\\a/);
     assert.match(rc, /precmd_functions\+=\(__agent_sh_precmd\)/);
@@ -247,7 +247,8 @@ test("fish strategy writes an init.fish that installs all three OSC hooks via ev
     const init = fs.readFileSync(path.join(cfg.tmpDir!, "init.fish"), "utf8");
     assert.match(init, /__agent_sh_precmd --on-event fish_prompt/);
     assert.match(init, /__agent_sh_preexec --on-event fish_preexec/);
-    assert.match(init, /\\e\]9999;id=deadbeef;PROMPT\\a/);
+    assert.match(init, /\\e\]9999;id=deadbeef;PROMPT;%s\\a" \$__agent_sh_status/);
+    assert.match(init, /set -l __agent_sh_status \$status\n  printf "\\e\]7/, "the status is saved before anything else runs");
     assert.match(init, /\\e\]9997;id=deadbeef;%s\\a/);
     assert.match(init, /\\e\]9998;id=deadbeef;READY\\a/);
   } finally {
