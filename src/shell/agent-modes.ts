@@ -4,6 +4,7 @@ import * as path from "node:path";
 import type { BackendCapabilities, EventBus } from "../core/event-bus.js";
 import type { AgentModeConfig, AgentModeSetting, AgentPreset, Settings } from "../core/settings.js";
 import { palette as p } from "../utils/palette.js";
+import { modelDisplayName } from "../utils/model-label.js";
 import type { InputModeConfig, ModePicker } from "./host-types.js";
 
 /** One entry of a backend's model list. */
@@ -178,6 +179,8 @@ export interface AgentModeDeps {
   /** The backend's last agent:info, when it was announced before registration
    *  (the CLI activates the backend before the shell exists). */
   initialIdentity?: Identity | null;
+  /** Display names for models (settings `modelLabels`), read on every draw. */
+  modelLabels?: () => Record<string, string> | undefined;
 }
 
 /** The pinned target of a mode, if it has one (pinned modes have no selector). */
@@ -319,11 +322,16 @@ export function registerAgentModes(
   const homeBackend = (): string | null => (home ??= activeBackend()?.name ?? null);
   bus.on("config:switch-backend", (e) => { if (e.persist !== false) home = e.name; });
 
+  /** A model as the prompt names it (label, `provider/id` or id). */
+  const modelName = (backend: string | undefined, model?: string, provider?: string): string | undefined =>
+    modelDisplayName(model, provider, backend, deps.modelLabels?.());
+
   /** "name (model)", dimmed, like the default prompt info. */
-  const describe = (backend: string | undefined, model?: string): string | undefined => {
+  const describe = (backend: string | undefined, model?: string, provider?: string): string | undefined => {
     if (!backend && !model) return undefined;
     const name = backend ?? activeBackend()?.name ?? "";
-    const shown = model ?? identities.get(name)?.model;
+    const own = model ? undefined : identities.get(name);
+    const shown = modelName(name, model ?? own?.model, model ? provider : own?.provider);
     return `${p.dim}${name}${shown ? ` (${shown})` : ""}${p.reset}`;
   };
 
@@ -546,18 +554,22 @@ export function registerAgentModes(
       };
     } else if (pinned?.label) {
       config.picker = modelPicker;
-      config.promptInfo = () =>
-        `${p.dim}${pinned.label}${picked ? ` (${picked.id})` : ""}${p.reset}`;
+      config.promptInfo = () => {
+        const shown = picked ? modelName(pinned.backend, picked.id, picked.provider) : undefined;
+        return `${p.dim}${pinned.label}${shown ? ` (${shown})` : ""}${p.reset}`;
+      };
     } else if (pinned) {
       config.picker = modelPicker;
       // Name where the query goes, not the backend that happens to be active.
-      config.promptInfo = () => describe(pinned.backend, picked?.id ?? pinned.model);
+      config.promptInfo = () => picked
+        ? describe(pinned.backend, picked.id, picked.provider)
+        : describe(pinned.backend, pinned.model, pinned.provider);
     } else if (call) {
       config.picker = modelPicker;
       config.promptInfo = () => {
         const backend = homeBackend();
         if (!backend) return undefined;
-        if (picked) return describe(backend, picked.id);
+        if (picked) return describe(backend, picked.id, picked.provider);
         return backend !== activeBackend()?.name ? describe(backend) : undefined;
       };
     }

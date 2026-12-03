@@ -3,6 +3,7 @@ import { activateShell, registerShellHandlers, type ShellHandle } from "../shell
 import { activateAgent } from "../agent/index.js";
 import { createCore } from "../core/index.js";
 import { palette as p } from "../utils/palette.js";
+import { modelDisplayName } from "../utils/model-label.js";
 import * as os from "node:os";
 import * as path from "node:path";
 import { CONFIG_DIR, getSettings } from "../core/settings.js";
@@ -225,7 +226,8 @@ async function main(): Promise<void> {
     cwd: process.cwd(),
     onShowAgentInfo: () => {
       if (agentInfo) {
-        return { info: `${p.dim}${agentInfo.name}${agentInfo.model ? ` (${agentInfo.model})` : ""}${p.reset}` };
+        const model = modelDisplayName(agentInfo.model, agentInfo.provider, agentInfo.name, getSettings().modelLabels);
+        return { info: `${p.dim}${agentInfo.name}${model ? ` (${model})` : ""}${p.reset}` };
       }
       return { info: "" };
     },
@@ -236,6 +238,7 @@ async function main(): Promise<void> {
     presets: agentPresets,
     call: extCtx.call,
     initialIdentity: agentInfo,
+    modelLabels: () => getSettings().modelLabels,
   });
 
   // ── Terminal lifecycle ────────────────────────────────────────

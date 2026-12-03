@@ -346,7 +346,7 @@ test("a mode pinned to a backend/model shows that target, not the active backend
   const modes = registerAgentModes(h.bus, resolveAgentModes({
     agentModes: { '"': { backend: "ash", provider: "mistral", model: "deepseek-v4" }, "-": { backend: "claude-code" } },
   }), { presets: [], call: h.call });
-  assert.match(modes[1]!.promptInfo!()!, /ash \(deepseek-v4\)/);
+  assert.match(modes[1]!.promptInfo!()!, /ash \(mistral\/deepseek-v4\)/);
   assert.match(modes[2]!.promptInfo!()!, /claude-code/);
   assert.doesNotMatch(modes[2]!.promptInfo!()!, /\(/, "no model known for claude-code yet");
   h.bus.emit("agent:info", { name: "claude-code", version: "t", model: "opus" });
@@ -367,7 +367,7 @@ test("the prompt picker steps through the home backend's models; the pick answer
   const picker = agent!.picker!()!;
   assert.ok(picker, "pi lists models, so > has a picker");
   assert.equal(picker.cycle(1), true);
-  assert.match(agent!.promptInfo!()!, /pi \(large\)/, "the prompt names the pick");
+  assert.match(agent!.promptInfo!()!, /pi \(mistral\/large\)/, "the prompt names the pick");
   agent!.onSubmit("q1", h.bus);
   await flush();
   assert.deepEqual(h.switches.at(-1), { id: "large", provider: "mistral", persist: false });
@@ -375,13 +375,13 @@ test("the prompt picker steps through the home backend's models; the pick answer
 
   const again = agent!.picker!()!;
   again.cycle(1);
-  assert.match(agent!.promptInfo!()!, /pi \(qwen\)/, "starts from the current pick");
+  assert.match(agent!.promptInfo!()!, /pi \(strata\/qwen\)/, "starts from the current pick");
   again.cancel();
-  assert.match(agent!.promptInfo!()!, /pi \(large\)/, "cancel restores the pick from before");
+  assert.match(agent!.promptInfo!()!, /pi \(mistral\/large\)/, "cancel restores the pick from before");
   const third = agent!.picker!()!;
   third.cycle(-1);
   third.cycle(-1);
-  assert.match(agent!.promptInfo!()!, /pi \(qwen\)/, "↑ wraps around");
+  assert.match(agent!.promptInfo!()!, /pi \(strata\/qwen\)/, "↑ wraps around");
 
   h.bus.emit("config:switch-model", { id: "deepseek", provider: "mistral" });
   assert.equal(agent!.promptInfo!(), undefined, "a /model by hand replaces the pick");
@@ -407,7 +407,7 @@ test("a pinned mode picks among its own backend's models, also before that backe
 
   const rp = readOnly!.picker!()!;
   rp.cycle(1);                       // from the pinned deepseek to the next
-  assert.match(readOnly!.promptInfo!()!, /ash \(qwen\)/);
+  assert.match(readOnly!.promptInfo!()!, /ash \(strata\/qwen\)/);
   readOnly!.onSubmit("look", h.bus);
   await flush();
   assert.deepEqual(h.switches.at(-1), { id: "qwen", provider: "strata", persist: false });
@@ -424,8 +424,27 @@ test("the active backend's live list wins; a backend that lists nothing has no p
     agentModes: { '"': { backend: "ash", readOnly: true } },
   }), { presets: [], call: h.call });
   agent!.picker!()!.cycle(1);
-  assert.match(agent!.promptInfo!()!, /pi \(fresh\)/);
+  assert.match(agent!.promptInfo!()!, /pi \(mistral\/fresh\)/);
   assert.equal(readOnly!.picker!(), undefined);
+});
+
+test("modelLabels rename models in the prompt; claude-code ids stay bare", () => {
+  const h = withBackends({ active: "pi", models: MODEL_LISTS });
+  const labels: Record<string, string> = { "strata/qwen": "Qwen local", opus: "Opus" };
+  const [agent, claude] = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "-": { backend: "claude-code" } },
+  }), { presets: [], call: h.call, modelLabels: () => labels });
+
+  const picker = agent!.picker!()!;
+  picker.cycle(-1);                                  // wraps to the last: strata/qwen
+  assert.match(agent!.promptInfo!()!, /pi \(Qwen local\)/, "labelled by provider/id");
+  picker.cycle(-1);
+  assert.match(agent!.promptInfo!()!, /pi \(mistral\/large\)/, "no label: provider/id");
+
+  claude!.picker!()!.cycle(1);
+  assert.match(claude!.promptInfo!()!, /claude-code \(Opus\)/, "labelled by the bare id");
+  labels.opus = "  ";
+  assert.match(claude!.promptInfo!()!, /claude-code \(opus\)/, "a blank label is ignored");
 });
 
 test("only the safe keys can open a mode; paths, shell syntax and non-ASCII keys are refused", async () => {

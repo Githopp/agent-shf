@@ -13,6 +13,10 @@ Releases before this file are recorded in the git tags and GitHub releases.
 - `contentWidth` setting: agent responses now use the whole terminal width
   (`"full"`, the default) instead of a fixed 90 columns; a number caps prose
   and code blocks at that many columns.
+- `modelLabels` setting: display names for models in the agent prompt, the
+  model picker and the query box. Without a label, models of ash and pi are
+  shown as `provider/id` (`ash (strata/swift-1.5)`), so two providers serving
+  the same id can be told apart.
 
 - `agentModes` in `settings.json`: extra agent activation characters (`'`,
   `"`, `?`, …), each with an optional `provider`/`model` selection and

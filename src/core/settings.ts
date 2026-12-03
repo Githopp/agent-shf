@@ -166,6 +166,10 @@ export interface Settings {
   /** Width of agent responses: `"full"` uses the whole terminal, a number
    *  (20 or more) caps prose and code blocks at that many columns. */
   contentWidth?: number | "full";
+  /** Display names for models in the agent prompt, the model picker and the
+   *  query box, keyed by `provider/id` or the bare id
+   *  (`{ "strata/swift-1.5": "swift", "opus": "Opus" }`). */
+  modelLabels?: Record<string, string>;
   /** Max command output lines shown inline in TUI. */
   maxCommandOutputLines?: number;
   /** Max read tool output lines shown inline in TUI (0 = hide). */
@@ -265,6 +269,7 @@ const DEFAULTS: Required<Settings> = {
   autoCompact: true,
   autoCompactThreshold: 0.5,
   contentWidth: "full" as number | "full",
+  modelLabels: {},
   maxCommandOutputLines: 3,
   readOutputMaxLines: 10,
   diffMaxLines: Infinity,

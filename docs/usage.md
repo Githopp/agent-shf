@@ -362,6 +362,16 @@ a pinned mode keeps its other options (`readOnly` stays read-only). A
 that follow your backend. With `agentPresets` set, ← then ↑/↓ steps through
 the presets instead.
 
+Models are named `provider/id` where the provider says more than the backend
+(`ash (strata/swift-1.5)`, `pi (mistral/large)`) and by their id otherwise
+(`claude-code (opus)`). `modelLabels` in `settings.json` gives any of them a
+shorter name, keyed by `provider/id` or the bare id; it applies to the prompt,
+the picker and the title of the query box:
+
+```json
+"modelLabels": { "strata/swift-1.5": "swift", "deepseek-v4-1-flash-1017": "ds-flash" }
+```
+
 #### Presets: ↑/↓ picks the backend and model
 
 With `agentPresets` set, ↑/↓ in an agent prompt cycles the list and the prompt
@@ -529,6 +539,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `historyMaxBytes` | `104857600` | (Dormant) max size of the rolling-history store before front-truncation — stock, `rolling-history` never activates |
 | `historyStartupEntries` | `100` | (Dormant) prior-session entries injected as a `[Prior session history]` preamble on launch — stock, `rolling-history` never activates |
 | `contentWidth` | `"full"` | Width of agent responses. `"full"` uses the whole terminal; a number (20 or more) caps prose and code blocks at that many columns (agent-sh used a fixed 90 before) |
+| `modelLabels` | `{}` | Display names for models in the prompt, the model picker and the query box, keyed by `provider/id` or the bare id; see [← then ↑/↓](#-then--pick-the-model-in-the-prompt) |
 | `maxCommandOutputLines` | `3` | Max tool output lines shown inline in TUI |
 | `readOutputMaxLines` | `10` | Max read tool output lines shown inline (0 = hidden) |
 | `diffMaxLines` | `Infinity` | Max diff lines rendered in the TUI. Defaults to no limit |

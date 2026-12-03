@@ -12,6 +12,7 @@
  */
 import { highlight } from "cli-highlight";
 import { MarkdownRenderer, wrapLine, contentWidthCap } from "../utils/markdown.js";
+import { modelDisplayName } from "../utils/model-label.js";
 import { DEFAULT_CONTEXT_WINDOW } from "../agent/token-budget.js";
 import { createFencedBlockTransform, type FencedBlockTransformHandle } from "../utils/stream-transform.js";
 import { palette as p } from "../utils/palette.js";
@@ -516,8 +517,8 @@ export default function activate(ctx: ExtensionContext): void {
   }
 
   function showUserQuery(query: string): void {
-    const model = backendInfo?.model;
     const backend = backendInfo?.name;
+    const model = modelDisplayName(backendInfo?.model, backendInfo?.provider, backend, getSettings().modelLabels);
     let modelLabel: string | undefined;
     if (backend && model) {
       modelLabel = `${p.dim}${backend}/${p.reset}${p.bold}${model}${p.reset}`;
