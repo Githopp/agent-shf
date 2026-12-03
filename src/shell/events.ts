@@ -53,7 +53,16 @@ declare module "../core/event-bus.js" {
       done: boolean;
     };
 
+    /** The shell finished drawing its prompt (the OSC 9998 marker). */
+    "shell:prompt-ready": Record<string, never>;
+
     "input-mode:register": import("./host-types.js").InputModeConfig;
+    /** `!command` typed in a mode with shellEscape: the command was sent to
+     *  the shell prompt (it has not finished yet). */
+    "input-mode:shell-command": { id: string; command: string };
+    /** Open the mode and submit `query` in it, as if typed. Ignored unless
+     *  the shell prompt is idle and empty and no agent turn is running. */
+    "input-mode:run": { id: string; query: string };
     "input:keypress": { key: string };
     "input:intercept": { data: string; consumed: boolean };
     "input:redraw": Record<string, never>;

@@ -368,7 +368,7 @@ The switches:
 |---|---|---|
 | `rw` | `rw` ⇄ `r` | read-write or read-only (as the `readOnly` option). The indicator follows: `●` read-write, `○` read-only. On a backend that cannot enforce read-only (pi) the switch shows `r!` and queries are refused, never run unrestricted. A `terminalOnly` mode shows `t` here. |
 | `h` | `h:on` ⇄ `h:off` | terminal history (as the `history` option). On: your recent commands and their output reach the agent, a terminal helper. Off: a **folder agent**, a fresh coding agent in the current directory that sees none of your commands. Turning it over starts a new conversation. |
-| `f` | `f:direct` ⇄ `f:interactive` | only with history on (as the `followUp` option): whether the agent comes back after a command from this mode ran in your terminal. |
+| `f` | `f:direct` ⇄ `f:interactive` | only with history on (as the `followUp` option): whether the agent comes back after a command from this mode ran in your terminal (see `!command` below). |
 
 Enter prints the mode at a glance above the prompt:
 
@@ -386,6 +386,40 @@ Enter prints the mode at a glance above the prompt:
 Like the model, the switches hold for the rest of the session and nothing is
 saved; set them for good with the mode options `readOnly`, `history` and
 `followUp`.
+
+#### `!command`: run a command, and let the agent follow up
+
+In an agent prompt, `!` runs the rest of the line in your shell, as in coding
+agents: you are back at the shell prompt and it runs there, as if typed.
+
+```
+agent ● ❯ !make test                     ⏎   runs in your shell
+one@host ~/project> make test
+…
+```
+
+What happens next is the `f` switch:
+
+- **`f:direct`** (default): nothing more. You stay at the shell; the agent
+  sees the command and its output with your next query.
+- **`f:interactive`**: when the command finishes, the mode opens again by
+  itself and asks the agent to explain the result and suggest the next
+  command:
+
+  ```
+  ╭ ❯ ────────────────────────────────────────────────── ash/strata/swift-1.5 ╮
+  │ I ran `make test` (exit 2). Explain the result and suggest the next        │
+  │ command.                                                                   │
+  ╰────────────────────────────────────────────────────────────────────────────╯
+    The linker cannot find libfoo …
+  one@host ~/project> make LIBFOO=/opt/foo test                       ← staged
+  ```
+
+  The suggested command waits at your prompt; Enter runs it, and the agent
+  comes back again: a learning loop, one command at a time. A command the
+  agent staged counts as well as one you typed with `!`. Only the very next
+  command counts: run something else, or start typing, and the agent stays
+  away. Follow-up needs history on (the agent reads the output from it).
 
 The list is what `/model` lists for the backend the mode answers on: pi's
 models, ash's providers, or claude-code's `models` setting. A mode pinned to

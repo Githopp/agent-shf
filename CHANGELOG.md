@@ -28,6 +28,14 @@ Releases before this file are recorded in the git tags and GitHub releases.
   and `followUp` set them for good; `--help`, the startup banner and the man
   page show the keys as arrow pictograms. Core handler
   `backend:capabilities` answers what any registered backend enforces.
+- `!command` in an agent prompt runs the command at the shell prompt, as in
+  coding agents. With `f:interactive` (and history on), the mode opens again
+  when it finishes and asks the agent to explain the result and suggest the
+  next command; a command the agent staged with `suggest_command` and you ran
+  comes back the same way. Only the very next command counts. New
+  `InputModeConfig.shellEscape`, and public events `input-mode:shell-command`,
+  `input-mode:run` (open a mode and submit in it, only from an idle, empty
+  prompt) and `shell:prompt-ready`.
 - Exit codes: the shell hooks put the last command's exit status on the
   prompt marker (bash, zsh, fish), so `shell:command-done` carries a real
   `exitCode` and the agent sees `exit N` under each command in

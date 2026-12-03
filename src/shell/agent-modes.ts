@@ -7,6 +7,7 @@ import { palette as p } from "../utils/palette.js";
 import { modelDisplayName } from "../utils/model-label.js";
 import { renderBoxFrame } from "../utils/box-frame.js";
 import type { InputModeConfig, ModePicker } from "./host-types.js";
+import { watchFollowUps } from "./follow-up.js";
 
 /** One entry of a backend's model list. */
 interface ModelRef {
@@ -331,6 +332,10 @@ export function registerAgentModes(
   const switchTimeoutMs = deps.modelSwitchTimeoutMs ?? 8000;
   const registered: InputModeConfig[] = [];
 
+  /** Per mode id: does a finished command bring the agent back (f:interactive)? */
+  const interactive = new Map<string, () => boolean>();
+  const followUps = watchFollowUps(bus, (id) => interactive.get(id)?.() ?? false);
+
   let identity: Identity | null = deps.initialIdentity ?? null;
   /** The last agent:info of each backend, for prompt labels. */
   const identities = new Map<string, Identity>();
@@ -488,6 +493,8 @@ export function registerAgentModes(
     /** The history switch of this mode's last query: turning it over starts
      *  a new conversation (a folder agent should not carry terminal chatter). */
     let sentHistory: boolean | null = null;
+    // Follow-up needs your shell history: a folder agent never sees the output.
+    interactive.set(modeId(mode.trigger), () => state.history && state.followUp === "interactive");
 
     /** The backend this mode's next query goes to. */
     const targetBackend = (): string | undefined =>
@@ -645,6 +652,7 @@ export function registerAgentModes(
         sentHistory = state.history;
         // A folder agent gets <cwd> but none of your shell commands.
         if (!state.history) call?.("shell:skip-history-once");
+        followUps.turn(modeId(mode.trigger));
         b.emit("agent:submit", {
           query,
           ...(state.readOnly ? { readOnly: true } : {}),
@@ -679,6 +687,7 @@ export function registerAgentModes(
       promptIcon: mode.promptIcon,
       indicator: mode.indicator,
       returnToSelf: true,
+      shellEscape: true,
       onSubmit(query, b) {
         const chosen = target();
         if (chosen?.label && !chosen.backend && !chosen.model) {

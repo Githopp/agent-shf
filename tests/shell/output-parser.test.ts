@@ -206,3 +206,11 @@ test("the prompt marker's exit status reaches shell:command-done; without one it
 
   assert.deepEqual(done().map((d) => [d.command, d.exitCode]), [["false", 1], ["make", 0], ["old", null]]);
 });
+
+test("the shell's own READY marker emits shell:prompt-ready; a foreign one does not", () => {
+  const { parser, events } = makeParser();
+  parser.processData(osc(9998, FOREIGN, "READY"));
+  assert.equal(events.filter((e) => e.name === "shell:prompt-ready").length, 0);
+  parser.processData(osc(9998, OWN, "READY"));
+  assert.equal(events.filter((e) => e.name === "shell:prompt-ready").length, 1);
+});

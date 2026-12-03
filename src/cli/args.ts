@@ -63,6 +63,8 @@ Inside the shell:
   Type normally        Commands run in your real shell
   > <query>           Ask the AI agent (it decides how to help)
   > /help             Show available slash commands
+  > !<command>        Run the command in your shell (f:interactive: the agent
+                      then explains the result and suggests the next one)
   ↑ / ↓               In an agent mode: pick a model preset (settings agentPresets);
                       without presets, browse query history
   Ctrl-P / Ctrl-N     In an agent mode: browse query history

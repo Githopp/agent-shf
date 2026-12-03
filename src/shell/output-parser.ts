@@ -166,6 +166,7 @@ export class OutputParser {
     if (!match) return;
     if (match[1] !== this.ownTag) return;
     this.promptReady = true;
+    this.bus.emit("shell:prompt-ready", {});
   }
 
   private removeEchoedCommand(output: string, command: string): string {

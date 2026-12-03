@@ -51,6 +51,9 @@ export interface InputModeConfig {
   indicator: string;       // status indicator shown before the icon, e.g. "❓", "●"
   onSubmit(query: string, bus: EventBus): void;
   returnToSelf: boolean;   // re-enter this mode after agent processing?
+  /** `!command` in this mode runs the command at the shell prompt instead
+   *  of submitting it (as in coding agents); input-mode:shell-command says so. */
+  shellEscape?: boolean;
   /** ↑ (-1) / ↓ (+1) with no autocomplete open. Return true when the mode
    *  used the key (e.g. to cycle a selector); otherwise it browses history.
    *  Ctrl-P/Ctrl-N always browse history. */

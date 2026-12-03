@@ -702,3 +702,45 @@ test("kitty keyboard protocol: Ctrl+T (thinking on/off) reaches its listener dur
   idle.handler.handleInput("\x1b[116;5u");
   assert.deepEqual(keys, ["\x14", "\x14"]);
 });
+
+test("!command in a shellEscape mode runs it at the shell prompt instead of asking the agent", () => {
+  const h = makeHarness({ mode: { shellEscape: true } });
+  const escaped: { id: string; command: string }[] = [];
+  h.bus.on("input-mode:shell-command", (e) => escaped.push(e));
+  type(h, ">!ls -la\r");
+  assert.deepEqual(h.submitted, []);
+  assert.deepEqual(escaped, [{ id: "agent", command: "ls -la" }]);
+  assert.equal(h.ptyWrites.at(-1), "ls -la\r", "typed into the shell and entered");
+});
+
+test("!command stays a query in a mode without shellEscape, and a lone ! is a query too", () => {
+  const plain = makeHarness();
+  type(plain, ">!ls\r");
+  assert.deepEqual(plain.submitted, ["!ls"]);
+
+  const escaping = makeHarness({ mode: { shellEscape: true } });
+  type(escaping, ">!\r");
+  assert.deepEqual(escaping.submitted, ["!"]);
+});
+
+test("input-mode:run opens the mode and submits; never over typing, a running agent or an open mode", () => {
+  const h = makeHarness();
+  h.bus.emit("input-mode:run", { id: "agent", query: "explain" });
+  assert.deepEqual(h.submitted, ["explain"]);
+  let saved = "";
+  try { saved = readFileSync(HISTORY_FILE, "utf-8"); } catch { /* none written */ }
+  assert.ok(!saved.includes("explain"), "not saved as typed input");
+
+  type(h, "l");                                        // your own typing at the shell prompt
+  h.bus.emit("input-mode:run", { id: "agent", query: "late" });
+  assert.deepEqual(h.submitted, ["explain"]);
+
+  let agentActive = true;
+  const busy = makeHarness({ agentActive: () => agentActive });
+  busy.bus.emit("input-mode:run", { id: "agent", query: "during a turn" });
+  agentActive = false;
+  type(busy, ">half");
+  busy.bus.emit("input-mode:run", { id: "agent", query: "over an open mode" });
+  busy.bus.emit("input-mode:run", { id: "nope", query: "unknown mode" });
+  assert.deepEqual(busy.submitted, []);
+});

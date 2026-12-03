@@ -147,6 +147,10 @@ export class InputHandler {
     this.bus.on("input-mode:register", (config) => {
       this.registerMode(config);
     });
+
+    this.bus.on("input-mode:run", ({ id, query }) => {
+      this.runInMode(id, query);
+    });
   }
 
   private registerMode(config: InputModeConfig): void {
@@ -440,6 +444,54 @@ export class InputHandler {
     this.ctx.redrawPrompt();
   }
 
+  /** Leave the open mode and hand `query` to it: a `/command`, `!command`
+   *  (modes with shellEscape), or a query for the mode's onSubmit. */
+  private submitQuery(query: string): void {
+    this.view.clearAutocomplete();
+    this.view.clearPromptArea();
+    this.view.disableModeKeys();
+    const currentMode = this.activeMode!;
+    this.activeMode = null;
+    this.editor.clear();
+    this.view.resetCursor();
+    this.dismissAutocomplete();
+    const shellCommand = currentMode.shellEscape && query.startsWith("!") && !query.includes("\n")
+      ? query.slice(1).trim() : "";
+    if (shellCommand) {
+      // Back at the shell prompt, the command runs there as if typed.
+      this.printPrompt();
+      this.bus.emit("input-mode:shell-command", { id: currentMode.id, command: shellCommand });
+      this.ctx.onCommandEntered(shellCommand, this.ctx.getCwd());
+      this.ctx.writeToPty(`${shellCommand}\r`);
+    } else if (query && query.startsWith("/") && !query.includes("\n")) {
+      const spaceIdx = query.indexOf(" ");
+      const name = spaceIdx === -1 ? query : query.slice(0, spaceIdx);
+      const args = spaceIdx === -1 ? "" : query.slice(spaceIdx + 1).trim();
+      this.bus.emit("command:execute", { name, args });
+      if (currentMode.returnToSelf) {
+        this.enterMode(currentMode);
+      } else {
+        this.ctx.freshPrompt();
+      }
+    } else if (query) {
+      this.pendingReturnMode = currentMode.returnToSelf ? currentMode.id : null;
+      this.handlers.call(`input-mode:${currentMode.id}:submit`, query, this.bus);
+    } else {
+      this.exitMode();
+    }
+  }
+
+  /** input-mode:run: open the mode and submit `query` in it, as if typed
+   *  (not saved in the input history). Only from an idle, empty shell
+   *  prompt: never over a running command, an agent turn, or your typing. */
+  private runInMode(id: string, query: string): void {
+    const mode = this.modesById.get(id);
+    if (!mode || !query.trim() || this.activeMode || this.lineBuffer !== "" || this.lineUnknown || this.inPaste
+      || this.ctx.isForegroundBusy() || this.ctx.isAgentActive()) return;
+    this.enterMode(mode);
+    this.submitQuery(query.trim());
+  }
+
   /** Drop a pending return-to-mode request (e.g. when staging a command). */
   cancelPendingReturnMode(): void {
     this.pendingReturnMode = null;
@@ -684,30 +736,7 @@ export class InputHandler {
           }
           this.historyIndex = -1;
           this.savedBuffer = "";
-          this.view.clearAutocomplete();
-          this.view.clearPromptArea();
-          this.view.disableModeKeys();
-          const currentMode = this.activeMode!;
-          this.activeMode = null;
-          this.editor.clear();
-          this.view.resetCursor();
-          this.dismissAutocomplete();
-          if (query && query.startsWith("/") && !query.includes("\n")) {
-            const spaceIdx = query.indexOf(" ");
-            const name = spaceIdx === -1 ? query : query.slice(0, spaceIdx);
-            const args = spaceIdx === -1 ? "" : query.slice(spaceIdx + 1).trim();
-            this.bus.emit("command:execute", { name, args });
-            if (currentMode.returnToSelf) {
-              this.enterMode(currentMode);
-            } else {
-              this.ctx.freshPrompt();
-            }
-          } else if (query) {
-            this.pendingReturnMode = currentMode.returnToSelf ? currentMode.id : null;
-            this.handlers.call(`input-mode:${currentMode.id}:submit`, query, this.bus);
-          } else {
-            this.exitMode();
-          }
+          this.submitQuery(query);
           return;
         }
 

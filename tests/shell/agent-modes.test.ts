@@ -616,3 +616,36 @@ test("the terminal helper is left out, not refused, on a backend without system 
   assert.deepEqual(h.helped, []);
   assert.deepEqual(h.refusals, []);
 });
+
+test("f:interactive: a command the mode's agent staged comes back to the agent when it finishes; f:direct does not", async () => {
+  const h = withBackends({ active: "ash" });
+  const runs: Array<{ id: string; query: string }> = [];
+  h.bus.on("input-mode:run", (e) => runs.push(e));
+  const [direct, learn] = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "?": { followUp: "interactive" } },
+  }), { presets: [], call: h.call });
+  assert.ok(direct!.shellEscape && learn!.shellEscape, "agent modes take !command");
+
+  const ranStaged = async (mode: InputModeConfig, command: string) => {
+    mode.onSubmit("what next?", h.bus);
+    h.bus.emit("shell:queue-command", { command });
+    h.bus.emit("agent:processing-done", {} as never);
+    h.bus.emit("shell:command-done", { command, output: "", outputRaw: "", cwd: "/", exitCode: 0 });
+    h.bus.emit("shell:prompt-ready", {});
+    await flush();
+  };
+  await ranStaged(learn!, "df -h");
+  assert.deepEqual(runs.map((r) => r.id), [learn!.id]);
+  assert.match(runs[0]!.query, /`df -h` \(exit 0\)/);
+
+  await ranStaged(direct!, "du -sh .");
+  assert.equal(runs.length, 1, "f:direct leaves you at the shell");
+
+  // f:interactive with history off would explain output it never sees.
+  const picker = learn!.picker!()!;
+  picker.focus!(-1);
+  picker.focus!(-1);
+  picker.cycle(1);                                     // h:on → h:off
+  await ranStaged(learn!, "free -m");
+  assert.equal(runs.length, 1);
+});

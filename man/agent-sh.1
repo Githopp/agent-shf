@@ -69,6 +69,10 @@ Cancel a running answer.
 .TP
 .BI / command
 Run a slash command, e.g. \fB/help\fR, \fB/model\fR, \fB/backend\fR, \fB/exit\fR.
+.TP
+.BI ! command
+Run the command at the shell prompt, as if typed. With \fBfollowUp\fR
+\fBinteractive\fR the agent then explains the result and suggests the next command.
 .SH LEAVING AND RESTARTING
 Type \fBexit\fR or press \fBCtrl-D\fR at the shell prompt, run \fBagent-sh exit\fR,
 or send \fB/exit\fR from an agent prompt.
@@ -131,7 +135,11 @@ starts a new conversation.
 .TP
 .B followUp
 \fBdirect\fR (default) or \fBinteractive\fR: whether the agent comes back after a
-command from this mode ran in your terminal.
+command from this mode ran in your terminal. Such a command is one typed as
+\fB!\fIcommand\fR in the agent prompt (it runs at the shell prompt, as in coding
+agents), or one the agent staged at your prompt. With \fBinteractive\fR and history
+on, the mode opens again when it finishes and asks the agent to explain the
+result and suggest the next command.
 .PP
 A mode with \fBreadOnly\fR, \fBterminalOnly\fR or a system prompt only runs on a
 backend that enforces it (ash and claude-code enforce all three, pi system
