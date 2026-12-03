@@ -99,6 +99,10 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Fixed
 
+- bash: Enter on an empty line reported a phantom command (the first
+  `PROMPT_COMMAND` function, e.g. starship's hook) to `<shell_events>`: the
+  DEBUG trap took it for the user's command. The trap now ignores the prompt
+  hooks.
 - bash with a prompt that rebuilds `PS1` before every prompt (starship)
   never sent the end-of-prompt (READY) marker: it was appended to `PS1`
   once, at startup. The prompt hook now re-appends it when it is missing.

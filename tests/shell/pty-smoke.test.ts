@@ -241,3 +241,60 @@ function preexecCountRun(shellBin: string, strategy: ShellStrategy, timeoutMs: n
     term.onExit(() => finish());
   });
 }
+
+/**
+ * Regression: in bash, Enter on an empty line runs no command, but the DEBUG
+ * trap fired for the first PROMPT_COMMAND function and reported it (e.g.
+ * `__agent_sh_save_status`, or starship's hook) as a command the user ran.
+ */
+for (const spec of SHELLS) {
+  const bin = findBinary(spec.candidates);
+  test(`${spec.strategy.name}: Enter on an empty line reports no command`, { timeout: 20000, skip: bin === null ? `${spec.strategy.name} not installed on this host` : false }, async () => {
+    const data = await emptyEnterRun(bin!, spec.strategy, 15000);
+    const preexecs = data.match(/\x1b\]9997;id=empty;[^\x07]*\x07/g) ?? [];
+    assert.deepEqual(preexecs.map((m) => m.slice(14, -1)), [], `--- captured ---\n${data.slice(0, 1024)}`);
+  });
+}
+
+/** Wait for the prompt, press Enter on the empty line, wait for the next prompt. */
+function emptyEnterRun(shellBin: string, strategy: ShellStrategy, timeoutMs: number): Promise<string> {
+  const tmpDirRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agent-sh-pty-empty-"));
+  const userHome = process.env.HOME || os.homedir();
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined) env[k] = v;
+  }
+  const cfg = strategy.prepareSpawn({ tmpDirRoot, instanceTag: "id=empty", showIndicator: false, userHome, env });
+  Object.assign(env, cfg.envOverrides);
+  const term = pty.spawn(shellBin, cfg.args, { name: "xterm-256color", cols: 80, rows: 24, cwd: userHome, env });
+
+  return new Promise((resolve) => {
+    let data = "";
+    let done = false;
+    let entered = false;
+    const READY = /\x1b\]9998;id=empty;READY\x07/g;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(killTimer);
+      killGroup(term);
+      fs.rmSync(tmpDirRoot, { recursive: true, force: true });
+      if (cfg.tmpDir && cfg.tmpDir !== tmpDirRoot) {
+        try { fs.rmSync(cfg.tmpDir, { recursive: true, force: true }); } catch { /* noop */ }
+      }
+      resolve(data);
+    };
+    const killTimer = setTimeout(finish, timeoutMs);
+    term.onData((chunk) => {
+      data += chunk;
+      const readies = (data.match(READY) ?? []).length;
+      if (!entered && readies >= 1) {
+        entered = true;
+        setTimeout(() => { if (!done) term.write("\r"); }, 800);
+      } else if (entered && readies >= 2) {
+        setTimeout(finish, 300);
+      }
+    });
+    term.onExit(() => finish());
+  });
+}
