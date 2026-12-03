@@ -11,7 +11,7 @@
  * can subscribe to the same events.
  */
 import { highlight } from "cli-highlight";
-import { MarkdownRenderer, wrapLine, MAX_CONTENT_WIDTH } from "../utils/markdown.js";
+import { MarkdownRenderer, wrapLine, contentWidthCap } from "../utils/markdown.js";
 import { DEFAULT_CONTEXT_WINDOW } from "../agent/token-budget.js";
 import { createFencedBlockTransform, type FencedBlockTransformHandle } from "../utils/stream-transform.js";
 import { palette as p } from "../utils/palette.js";
@@ -129,7 +129,10 @@ export default function activate(ctx: ExtensionContext): void {
    *  MarkdownRenderer.writeLine prepends a 2-char indent ("  ") to every line,
    *  so available width for actual content is columns - 2.  Subtract an additional
    *  1 to prevent terminal auto-wrap when a line lands exactly at the right edge. */
-  function cappedW(): number { return Math.min(MAX_CONTENT_WIDTH + 2, out().columns) - 2 - 1; }
+  function cappedW(): number { return Math.min(contentCap() + 2, out().columns) - 2 - 1; }
+
+  /** The `contentWidth` setting as a column cap (Infinity = terminal width). */
+  function contentCap(): number { return contentWidthCap(getSettings().contentWidth); }
 
   // Gate: other extensions (e.g. overlay) can advise this to suppress
   // TUI rendering of agent output while they own the display.
@@ -463,7 +466,7 @@ export default function activate(ctx: ExtensionContext): void {
   }
 
   function startAgentResponse(): void {
-    s.renderer = new MarkdownRenderer(cappedW());
+    s.renderer = new MarkdownRenderer(cappedW(), contentCap());
     s.hadToolCalls = false;
     const border: string | null = ctx.call("tui:response-border", "top", cappedW());
     if (border) s.renderer.writeLine(border);
@@ -584,7 +587,7 @@ export default function activate(ctx: ExtensionContext): void {
         .map((l) => `${p.mdCodeBlock}${l}${p.reset}`)
         .join("\n");
     }
-    const contentWidth = Math.min(90, width - 2);
+    const contentWidth = Math.min(contentCap(), width - 2);
     for (const line of highlighted.split("\n")) {
       const indented = `  ${line}`;
       const wrapped = wrapLine(indented, contentWidth);

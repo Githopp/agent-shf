@@ -528,6 +528,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `autoCompactThreshold` | `0.5` | Fraction of the model's context window at which the auto-compact trigger fires. Stock there is no compaction strategy to answer it (`rolling-history` ships dormant) — see [Context Management](context-management.md) |
 | `historyMaxBytes` | `104857600` | (Dormant) max size of the rolling-history store before front-truncation — stock, `rolling-history` never activates |
 | `historyStartupEntries` | `100` | (Dormant) prior-session entries injected as a `[Prior session history]` preamble on launch — stock, `rolling-history` never activates |
+| `contentWidth` | `"full"` | Width of agent responses. `"full"` uses the whole terminal; a number (20 or more) caps prose and code blocks at that many columns (agent-sh used a fixed 90 before) |
 | `maxCommandOutputLines` | `3` | Max tool output lines shown inline in TUI |
 | `readOutputMaxLines` | `10` | Max read tool output lines shown inline (0 = hidden) |
 | `diffMaxLines` | `Infinity` | Max diff lines rendered in the TUI. Defaults to no limit |

@@ -163,6 +163,9 @@ export interface Settings {
   autoCompactThreshold?: number;
 
   // ── Display ───────────────────────────────────────────────
+  /** Width of agent responses: `"full"` uses the whole terminal, a number
+   *  (20 or more) caps prose and code blocks at that many columns. */
+  contentWidth?: number | "full";
   /** Max command output lines shown inline in TUI. */
   maxCommandOutputLines?: number;
   /** Max read tool output lines shown inline in TUI (0 = hide). */
@@ -261,6 +264,7 @@ const DEFAULTS: Required<Settings> = {
   historyFilePath: undefined as unknown as string,
   autoCompact: true,
   autoCompactThreshold: 0.5,
+  contentWidth: "full" as number | "full",
   maxCommandOutputLines: 3,
   readOutputMaxLines: 10,
   diffMaxLines: Infinity,

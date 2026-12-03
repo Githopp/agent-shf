@@ -1,7 +1,24 @@
 import { visibleLen, truncateAnsiToWidth, padEndToWidth, charWidth } from "./ansi.js";
 import { palette as p } from "./palette.js";
 
+/** The old fixed cap for prose width: MarkdownRenderer's default when the
+ *  caller passes no cap of its own. */
 export const MAX_CONTENT_WIDTH = 90;
+
+/** Narrowest cap `contentWidth` accepts; smaller numbers mean no cap. */
+const MIN_CONTENT_WIDTH = 20;
+
+/**
+ * Turn the `contentWidth` setting into a column cap for agent output:
+ * `"full"` (or unset) means no cap beyond the terminal width, a number of
+ * at least 20 is the most columns prose and code blocks take.
+ */
+export function contentWidthCap(setting: unknown): number {
+  if (typeof setting === "number" && Number.isFinite(setting) && setting >= MIN_CONTENT_WIDTH) {
+    return Math.floor(setting);
+  }
+  return Infinity;
+}
 
 // CJK line-breaking rules: closing punctuation must not start a line,
 // opening punctuation must not end a line. Both CJK fullwidth and ASCII
@@ -189,9 +206,10 @@ export class MarkdownRenderer {
   private width: number;
   private tableRows: string[][] = [];
 
-  constructor(width: number) {
+  /** `maxContentWidth` caps wrapped prose (see `contentWidthCap`). */
+  constructor(width: number, maxContentWidth: number = MAX_CONTENT_WIDTH) {
     this.width = Math.max(10, width);
-    this.contentWidth = Math.min(MAX_CONTENT_WIDTH, this.width - 2);
+    this.contentWidth = Math.min(maxContentWidth, this.width - 2);
   }
 
   /**

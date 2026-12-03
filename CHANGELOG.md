@@ -10,6 +10,10 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- `contentWidth` setting: agent responses now use the whole terminal width
+  (`"full"`, the default) instead of a fixed 90 columns; a number caps prose
+  and code blocks at that many columns.
+
 - `agentModes` in `settings.json`: extra agent activation characters (`'`,
   `"`, `?`, …), each with an optional `provider`/`model` selection and
   `readOnly` mode. Mode model switches are session-only, unlike `/model`.
