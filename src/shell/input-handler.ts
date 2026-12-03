@@ -15,11 +15,14 @@ const LEFT_KEYS = new Set(["\x1b[D", "\x1bOD"]);
 /** Keys the prompt picker takes while it is focused (← at the input start).
  *  Esc and Ctrl-C reach it through the editor's "cancel"; any other key
  *  keeps the pick and does what it normally does. */
-const PICKER_KEYS: Record<string, "prev" | "next" | "stay" | "keep"> = {
+const PICKER_KEYS: Record<string, "prev" | "next" | "left" | "right" | "enter"> = {
   "\x1b[A": "prev", "\x1bOA": "prev",
   "\x1b[B": "next", "\x1bOB": "next",
-  "\x1b[D": "stay", "\x1bOD": "stay",
-  "\x1b[C": "keep", "\x1bOC": "keep", "\r": "keep",
+  "\x1b[D": "left", "\x1bOD": "left",
+  "\x1b[C": "right", "\x1bOC": "right",
+  // Enter, also as the kitty keyboard protocol may report it: it must never
+  // reach the editor here, where it would submit the line.
+  "\r": "enter", "\x1b[13u": "enter",
 };
 
 /** Control keys that move the cursor or redraw without changing the line. */
@@ -203,10 +206,32 @@ export class InputHandler {
   private promptAgentInfo(): { info: string; model?: string } {
     const own = this.activeMode?.promptInfo?.();
     const shown = own !== undefined ? { info: own } : this.onShowAgentInfo();
-    if (!this.picking || !shown.info) return shown;
-    // Focused by ←: the info in reverse video, ↕ for the keys that step it.
-    const text = stripAnsi(shown.info).replace(/ ↕$/, "");
-    return { ...shown, info: `\x1b[7m${text}\x1b[27m${p.dim} ↕${p.reset}` };
+    if (!this.picking) return shown;
+    const segments = this.picking.segments?.() ?? [];
+    if (!shown.info && segments.length === 0) return shown;
+    // Focused by ←: the focused choice in reverse video, the others dim,
+    // ↕ for the keys that step it. The model is focused when no segment is.
+    const mark = (text: string, focused: boolean, muted?: boolean): string => {
+      const shownText = muted ? `${text}!` : text;
+      return focused ? `\x1b[7m${shownText}\x1b[27m` : `${p.dim}${shownText}${p.reset}`;
+    };
+    const model = stripAnsi(shown.info).replace(/ ↕$/, "");
+    const parts = segments.map((s) => mark(s.text, s.focused, s.muted));
+    if (model) parts.push(mark(model, !segments.some((s) => s.focused)));
+    return { ...shown, info: `${parts.join("  ")}${p.dim} ↕${p.reset}` };
+  }
+
+  /** Enter in the picker: the mode's card above the prompt, if it has one. */
+  private printCard(lines: string[]): void {
+    if (lines.length === 0) return;
+    this.view.beginFrame();
+    try {
+      this.view.clearAutocomplete();
+      this.view.printAbove(lines);
+      this.drawPrompt();
+    } finally {
+      this.view.endFrame();
+    }
   }
 
   private redrawModePrompt(): void {
@@ -562,8 +587,20 @@ export class InputHandler {
     if (this.picking) {
       const key = PICKER_KEYS[data];
       if (key) {
-        if (key === "prev" || key === "next") this.picking.cycle(key === "prev" ? -1 : 1);
-        else if (key === "keep") this.picking = null;
+        const picker = this.picking;
+        if (key === "prev" || key === "next") picker.cycle(key === "prev" ? -1 : 1);
+        else if (key === "left") picker.focus?.(-1);
+        // → moves right through the segments; from the rightmost it returns
+        // to the input, keeping every pick.
+        else if (key === "right" && !picker.focus?.(1)) this.picking = null;
+        else if (key === "enter") {
+          this.picking = null;
+          const card = picker.card?.(this.view.columns) ?? [];
+          if (card.length > 0) {
+            this.printCard(card);
+            return;
+          }
+        }
         this.redrawModePrompt();
         return;
       }

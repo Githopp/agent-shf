@@ -70,6 +70,14 @@ Inside the shell:
   Ctrl-C              Cancel agent response (or signal shell as usual)
   exit, Ctrl-D        Leave agent-sh (also: agent-sh exit, > /exit)
 
+The ← picker, in an agent mode with the cursor at the start of the input:
+  ←         f:direct  h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
+  ← ←       f:direct  h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw ⇄ r   read-only
+  ← ← ←     f:direct  [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
+  ← ← ← ←   [f:direct]  h:on  rw  ash (strata/swift) ↕ ● ❯   ↑↓  direct ⇄ interactive
+  →  back to the right (past the model: back to typing)
+  ⏎  show the mode card · Esc  undo every change · picks last for the session
+
 Settings are read at startup: after editing ~/.agent-sh/settings.json, leave
 agent-sh and start it again. See also: man agent-sh
 `;

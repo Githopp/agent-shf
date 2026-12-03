@@ -88,6 +88,23 @@ export class TuiInputView {
     });
   }
 
+  /** Width of the terminal the prompt is drawn in. */
+  get columns(): number {
+    return this.surface.columns;
+  }
+
+  /** Replace the prompt with `lines` (the next drawPrompt goes below them). */
+  printAbove(lines: string[]): void {
+    this.autoFrame(() => {
+      if (this.cursorRowsBelow > 0) {
+        this.emit(`\x1b[${this.cursorRowsBelow}A`);
+      }
+      this.emit("\r\x1b[J");
+      for (const line of lines) this.emit(`${line}\r\n`);
+      this.resetCursor();
+    });
+  }
+
   drawPrompt(vm: PromptVM): void {
     this.autoFrame(() => {
       const termW = this.surface.columns;

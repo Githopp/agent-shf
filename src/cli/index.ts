@@ -189,9 +189,14 @@ async function main(): Promise<void> {
     const triggers = used.join(" ") || ">";
     const hints = [
       `${p.muted}Type ${p.warning}${triggers}${p.muted} to ask AI · ${p.warning}>/help${p.muted} for commands · ${p.warning}exit${p.muted} leaves${p.reset}`,
-      agentPresets.length > 0
-        ? `${p.warning}↑↓${p.muted} in the prompt picks the preset${p.reset}`
-        : `${p.warning}←${p.muted} then ${p.warning}↑↓${p.muted} in the prompt picks the model${p.reset}`,
+      // The ← picker as pictograms: each extra ← reaches one more switch.
+      [
+        agentPresets.length > 0 ? `${p.warning}↑↓${p.muted} preset` : `${p.warning}← ↑↓${p.muted} model`,
+        `${p.warning}←← ↑↓${p.muted} rw⇄r`,
+        `${p.warning}←←← ↑↓${p.muted} history`,
+        `${p.warning}⏎${p.muted} mode card`,
+        `${p.warning}Esc${p.muted} undo`,
+      ].join(`${p.muted} · `) + p.reset,
     ];
     // The safe keys still free for agentModes (see SAFE_TRIGGERS for why
     // the others are refused).

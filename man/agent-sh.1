@@ -39,6 +39,22 @@ Choose the agent preset (backend and model) that answers, when
 \fBagentPresets\fR is set. The prompt shows the choice, marked \fB\(va\fR.
 Without presets, browse the query history.
 .TP
+.B Left
+With the cursor at the start of the input: open the picker on the model
+(or preset); Up/Down then step it. Each further Left moves to the switch on
+its left, which Up/Down flips for the rest of the session:
+\fBrw\fR/\fBr\fR (read-only), \fBh:on\fR/\fBh:off\fR (terminal history; off makes a
+folder agent) and, with history on, \fBf:direct\fR/\fBf:interactive\fR (follow-up).
+Right moves back; past the model it returns to the input.
+Enter prints the mode card (backend, model, access, history, instructions);
+Esc undoes every change made since Left.
+.nf
+.sp
+  \(<-         f:direct  h:on  rw  [ash (strata/swift)]   Up/Down: model
+  \(<- \(<-       f:direct  h:on  [rw]  ash (strata/swift)   Up/Down: rw/r
+  \(<- \(<- \(<-     f:direct  [h:on]  rw  ash (strata/swift)   Up/Down: history
+.fi
+.TP
 .B Ctrl-P / Ctrl-N
 Browse the query history.
 .TP
@@ -107,6 +123,15 @@ Extra instructions for this mode. A file is read again on every query.
 .TP
 .BR preset ", " backend ", " model
 Pin this mode to one preset (by label) or backend/model; Up/Down then browses history.
+.TP
+.B history
+\fBtrue\fR (default): your recent commands and their output reach the agent.
+\fBfalse\fR: a folder agent that sees none of them. Turning it over (also with Left)
+starts a new conversation.
+.TP
+.B followUp
+\fBdirect\fR (default) or \fBinteractive\fR: whether the agent comes back after a
+command from this mode ran in your terminal.
 .PP
 A mode with \fBreadOnly\fR, \fBterminalOnly\fR or a system prompt only runs on a
 backend that enforces it (ash and claude-code do; pi and opencode do not).

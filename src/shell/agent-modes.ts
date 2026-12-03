@@ -5,6 +5,7 @@ import type { BackendCapabilities, EventBus } from "../core/event-bus.js";
 import type { AgentModeConfig, AgentModeSetting, AgentPreset, Settings } from "../core/settings.js";
 import { palette as p } from "../utils/palette.js";
 import { modelDisplayName } from "../utils/model-label.js";
+import { renderBoxFrame } from "../utils/box-frame.js";
 import type { InputModeConfig, ModePicker } from "./host-types.js";
 
 /** One entry of a backend's model list. */
@@ -12,6 +13,12 @@ interface ModelRef {
   id: string;
   provider: string;
 }
+
+/** The parts of the ← picker, left to right: follow-up, history, access, model. */
+type Segment = "f" | "h" | "rw" | "model";
+
+/** Lines of a mode's own instructions the card shows before "… more lines". */
+const CARD_INSTRUCTION_LINES = 5;
 
 export interface ResolvedAgentMode extends AgentModeConfig {
   trigger: string;
@@ -22,6 +29,10 @@ export interface ResolvedAgentMode extends AgentModeConfig {
   indicator: string;
   readOnly: boolean;
   terminalOnly: boolean;
+  history: boolean;
+  followUp: "direct" | "interactive";
+  /** The indicator came from settings, so toggling read-only keeps it. */
+  indicatorSet: boolean;
 }
 
 function defaultMode(trigger: string): ResolvedAgentMode {
@@ -33,6 +44,9 @@ function defaultMode(trigger: string): ResolvedAgentMode {
     indicator: "●",
     readOnly: false,
     terminalOnly: false,
+    history: true,
+    followUp: "direct",
+    indicatorSet: false,
   };
 }
 
@@ -51,6 +65,9 @@ function resolveOne(trigger: string, raw: AgentModeConfig | boolean): ResolvedAg
     indicator: cfg.indicator ?? (restricted ? "○" : base.indicator),
     readOnly: cfg.readOnly === true,
     terminalOnly: cfg.terminalOnly === true,
+    history: cfg.history !== false,
+    followUp: cfg.followUp === "interactive" ? "interactive" : "direct",
+    indicatorSet: typeof cfg.indicator === "string",
   };
 }
 
@@ -453,10 +470,130 @@ export function registerAgentModes(
       };
     };
 
+    /** This mode's switches, changed with ← in the prompt: they hold for the
+     *  rest of the session, settings stay untouched. */
+    const state = { readOnly: mode.readOnly, history: mode.history, followUp: mode.followUp };
+    /** The history switch of this mode's last query: turning it over starts
+     *  a new conversation (a folder agent should not carry terminal chatter). */
+    let sentHistory: boolean | null = null;
+
+    /** The backend this mode's next query goes to. */
+    const targetBackend = (): string | undefined =>
+      target()?.backend ?? activeBackend()?.name ?? undefined;
+    const canReadOnly = (): boolean => {
+      const name = targetBackend();
+      if (!name || !call) return true;
+      const caps = call("backend:capabilities", name) as BackendCapabilities | null | undefined;
+      return caps?.readOnly === true;
+    };
+
+    const segmentText = (segment: Segment): string => {
+      switch (segment) {
+        case "f": return `f:${state.followUp}`;
+        case "h": return state.history ? "h:on" : "h:off";
+        case "rw": return mode.terminalOnly ? "t" : state.readOnly ? "r" : "rw";
+        default: return "";
+      }
+    };
+
+    const modeCard = (columns: number): string[] => {
+      const width = Math.max(40, Math.min(columns, 80));
+      const chosen = target();
+      const backend = targetBackend();
+      const own = backend ? identities.get(backend) : undefined;
+      const model = chosen?.model
+        ? modelName(backend, chosen.model, chosen.provider)
+        : modelName(backend, own?.model, own?.provider);
+      const access = mode.terminalOnly
+        ? "terminal only: no tools, answers from your terminal"
+        : state.readOnly
+          ? `read-only${canReadOnly() ? "" : ` — ${backend ?? "this backend"} cannot enforce it, queries are refused`}`
+          : "read-write";
+      const rows: Array<[string, string]> = [
+        ["backend", `${backend ?? "none yet"}${chosen?.label ? ` (preset ${chosen.label})` : ""}`],
+        ["model", model ?? "the backend's current model"],
+        ["access", access],
+        ["history", state.history
+          ? "on — your recent commands and output reach the agent"
+          : "off — folder agent, no terminal history"],
+      ];
+      if (state.history) {
+        rows.push(["follow-up", state.followUp === "interactive"
+          ? "interactive — the agent comes back after a command runs"
+          : "direct — a command runs and you stay at the shell"]);
+      }
+      const content = rows.map(([key, value]) => `${p.dim}${key.padEnd(10)}${p.reset} ${value}`);
+
+      let instructions: string[];
+      try {
+        const own = loadSystemPrompt(mode);
+        instructions = own
+          ? [`${own.mode === "replace" ? "replaces" : "adds to"} the backend's own:`, ...own.text.trim().split("\n")]
+          : ["the backend's own (CLAUDE.md, AGENTS.md, skills)"];
+      } catch (err) {
+        instructions = [`cannot read systemPromptFile: ${err instanceof Error ? err.message : String(err)}`];
+      }
+      const shown = instructions.slice(0, CARD_INSTRUCTION_LINES);
+      if (instructions.length > shown.length) shown.push(`… ${instructions.length - shown.length} more lines`);
+      content.push(`${p.dim}${"prompt".padEnd(10)}${p.reset} ${shown[0]}`);
+      for (const line of shown.slice(1)) content.push(`${" ".repeat(11)}${p.dim}${line}${p.reset}`);
+
+      return renderBoxFrame(content, {
+        width,
+        title: ` ${mode.label} ${mode.promptIcon} `,
+        titleRight: " ← ↑↓ to change ",
+      });
+    };
+
+    /** ← in the prompt: f, h and rw left of the model (or preset); ←/→ pick
+     *  one, ↑/↓ change it, Esc restores them all, Enter prints the card. */
+    const segmentPicker = (): ModePicker => {
+      const main = !pinned && presets.length > 0 ? selector.picker() : modelPicker();
+      const before = { ...state };
+      let focus: Segment = "model";
+      const order = (): Segment[] => [...(state.history ? ["f" as const] : []), "h", "rw", "model"];
+      return {
+        cycle(delta) {
+          switch (focus) {
+            case "model": return main?.cycle(delta) ?? false;
+            case "rw":
+              if (mode.terminalOnly) return false;
+              state.readOnly = !state.readOnly;
+              return true;
+            case "h":
+              state.history = !state.history;
+              return true;
+            case "f":
+              state.followUp = state.followUp === "direct" ? "interactive" : "direct";
+              return true;
+          }
+        },
+        cancel() {
+          Object.assign(state, before);
+          main?.cancel();
+        },
+        segments: () => order()
+          .filter((segment) => segment !== "model")
+          .map((segment) => ({
+            text: segmentText(segment),
+            focused: segment === focus,
+            ...(segment === "rw" && state.readOnly && !mode.terminalOnly && !canReadOnly() ? { muted: true } : {}),
+          })),
+        focus(delta) {
+          const list = order();
+          const next = list.indexOf(focus) + delta;
+          if (next < 0 || next >= list.length) return false;
+          focus = list[next]!;
+          return true;
+        },
+        card: modeCard,
+      };
+    };
+
     const submit = (query: string, b: EventBus, chosen: Target | undefined): void => {
       const active = activeBackend();
       const needs: string[] = [];
-      if (mode.readOnly) needs.push("read-only");
+      if (state.readOnly) needs.push("read-only");
       if (mode.terminalOnly) needs.push("terminal-only");
 
       let systemPrompt: { text: string; mode: "append" | "replace" } | undefined;
@@ -483,12 +620,18 @@ export function registerAgentModes(
         }
       }
 
-      const run = () => b.emit("agent:submit", {
-        query,
-        ...(mode.readOnly ? { readOnly: true } : {}),
-        ...(mode.terminalOnly ? { terminalOnly: true } : {}),
-        ...(systemPrompt ? { systemPrompt } : {}),
-      });
+      const run = () => {
+        if (sentHistory !== null && sentHistory !== state.history) b.emit("agent:reset-session", {});
+        sentHistory = state.history;
+        // A folder agent gets <cwd> but none of your shell commands.
+        if (!state.history) call?.("shell:skip-history-once");
+        b.emit("agent:submit", {
+          query,
+          ...(state.readOnly ? { readOnly: true } : {}),
+          ...(mode.terminalOnly ? { terminalOnly: true } : {}),
+          ...(systemPrompt ? { systemPrompt } : {}),
+        });
+      };
 
       if (!chosen?.model) {
         run();
@@ -545,27 +688,31 @@ export function registerAgentModes(
       },
     };
 
+    // Read-only can be switched with ←: the ○/● indicator follows it, unless
+    // settings chose an indicator for the mode.
+    Object.defineProperty(config, "indicator", {
+      enumerable: true,
+      get: () => mode.indicatorSet ? mode.indicator : (state.readOnly || mode.terminalOnly ? "○" : "●"),
+    });
+    config.picker = segmentPicker;
+
     if (!pinned && presets.length > 0) {
       config.onArrow = (delta) => selector.cycle(delta);
-      config.picker = () => selector.picker();
       config.promptInfo = () => {
         const preset = selector.current();
         return preset ? `${p.accent}${preset.label}${p.reset}${p.dim} ↕${p.reset}` : undefined;
       };
     } else if (pinned?.label) {
-      config.picker = modelPicker;
       config.promptInfo = () => {
         const shown = picked ? modelName(pinned.backend, picked.id, picked.provider) : undefined;
         return `${p.dim}${pinned.label}${shown ? ` (${shown})` : ""}${p.reset}`;
       };
     } else if (pinned) {
-      config.picker = modelPicker;
       // Name where the query goes, not the backend that happens to be active.
       config.promptInfo = () => picked
         ? describe(pinned.backend, picked.id, picked.provider)
         : describe(pinned.backend, pinned.model, pinned.provider);
     } else if (call) {
-      config.picker = modelPicker;
       config.promptInfo = () => {
         const backend = homeBackend();
         if (!backend) return undefined;

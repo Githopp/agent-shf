@@ -343,14 +343,49 @@ agent-sh (`exit`, Ctrl-D, `agent-sh exit` or `> /exit`) and start it again.
 
 The agent prompt names the backend and model it answers on
 (`pi (deepseek-v4-1-flash-1017) ● ❯`). Press **←** on the empty input (or
-with the cursor at the start of your text) and that name is highlighted:
+with the cursor at the start of your text) and the picker opens: the model
+is highlighted, and the mode's switches appear on its left. Every further
+**←** moves one switch to the left, **↑/↓** change what is highlighted:
 
-| Key | While the name is highlighted |
+```
+ ←          f:direct  h:on  rw  [ash (strata/swift-1.5)] ↕ ● ❯     ↑↓  model (or preset)
+ ← ←        f:direct  h:on  [rw]  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  rw ⇄ r      read-only
+ ← ← ←      f:direct  [h:on]  rw  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  h:on ⇄ h:off  terminal history
+ ← ← ← ←    [f:direct]  h:on  rw  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  direct ⇄ interactive
+```
+
+| Key | While the picker is open |
 |---|---|
-| ↑ / ↓ | the previous / next model of that backend |
-| Enter, → | keep the pick and go back to the input (Enter sends nothing) |
-| Esc, Ctrl-C | go back to the model you had before ← |
-| any other key | keep the pick and type as usual |
+| ← / → | move to the switch on the left / right; → past the model goes back to the input |
+| ↑ / ↓ | change the highlighted switch, or step to the previous / next model |
+| Enter | print the mode card (below) and go back to the input; nothing is sent |
+| Esc, Ctrl-C | undo every change made since ← |
+| any other key | keep the picks and type as usual |
+
+The switches:
+
+| Switch | Values | Effect |
+|---|---|---|
+| `rw` | `rw` ⇄ `r` | read-write or read-only (as the `readOnly` option). The indicator follows: `●` read-write, `○` read-only. On a backend that cannot enforce read-only (pi) the switch shows `r!` and queries are refused, never run unrestricted. A `terminalOnly` mode shows `t` here. |
+| `h` | `h:on` ⇄ `h:off` | terminal history (as the `history` option). On: your recent commands and their output reach the agent, a terminal helper. Off: a **folder agent**, a fresh coding agent in the current directory that sees none of your commands. Turning it over starts a new conversation. |
+| `f` | `f:direct` ⇄ `f:interactive` | only with history on (as the `followUp` option): whether the agent comes back after a command from this mode ran in your terminal. |
+
+Enter prints the mode at a glance above the prompt:
+
+```
+╭  agent ❯  ─────────────────────────────────────────────────  ← ↑↓ to change  ╮
+│ backend    ash                                                               │
+│ model      strata/swift-1.5                                                  │
+│ access     read-only                                                         │
+│ history    on — your recent commands and output reach the agent              │
+│ follow-up  interactive — the agent comes back after a command runs           │
+│ prompt     the backend's own (CLAUDE.md, AGENTS.md, skills)                  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+Like the model, the switches hold for the rest of the session and nothing is
+saved; set them for good with the mode options `readOnly`, `history` and
+`followUp`.
 
 The list is what `/model` lists for the backend the mode answers on: pi's
 models, ash's providers, or claude-code's `models` setting. A mode pinned to
@@ -402,6 +437,8 @@ refuses the query rather than answering with the previous model.
 | `systemPrompt` | Extra instructions for this mode. |
 | `systemPromptFile` | Same, from a file (`~` expands), read again on every query so you can edit it between questions. Used when `systemPrompt` is unset. |
 | `systemPromptMode` | `"append"` (default): added to the backend's system prompt. `"replace"`: only your text (plus the read-only/terminal-only rules, if set). |
+| `history` | `true` (default): your recent commands and their output reach the agent. `false`: a folder agent that sees none of them (`<cwd>` still comes). Switch it with ← ← ← in the prompt. |
+| `followUp` | `"direct"` (default) or `"interactive"`: with history on, whether the agent comes back after a command from this mode ran in your terminal. Switch it with ← ← ← ← in the prompt. |
 | `preset` | Pin the mode to one `agentPresets` label; ↑/↓ then browse history in it. |
 | `backend`, `provider`, `model` | Pin the mode to a backend and/or model directly. |
 | `label`, `promptIcon`, `indicator` | Prompt cosmetics; default `agent <trigger>`, the trigger itself, and `●` (`○` for read-only/terminal-only). |
@@ -563,7 +600,7 @@ On launch, agent-sh displays a structured startup banner showing:
 - **Model** — current model with provider in brackets (e.g. `deepseek-v4-flash [deepseek]`)
 - **Extensions** — loaded extensions (from CLI `-e`, settings, or `~/.agent-sh/extensions/`)
 - **Skills** — discovered skills (global + project)
-- **Keys** — the characters that open an agent mode, how to pick the model (← then ↑↓), and the **configurable keys**: the safe keys still free for `agentModes` (see [Choosing trigger characters](#choosing-trigger-characters))
+- **Keys** — the characters that open an agent mode, the ← picker as pictograms (`← ↑↓ model · ←← ↑↓ rw⇄r · ←←← ↑↓ history · ⏎ mode card · Esc undo`), and the **configurable keys**: the safe keys still free for `agentModes` (see [Choosing trigger characters](#choosing-trigger-characters))
 
 Set `startupBanner: false` in settings to disable.
 

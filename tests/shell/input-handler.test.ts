@@ -507,6 +507,89 @@ test("Esc and Ctrl-C restore the model from before ←; typing keeps the pick an
   assert.deepEqual(h.log, ["open", "large", "cancel", "open", "large", "cancel", "open", "large"]);
 });
 
+/** A picker with segments left of the model, like agent modes register. */
+function segmentHarness() {
+  const segs = ["h:on", "rw"];
+  let focus = segs.length;                    // the model
+  const values: Record<string, string> = { "h:on": "h:on", rw: "rw" };
+  const h = makeHarness({
+    mode: {
+      promptInfo: () => "ash (strata/swift)",
+      picker: () => ({
+        cycle() {
+          if (focus === segs.length) return false;
+          const key = segs[focus]!;
+          values[key] = key === "rw" ? (values[key] === "rw" ? "r" : "rw") : (values[key] === "h:on" ? "h:off" : "h:on");
+          return true;
+        },
+        cancel() { values["h:on"] = "h:on"; values.rw = "rw"; },
+        segments: () => segs.map((key, i) => ({ text: values[key]!, focused: i === focus })),
+        focus(delta: -1 | 1) {
+          const next = focus + delta;
+          if (next < 0 || next > segs.length) return false;
+          focus = next;
+          return true;
+        },
+        card: (columns: number) => [`CARD ${values["h:on"]} ${values.rw} w${columns}`],
+      }),
+    },
+  });
+  return { ...h, values };
+}
+
+test("segments: ← walks left through them, ↑/↓ change the focused one, → past the model ends", () => {
+  const h = segmentHarness();
+  h.handler.handleInput(">");
+  h.handler.handleInput("\x1b[D");                 // open: the model is focused
+  h.screen.length = 0;
+  h.handler.handleInput("\x1b[D");                 // focus rw
+  const drawn = h.screen.join("");
+  assert.ok(drawn.includes("\x1b[7mrw\x1b[27m"), "rw is highlighted");
+  assert.ok(!drawn.includes("\x1b[7mash"), "the model no longer is");
+  h.handler.handleInput("\x1b[B");
+  assert.equal(h.values.rw, "r");
+  h.handler.handleInput("\x1b[D");
+  h.handler.handleInput("\x1b[A");
+  assert.equal(h.values["h:on"], "h:off");
+  h.handler.handleInput("\x1b[C");
+  h.handler.handleInput("\x1b[C");                 // back on the model
+  h.handler.handleInput("\x1b[C");                 // past it: back to the input
+  type(h, "go");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["go"]);
+  assert.equal(h.values.rw, "r", "the picks stay");
+});
+
+test("segments: Enter prints the mode card above the prompt and sends nothing (also kitty Enter)", () => {
+  for (const enter of ["\r", "\x1b[13u"]) {
+    const h = segmentHarness();
+    h.handler.handleInput(">");
+    h.handler.handleInput("\x1b[D");
+    h.handler.handleInput("\x1b[D");
+    h.handler.handleInput("\x1b[B");                // rw → r
+    h.screen.length = 0;
+    h.handler.handleInput(enter);
+    assert.deepEqual(h.submitted, []);
+    const drawn = h.screen.join("");
+    assert.ok(drawn.includes("CARD h:on r w80\r\n"), `the card is printed for ${JSON.stringify(enter)}`);
+    assert.ok(drawn.lastIndexOf("❯") > drawn.indexOf("CARD"), "the prompt is drawn again below it");
+    type(h, "x");
+    h.handler.handleInput("\r");
+    assert.deepEqual(h.submitted, ["x"], "the picker closed: typing goes to the input");
+  }
+});
+
+test("segments: Esc restores every segment", async () => {
+  const h = segmentHarness();
+  h.handler.handleInput(">");
+  h.handler.handleInput("\x1b[D");
+  h.handler.handleInput("\x1b[D");
+  h.handler.handleInput("\x1b[B");
+  h.handler.handleInput("\x1b");
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(h.values.rw, "rw");
+});
+
 test("← moves through the text first; a mode without a picker keeps ← and ↑ as before", () => {
   const h = pickerHarness();
   h.handler.handleInput(">");

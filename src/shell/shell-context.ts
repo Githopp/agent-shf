@@ -48,6 +48,9 @@ export default function activate(ctx: ExtensionContext): void {
   let lastBackend: string | null | undefined;
   let sessionFresh = true;
   bus.on("agent:reset-session", () => { sessionFresh = true; });
+  /** Set by a folder-agent mode (history off) for its next query only. */
+  let skipNext = false;
+  ctx.define("shell:skip-history-once", () => { skipNext = true; });
 
   /** A fresh conversation gets the last `shellHistoryWindow` user commands,
    *  also ones an earlier conversation already saw, but no older ones. */
@@ -120,7 +123,11 @@ export default function activate(ctx: ExtensionContext): void {
     }
     const fresh = exchanges.filter((ex) => ex.id > lastSeq && ex.source === "user");
     let shellEvents = "";
-    if (fresh.length > 0) {
+    if (skipNext) {
+      // The conversation is meant not to see these, so they count as sent.
+      skipNext = false;
+      lastSeq = exchanges.at(-1)?.id ?? lastSeq;
+    } else if (fresh.length > 0) {
       lastSeq = exchanges[exchanges.length - 1]!.id;
       const text = fresh.map(formatExchangeTruncated).filter(Boolean).join("\n");
       if (text) shellEvents = `<shell_events>\n${text}\n</shell_events>`;

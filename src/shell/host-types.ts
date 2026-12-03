@@ -66,10 +66,29 @@ export interface InputModeConfig {
 }
 
 export interface ModePicker {
-  /** Step the choice; false when it did not change. */
+  /** Step the focused choice; false when it did not change. */
   cycle(delta: -1 | 1): boolean;
-  /** Restore the choice from before the picker opened. */
+  /** Restore every choice from before the picker opened. */
   cancel(): void;
+  /** Choices besides the model, drawn left of it while the picker is open
+   *  (`h:on  rw  [ash (strata/swift-1.5)]`). Without segments the picker
+   *  has the model (or preset) only. */
+  segments?(): PickerSegment[];
+  /** Move the focus one segment left (-1) or right (+1); false at the edge
+   *  (→ on the rightmost segment then closes the picker). */
+  focus?(delta: -1 | 1): boolean;
+  /** Lines printed above the prompt for Enter: the mode at a glance,
+   *  at most `columns` wide. */
+  card?(columns: number): string[];
+}
+
+/** One choice of a segmented picker; the focused one is drawn highlighted. */
+export interface PickerSegment {
+  text: string;
+  focused: boolean;
+  /** The value cannot take effect as is (read-only on a backend that cannot
+   *  enforce it): drawn dim with a `!`. */
+  muted?: boolean;
 }
 
 export interface TerminalSession {

@@ -144,6 +144,12 @@ export function createCore(config: AppConfig): AgentShellCore {
     };
   });
   handlers.define("backend:names", () => [...backends.keys()]);
+  /** What a backend enforces (readOnly, terminalOnly, systemPrompt), also
+   *  while another backend is active; null for an unknown backend. */
+  handlers.define("backend:capabilities", (name: string) => {
+    const backend = backends.get(name);
+    return backend ? (backend.capabilities ?? {}) : null;
+  });
   /** A backend's model list, also while another backend is active. */
   handlers.define("backend:models", (name: string) => {
     try {

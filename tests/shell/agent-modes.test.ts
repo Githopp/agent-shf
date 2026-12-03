@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventBus } from "../../src/core/event-bus.js";
 import { registerAgentModes, resolveAgentModes } from "../../src/shell/agent-modes.js";
-import type { InputModeConfig } from "../../src/shell/host-types.js";
+import type { InputModeConfig, ModePicker } from "../../src/shell/host-types.js";
+
+const strip = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, "");
 
 function captureModes() {
   const bus = new EventBus();
@@ -99,8 +101,13 @@ function withBackends(opts: {
   const activations: string[] = [];
   const errors: string[] = [];
   const refusals: string[] = [];
+  /** What each query was sent with: "skip" when its shell history was left out,
+   *  "reset" when a new conversation started before it. */
+  const history: string[] = [];
   h.bus.on("ui:error", ({ message }) => errors.push(message));
   h.bus.on("agent:error", ({ message }) => refusals.push(message));
+  h.bus.on("agent:reset-session", () => history.push("reset"));
+  h.bus.on("agent:submit", () => history.push("submit"));
   h.bus.on("config:switch-model", ({ id, provider }) => {
     const reply = () => opts.rejectModels?.includes(id)
       ? h.bus.emit("ui:error", { message: `Unknown model: ${provider}:${id}` })
@@ -118,9 +125,11 @@ function withBackends(opts: {
       return Promise.resolve(true);
     }
     if (name === "backend:models") return opts.models?.[args[0] as string] ?? [];
+    if (name === "backend:capabilities") return caps[args[0] as string] ?? null;
+    if (name === "shell:skip-history-once") history.push("skip");
     return undefined;
   };
-  return { ...h, call, activations, errors, refusals, get active() { return active; } };
+  return { ...h, call, activations, errors, refusals, history, get active() { return active; } };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 60));
@@ -414,7 +423,7 @@ test("a pinned mode picks among its own backend's models, also before that backe
   assert.equal(h.submits.at(-1)!.readOnly, true, "the pick keeps the mode's restrictions");
 });
 
-test("the active backend's live list wins; a backend that lists nothing has no picker", () => {
+test("the active backend's live list wins; a backend that lists nothing has no model to step", () => {
   const h = withBackends({ active: "pi", models: { pi: MODEL_LISTS.pi } });
   h.bus.onPipe("config:get-models", (payload) => ({
     ...payload,
@@ -425,7 +434,105 @@ test("the active backend's live list wins; a backend that lists nothing has no p
   }), { presets: [], call: h.call });
   agent!.picker!()!.cycle(1);
   assert.match(agent!.promptInfo!()!, /pi \(mistral\/fresh\)/);
-  assert.equal(readOnly!.picker!(), undefined);
+  const rp = readOnly!.picker!()!;
+  assert.equal(rp.cycle(1), false, "ash lists no models here: the model segment does not move");
+  assert.ok(rp.segments!().length > 0, "the h and rw segments are still there");
+});
+
+// ── ← segments: rw, h, f and the card ─────────────────────────────
+
+const segmentTexts = (picker: ModePicker): string[] =>
+  picker.segments!().map((s) => (s.focused ? `[${s.text}]` : s.text) + (s.muted ? "!" : ""));
+
+test("← segments: f h rw left of the model; ← and → move the focus, → past the model ends", () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  const picker = agent!.picker!()!;
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "rw"], "the model is focused first");
+  assert.equal(picker.focus!(1), false, "→ on the model leaves the picker");
+  assert.equal(picker.focus!(-1), true);
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[rw]"]);
+  picker.focus!(-1);
+  picker.focus!(-1);
+  assert.deepEqual(segmentTexts(picker), ["[f:direct]", "h:on", "rw"]);
+  assert.equal(picker.focus!(-1), false, "f is the leftmost");
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["[f:interactive]", "h:on", "rw"]);
+});
+
+test("rw ⇄ r switches read-only for the session; the indicator follows; Esc restores", async () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  assert.equal(agent!.indicator, "●");
+
+  const picker = agent!.picker!()!;
+  picker.focus!(-1);
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[r]"]);
+  assert.equal(agent!.indicator, "○");
+  agent!.onSubmit("look", h.bus);
+  await flush();
+  assert.equal(h.submits.at(-1)!.readOnly, true);
+
+  const again = agent!.picker!()!;
+  again.focus!(-1);
+  again.cycle(-1);
+  again.cancel();
+  assert.equal(agent!.indicator, "○", "Esc keeps read-only from before ←");
+});
+
+test("read-only on a backend that cannot enforce it is marked and the query refused", async () => {
+  const h = withBackends({ active: "pi", models: MODEL_LISTS });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  const picker = agent!.picker!()!;
+  picker.focus!(-1);
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[r]!"]);
+  agent!.onSubmit("q", h.bus);
+  await flush();
+  assert.equal(h.submits.length, 0);
+  assert.match(h.refusals.at(-1)!, /read-only/);
+});
+
+test("h:off: a folder agent — no shell history, and a new conversation each time h turns over", async () => {
+  const h = withBackends({ active: "ash" });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { ">": { history: false } },
+  }), { presets: [], call: h.call });
+
+  const picker = agent!.picker!()!;
+  assert.deepEqual(segmentTexts(picker), ["h:off", "rw"], "no f without history");
+  agent!.onSubmit("one", h.bus);
+  agent!.onSubmit("two", h.bus);
+  assert.deepEqual(h.history, ["skip", "submit", "skip", "submit"]);
+
+  picker.focus!(-1);
+  picker.focus!(-1);
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "[h:on]", "rw"]);
+  agent!.onSubmit("three", h.bus);
+  assert.deepEqual(h.history.slice(4), ["reset", "submit"], "history back on: fresh conversation, with history");
+});
+
+test("Enter's card names backend, model, access, history, follow-up and instructions", () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const [, helper] = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: {
+      "?": { label: "helper", readOnly: true, systemPrompt: "You are a terminal helper.\nOne command at a time." },
+    },
+  }), { presets: [], call: h.call });
+  h.bus.emit("agent:info", { name: "ash", version: "t", model: "qwen", provider: "strata" });
+  const card = helper!.picker!()!.card!(100).map(strip);
+  const text = card.join("\n");
+  assert.ok(card.every((line) => line.length <= 80), "at most 80 columns");
+  assert.match(card[0]!, /helper \?/);
+  assert.match(text, /backend\s+ash/);
+  assert.match(text, /model\s+strata\/qwen/);
+  assert.match(text, /access\s+read-only/);
+  assert.match(text, /history\s+on/);
+  assert.match(text, /follow-up\s+direct/);
+  assert.match(text, /You are a terminal helper\./);
+  assert.match(text, /One command at a time\./);
 });
 
 test("modelLabels rename models in the prompt; claude-code ids stay bare", () => {

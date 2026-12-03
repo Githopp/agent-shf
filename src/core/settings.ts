@@ -74,6 +74,20 @@ export interface AgentModeConfig {
   /** "append" (default) adds the text to the backend's own system prompt;
    *  "replace" sends only this text as the system prompt. */
   systemPromptMode?: "append" | "replace";
+  /**
+   * Terminal history (default true): your recent commands and their output
+   * reach the agent, which acts as a terminal helper. `false` makes the mode
+   * a folder agent: a coding agent in the current directory that sees no
+   * shell history. Toggled for the session with ← in the prompt (`h`).
+   */
+  history?: boolean;
+  /**
+   * What happens after a command from this mode runs in your terminal
+   * (only with history on): "direct" (default) leaves you at the shell;
+   * "interactive" brings the agent back to explain the result and suggest
+   * the next command. Toggled for the session with ← in the prompt (`f`).
+   */
+  followUp?: "direct" | "interactive";
 }
 
 /** One entry of the ↑/↓ selector in agent modes: who answers the query. */

@@ -17,6 +17,17 @@ Releases before this file are recorded in the git tags and GitHub releases.
   model picker and the query box. Without a label, models of ash and pi are
   shown as `provider/id` (`ash (strata/swift-1.5)`), so two providers serving
   the same id can be told apart.
+- The ← picker in agent prompts has switches left of the model: each further
+  ← reaches one, ↑/↓ flips it for the session: `rw` ⇄ `r` (read-only; the
+  ●/○ indicator follows, `r!` where the backend cannot enforce it),
+  `h:on` ⇄ `h:off` (terminal history; off is a folder agent that sees none of
+  your commands, and turning it over starts a new conversation) and, with
+  history on, `f:direct` ⇄ `f:interactive` (follow-up). → moves back, Esc
+  undoes every change, Enter prints a mode card (backend, model, access,
+  history, follow-up, the mode's instructions). New mode options `history`
+  and `followUp` set them for good; `--help`, the startup banner and the man
+  page show the keys as arrow pictograms. Core handler
+  `backend:capabilities` answers what any registered backend enforces.
 - `shellHistoryWindow` setting (default 10): a fresh agent conversation (the
   first query, the first after the active backend changed, or after a session
   reset) starts with your last commands and their output.
