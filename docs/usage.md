@@ -349,7 +349,7 @@ is highlighted, and the mode's switches appear on its left. Every further
 
 ```
  ←          f:direct  h:on  rw  [ash (strata/swift-1.5)] ↕ ● ❯     ↑↓  model (or preset)
- ← ←        f:direct  h:on  [rw]  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  rw ⇄ r      read-only
+ ← ←        f:direct  h:on  [rw]  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  rw → r → j  read-only, jailed
  ← ← ←      f:direct  [h:on]  rw  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  h:on ⇄ h:off  terminal history
  ← ← ← ←    [f:direct]  h:on  rw  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  direct ⇄ interactive
 ```
@@ -366,7 +366,7 @@ The switches:
 
 | Switch | Values | Effect |
 |---|---|---|
-| `rw` | `rw` ⇄ `r` | read-write or read-only (as the `readOnly` option). The indicator follows: `●` read-write, `○` read-only. On a backend that cannot enforce read-only (pi) the switch shows `r!` and queries are refused, never run unrestricted. A `terminalOnly` mode shows `t` here. |
+| `rw` | `rw` → `r` → `j` | read-write, read-only (as the `readOnly` option) or jailed (as the `jail` option: files change only in the project, see [Jailed mode](#jailed-mode-nix-tools-in-a-sandbox)). The indicator follows: `●` read-write, `○` read-only, `◐` jailed. On a backend that cannot enforce the choice (pi; claude-code for `j`) the switch shows `r!` / `j!` and queries are refused, never run unrestricted. A `terminalOnly` mode shows `t` here. |
 | `h` | `h:on` ⇄ `h:off` | terminal history (as the `history` option). On: your recent commands and their output reach the agent, a terminal helper. Off: a **folder agent**, a fresh coding agent in the current directory that sees none of your commands. Turning it over starts a new conversation. |
 | `f` | `f:direct` ⇄ `f:interactive` | only with history on (as the `followUp` option): whether the agent comes back after a command from this mode ran in your terminal (see `!command` below). |
 
@@ -384,7 +384,7 @@ Enter prints the mode at a glance above the prompt:
 ```
 
 Like the model, the switches hold for the rest of the session and nothing is
-saved; set them for good with the mode options `readOnly`, `history` and
+saved; set them for good with the mode options `readOnly`, `jail`, `history` and
 `followUp`.
 
 #### `!command`: run a command, and let the agent follow up
@@ -468,6 +468,7 @@ refuses the query rather than answering with the previous model.
 |---|---|
 | `readOnly` | No file writes; shell commands run in a bubblewrap read-only sandbox (details below). |
 | `terminalOnly` | No tools at all: the answer comes from your terminal history (`<shell_events>`, recent commands with their output) and the conversation. `suggest_command` stays available. |
+| `jail` | Files change only in the project around your directory; shell commands run in a bubblewrap jail where `nix run nixpkgs#<tool>` works ([Jailed mode](#jailed-mode-nix-tools-in-a-sandbox)). `readOnly` and `terminalOnly` win over it. |
 | `systemPrompt` | Extra instructions for this mode. |
 | `systemPromptFile` | Same, from a file (`~` expands), read again on every query so you can edit it between questions. Used when `systemPrompt` is unset. |
 | `systemPromptMode` | `"append"` (default): added to the backend's system prompt. `"replace"`: only your text (plus the read-only/terminal-only rules, if set). |
@@ -475,7 +476,7 @@ refuses the query rather than answering with the previous model.
 | `followUp` | `"direct"` (default) or `"interactive"`: with history on, whether the agent comes back after a command from this mode ran in your terminal. Switch it with ← ← ← ← in the prompt. |
 | `preset` | Pin the mode to one `agentPresets` label; ↑/↓ then browse history in it. |
 | `backend`, `provider`, `model` | Pin the mode to a backend and/or model directly. |
-| `label`, `promptIcon`, `indicator` | Prompt cosmetics; default `agent <trigger>`, the trigger itself, and `●` (`○` for read-only/terminal-only). |
+| `label`, `promptIcon`, `indicator` | Prompt cosmetics; default `agent <trigger>`, the trigger itself, and `●` (`○` for read-only/terminal-only, `◐` for jailed). |
 
 A mode pinned to a backend (`"-": { "backend": "claude-code" }`) switches to it
 for its own queries only. Modes without a pin or preset pick answer on *your*
@@ -484,16 +485,16 @@ query `>` goes back there instead of staying on claude-code; its prompt names
 that backend while another one is active. A pinned mode's prompt shows where its
 query goes (`ash (deepseek-v4)`), not the backend that happens to be running.
 
-`readOnly`, `terminalOnly` and system prompts need a backend that enforces
+`readOnly`, `terminalOnly`, `jail` and system prompts need a backend that enforces
 them:
 
-| Backend | readOnly | terminalOnly | systemPrompt |
-|---|---|---|---|
-| ash | ✓ | ✓ | ✓ |
-| claude-code | ✓ | ✓ | ✓ |
-| pi | — | — | ✓ |
-| opencode | — | — | — |
-| ACP agents (vibe) | — | — | — |
+| Backend | readOnly | terminalOnly | jail | systemPrompt |
+|---|---|---|---|---|
+| ash | ✓ | ✓ | ✓ | ✓ |
+| claude-code | ✓ | ✓ | — ([wrapper](#other-backends-in-a-jail)) | ✓ |
+| pi | — | — | — | ✓ |
+| opencode | — | — | — | — |
+| ACP agents (vibe) | — | — | — ([wrapper](#other-backends-in-a-jail)) | — |
 
 On a backend that cannot enforce what a mode asks for, the query is
 **refused** with an error naming the gap, never run unrestricted. Pick a
@@ -528,6 +529,83 @@ instructions a mode uses.
 - The agent gets a `suggest_command` tool. When a fix needs a write (restart a
   service, edit a config, install a package), it explains and stages one shell
   command at your prompt. Review it and press Enter to run it yourself.
+
+#### Jailed mode: nix tools in a sandbox
+
+`jail: true` (or ← ← ↓ ↓ in the prompt, until the switch shows `j` and the
+indicator `◐`) lets ash work freely in one project and nowhere else:
+
+```
+ ~/projects/app   the project (git work tree)   read-write    ← the jail
+ /                everything else               read-only
+ /tmp                                           private, empty
+ network                                        on
+ nix daemon                                     reachable: nix run, nix shell
+```
+
+```
+ash (strata/swift-1.5) ◐ ❯ the tests need jq, fix the failing one
+  ▶ execute $ nix run nixpkgs#jq -- '.cases | length' tests/data.json
+    12
+  ✎ write tests/cases.test.ts ✓
+```
+
+- **The jail** is the git work tree around your directory, or the directory
+  itself outside git: from `~/projects/app/src` the agent may change all of
+  `~/projects/app`. A jail of `/` or of your whole home is refused before
+  anything is sent: cd into a project first.
+- **Shell commands** (ash's `bash` tool) run under bubblewrap: the system is
+  mounted read-only, the project read-write, `/tmp` is private and the
+  network works. npm and pip caches go to that private `/tmp`.
+- **Tools on demand.** Nothing gets installed: when the agent needs a program
+  that is missing, it runs it through nix, as the jail's instructions tell it
+  to: `nix run nixpkgs#jq -- . data.json`,
+  `nix shell nixpkgs#python3 nixpkgs#ruff -c ruff check .`. nix's own cache
+  (`~/.cache/nix`, `~/.local/share/nix`, `~/.local/state/nix`) stays
+  writable, so nixpkgs is fetched once, not on every command.
+- **File tools** (`write_file`, `edit_file`) run inside agent-sh, so every
+  path they would change is checked: it must lie in the project after
+  following symlinks (a link in the project that points out of it is
+  refused). On a refusal the agent can explain the change, or stage a
+  command at your prompt with `suggest_command`.
+- **Hidden in a jail:** `spawn_agent` and `run_workflow` (child agents would
+  not inherit the jail), `terminal_keys` and `user_shell` (they type into
+  your live shell), `pwsh`, and extension tools that declare `modifiesFiles`
+  without naming the files they change. Without bubblewrap the `bash` tool is
+  hidden too.
+- **Not covered:** an extension or MCP tool that changes files without
+  declaring `modifiesFiles`, and a command the agent stages at your prompt:
+  that one runs in your own shell when you press Enter, so read it first.
+
+##### Other backends in a jail
+
+claude-code and ACP agents run their own tools, so agent-sh cannot jail them
+from the outside, and `j` is refused on them. Instead, the whole agent can run
+inside a jail wrapper (for example one built with
+[jail.nix](https://git.sr.ht/~alexdavid/jail.nix)); keep agent-sh's access at
+`rw`, since the wrapper is the boundary.
+
+- **claude-code**: point the bridge at the wrapper, by absolute path:
+
+  ```json
+  { "claude-code": { "executable": "/run/current-system/sw/bin/jailed-claude" } }
+  ```
+
+  The wrapper decides what Claude Code reaches, typically the directory it
+  starts in, `~/.claude` and nix. A wrapper that clears the environment also
+  drops `ANTHROPIC_API_KEY`, so log in through `~/.claude`. Avoid `r` on top
+  of it: read-only runs rewrite Bash into agent-sh's own bubblewrap sandbox,
+  which would then have to start inside the jail.
+- **ACP agents**: the `command` can be the wrapper, as long as the wrapper
+  runs the agent's ACP server (`vibe-acp`), not its interactive program:
+
+  ```json
+  { "acp": { "agents": { "vibe": { "command": ["/run/current-system/sw/bin/jailed-vibe-acp"] } } } }
+  ```
+
+  The wrapper needs the agent's config directory (`~/.vibe`) and its API key.
+- **pi** runs inside agent-sh's own process (an SDK, not a separate
+  program), so there is nothing to wrap: pi cannot be jailed.
 
 #### Aliases: more keys for one mode
 
@@ -648,7 +726,7 @@ On launch, agent-sh displays a structured startup banner showing:
 - **Model** — current model with provider in brackets (e.g. `deepseek-v4-flash [deepseek]`)
 - **Extensions** — loaded extensions (from CLI `-e`, settings, or `~/.agent-sh/extensions/`)
 - **Skills** — discovered skills (global + project)
-- **Keys** — the characters that open an agent mode, the ← picker as pictograms (`← ↑↓ model · ←← ↑↓ rw⇄r · ←←← ↑↓ history · ⏎ mode card · Esc undo`), and the **configurable keys**: the safe keys still free for `agentModes` (see [Choosing trigger characters](#choosing-trigger-characters))
+- **Keys** — the characters that open an agent mode, the ← picker as pictograms (`← ↑↓ model · ←← ↑↓ rw→r→j · ←←← ↑↓ history · ⏎ mode card · Esc undo`), and the **configurable keys**: the safe keys still free for `agentModes` (see [Choosing trigger characters](#choosing-trigger-characters))
 
 Set `startupBanner: false` in settings to disable.
 

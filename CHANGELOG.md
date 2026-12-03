@@ -94,6 +94,18 @@ Releases before this file are recorded in the git tags and GitHub releases.
 - `agent-sh exit`, `/exit` and `/quit` leave the session; `AGENT_SH_PID` is
   exported to the inner shell. A man page, `agent-sh(1)`, ships with the npm
   and Nix packages.
+- Jailed mode (ash): mode option `jail`, or `j` on the ← ← access switch,
+  which now goes `rw` → `r` → `j` (indicator `◐`). The agent changes files
+  only in the project around your directory (its git work tree, else the
+  directory): shell commands run under bubblewrap with the system read-only,
+  the project writable, a private `/tmp`, the network on and the nix daemon
+  reachable, so `nix run nixpkgs#<tool>` gives it any tool without
+  installing anything; file tools are refused outside the project (symlinks
+  followed); delegation and typing into your live shell are hidden. A jail of
+  `/` or your whole home is refused. Backends declare it with
+  `capabilities.jail`; on others jailed queries are refused. claude-code and
+  ACP agents can run inside a jail wrapper instead (`executable` /
+  `command`); pi cannot be jailed.
 
 ### Changed
 

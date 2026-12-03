@@ -46,7 +46,7 @@ All `claude-code` keys are optional:
 
 - `model`: the model to start with (default: Claude Code's own default). `/model <id>` switches for the session; aliases (`opus`, `sonnet`, `haiku`) and full model ids both work.
 - `models`: what `/model` completes (default: `opus`, `sonnet`, `haiku`).
-- `executable`: the Claude Code CLI to run. Default: the SDK's bundled CLI when installed, else `claude` on PATH.
+- `executable`: the Claude Code CLI to run. Default: the SDK's bundled CLI when installed, else `claude` on PATH. It can be a jail wrapper such as `jailed-claude`, by absolute path: see [Other backends in a jail](../../../docs/usage.md#other-backends-in-a-jail).
 
 Authentication is Claude Code's own: `claude login`, or `ANTHROPIC_API_KEY` in the environment.
 

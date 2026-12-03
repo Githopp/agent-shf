@@ -66,7 +66,7 @@ Logging in is the agent's own business: run `vibe` once (or set `MISTRAL_API_KEY
 
 agent-sh cannot enforce these on an ACP agent, so modes that need them are refused on these backends, never run unrestricted:
 
-- **readOnly** and **terminalOnly**: the agent's own tools decide what runs.
+- **readOnly**, **terminalOnly** and **jail**: the agent's own tools decide what runs. To confine an ACP agent, run it whole inside a jail wrapper: the `command` can be one, as long as it runs the ACP server (`vibe-acp`), not the interactive program. See [Other backends in a jail](../../../docs/usage.md#other-backends-in-a-jail).
 - **systemPrompt**: ACP has no channel for system prompts. Modes without one (the terminal helper persona is only added where the backend takes it) work as usual.
 - **suggest_command**: the agent has no tool to stage a command at your prompt. Ask it for the command and type `!command`.
 

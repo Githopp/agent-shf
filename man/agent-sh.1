@@ -43,7 +43,7 @@ Without presets, browse the query history.
 With the cursor at the start of the input: open the picker on the model
 (or preset); Up/Down then step it. Each further Left moves to the switch on
 its left, which Up/Down flips for the rest of the session:
-\fBrw\fR/\fBr\fR (read-only), \fBh:on\fR/\fBh:off\fR (terminal history; off makes a
+\fBrw\fR/\fBr\fR/\fBj\fR (read-write, read-only, jailed), \fBh:on\fR/\fBh:off\fR (terminal history; off makes a
 folder agent) and, with history on, \fBf:direct\fR/\fBf:interactive\fR (follow-up).
 Right moves back; past the model it returns to the input.
 Enter prints the mode card (backend, model, access, history, instructions);
@@ -51,7 +51,7 @@ Esc undoes every change made since Left.
 .nf
 .sp
   \(<-         f:direct  h:on  rw  [ash (strata/swift)]   Up/Down: model
-  \(<- \(<-       f:direct  h:on  [rw]  ash (strata/swift)   Up/Down: rw/r
+  \(<- \(<-       f:direct  h:on  [rw]  ash (strata/swift)   Up/Down: rw/r/j
   \(<- \(<- \(<-     f:direct  [h:on]  rw  ash (strata/swift)   Up/Down: history
 .fi
 .TP
@@ -121,6 +121,16 @@ staged at your prompt for you to review and run.
 No tools at all: the answer comes from your terminal history and the conversation.
 A command can still be staged at your prompt.
 .TP
+.B jail
+The agent changes files only in the project around your directory (its git
+work tree, else the directory itself). Shell commands run under bubblewrap
+with the system read-only, the project writable, a private \fB/tmp\fR and the
+network on; the nix daemon stays reachable, so
+\fBnix run nixpkgs#\fIpackage\fR gives the agent any tool without installing
+it. File tools are refused outside the project, and a jail of \fB/\fR or of
+your whole home is refused. \fBreadOnly\fR wins over it. Enforced by ash; run
+claude-code or an ACP agent through a jail wrapper instead (see the usage guide).
+.TP
 .BR systemPrompt ", " systemPromptFile
 Extra instructions for this mode. A file is read again on every query.
 \fBsystemPromptMode\fR: \fBappend\fR (default) or \fBreplace\fR.
@@ -141,9 +151,9 @@ agents), or one the agent staged at your prompt. With \fBinteractive\fR and hist
 on, the mode opens again when it finishes and asks the agent to explain the
 result and suggest the next command.
 .PP
-A mode with \fBreadOnly\fR, \fBterminalOnly\fR or a system prompt only runs on a
-backend that enforces it (ash and claude-code enforce all three, pi system
-prompts only, opencode none).
+A mode with \fBreadOnly\fR, \fBterminalOnly\fR, \fBjail\fR or a system prompt only
+runs on a backend that enforces it (ash enforces all four, claude-code all but
+\fBjail\fR, pi system prompts only, opencode none).
 On any other backend the query is refused, never run unrestricted.
 .PP
 With history on and no system prompt of its own, a mode sends a short

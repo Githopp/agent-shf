@@ -74,7 +74,7 @@ Inside the shell:
 
 The ← picker, in an agent mode with the cursor at the start of the input:
   ←         f:direct  h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
-  ← ←       f:direct  h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw ⇄ r   read-only
+  ← ←       f:direct  h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j   read-only, jailed
   ← ← ←     f:direct  [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
   ← ← ← ←   [f:direct]  h:on  rw  ash (strata/swift) ↕ ● ❯   ↑↓  direct ⇄ interactive
   →  back to the right (past the model: back to typing)
