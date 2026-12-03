@@ -25,7 +25,7 @@ buildNpmPackage {
 
   # Computed from the standalone package-lock.json; nix/update-bridges.sh
   # rewrites it (nix build reports the expected hash on mismatch).
-  npmDepsHash = "sha256-hs6cjgd3peb/mYqXQs6DKuvCSjpGDUa9+R24I4y2nlg=";
+  npmDepsHash = "sha256-h9CAlGiPs4P09Ma6KAVuT8YCssvSeR5qL0bhwGMi5mg=";
 
   nodejs = nodejs_22;
 
