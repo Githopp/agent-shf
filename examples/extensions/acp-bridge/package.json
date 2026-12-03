@@ -1,0 +1,7 @@
+{
+  "name": "agent-sh-acp-bridge",
+  "version": "0.1.0",
+  "description": "ACP (Agent Client Protocol) agents as agent-sh backends: Mistral Vibe and any other ACP agent",
+  "type": "module",
+  "main": "index.ts"
+}

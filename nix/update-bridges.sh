@@ -49,7 +49,11 @@ sdk_packages() { # bridge dir -> SDK package names, one per line
 
 bridges=("$@")
 if [[ ${#bridges[@]} -eq 0 ]]; then
-  for f in "$repo"/nix/*-bridge.nix; do bridges+=("$(basename "$f" .nix)"); done
+  for f in "$repo"/nix/*-bridge.nix; do
+    b=$(basename "$f" .nix)
+    # A bridge without SDK packages (acp-bridge) has nothing to update.
+    if [[ -n "$(sdk_packages "$repo/examples/extensions/$b" 2>/dev/null)" ]]; then bridges+=("$b"); fi
+  done
 fi
 for b in "${bridges[@]}"; do
   [[ -f "$repo/nix/$b.nix" && -n "$(sdk_packages "$repo/examples/extensions/$b" 2>/dev/null)" ]] || {

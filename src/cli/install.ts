@@ -49,9 +49,12 @@ export function listBundled(): string[] {
   return out;
 }
 
+/** Backends a bridge of another name provides (ACP agents). */
+const BRIDGE_OF: Record<string, string> = { vibe: "acp-bridge" };
+
 /** Heuristic: a backend named "pi" is typically provided by an extension called "pi-bridge". */
 export function suggestBridgeFor(backend: string): string | null {
-  const candidate = `${backend}-bridge`;
+  const candidate = BRIDGE_OF[backend] ?? `${backend}-bridge`;
   return listBundled().includes(candidate) ? candidate : null;
 }
 

@@ -28,6 +28,17 @@ Releases before this file are recorded in the git tags and GitHub releases.
   and `followUp` set them for good; `--help`, the startup banner and the man
   page show the keys as arrow pictograms. Core handler
   `backend:capabilities` answers what any registered backend enforces.
+- acp-bridge (`examples/extensions/acp-bridge/`): agents that speak the
+  Agent Client Protocol as backends, Mistral Vibe (`vibe`, registered when
+  `vibe-acp` is on PATH) or any listed under `"acp": { "agents": … }`.
+  Streams answers, thinking and tool calls; models from the agent's session
+  (`models` or a `model` config option) in `/model` and the ← picker;
+  Ctrl-C sends `session/cancel`; a new session after `cd`; a crashing agent
+  is reported with its stderr and restarted on the next query. It enforces
+  no restrictions, so read-only, terminal-only and system-prompt modes are
+  refused on it. A hand-written JSON-RPC client with no npm dependencies;
+  flake package `acp-bridge`. `--backend vibe` without it suggests
+  `agent-sh install acp-bridge`.
 - `!command` in an agent prompt runs the command at the shell prompt, as in
   coding agents. With `f:interactive` (and history on), the mode opens again
   when it finishes and asks the agent to explain the result and suggest the

@@ -493,6 +493,7 @@ them:
 | claude-code | ✓ | ✓ | ✓ |
 | pi | — | — | ✓ |
 | opencode | — | — | — |
+| ACP agents (vibe) | — | — | — |
 
 On a backend that cannot enforce what a mode asks for, the query is
 **refused** with an error naming the gap, never run unrestricted. Pick a

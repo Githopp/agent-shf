@@ -139,7 +139,14 @@ The built-in agent (`ash`) is the default, but agent-sh can host a different cod
   agent-sh --backend opencode
   ```
 
-All three bridges receive agent-sh's per-query shell context (`<shell_events>`) and follow the PTY-tracked cwd, so the hosted agent sees what you ran and where you are. Switching at runtime with `/backend <name>` persists the choice across sessions automatically; the `--backend` flag above is per-session only.
+- **[acp-bridge](examples/extensions/acp-bridge/)** — runs any [ACP](https://agentclientprotocol.com) agent as a backend: [Mistral Vibe](https://github.com/mistralai/mistral-vibe) (`vibe-acp`, picked up from PATH) or others you list in settings. Uses the agent's own tools, models and login.
+
+  ```bash
+  agent-sh install acp-bridge
+  agent-sh --backend vibe
+  ```
+
+All bridges receive agent-sh's per-query shell context (`<shell_events>`) and follow the PTY-tracked cwd, so the hosted agent sees what you ran and where you are. Switching at runtime with `/backend <name>` persists the choice across sessions automatically; the `--backend` flag above is per-session only.
 
 **Caveat:** pi, claude-code, and opencode each manage their own tool surfaces, so agent-sh extensions that register tools (or skills, instructions, etc.) for the built-in `ash` agent generally won't be visible to a hosted backend. Frontend extensions (themes, content transforms, slash commands, the TUI renderer) keep working — only the agent-side capabilities differ. Use the bridges when you want that agent's toolset; stay on `ash` when you want agent-sh's extension ecosystem.
 
