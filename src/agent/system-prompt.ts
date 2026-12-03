@@ -55,8 +55,10 @@ const CODE_DIR = path.resolve(
   "../../",
 );
 
-/** File names to scan for project conventions (checked in order). */
-const CONVENTION_FILES = ["CLAUDE.md", "AGENT.md"];
+/** File names to scan for project conventions (checked in order; the first
+ *  one found in a directory is used). AGENTS.md is the name most coding
+ *  agents share (pi, codex, opencode). */
+const CONVENTION_FILES = ["CLAUDE.md", "AGENTS.md", "AGENT.md"];
 
 /**
  * Scan from `dir` upward for project convention files.

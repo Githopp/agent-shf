@@ -48,7 +48,7 @@ The system prompt is assembled once per `cwd` and cached (invalidated when the w
 3. **Static guide** — agent-sh's own code map (paths to `docs/`, `src/`, `examples/extensions/`), generic tool guidance, and the `<query_context>`/`<dynamic_context>` envelope contract
 4. **Global memory** — `~/.agent-sh/AGENTS.md`, if present
 5. **Global skills** — discovered global skills (cwd-stable)
-6. **Project conventions + skills** — `CLAUDE.md`/`AGENT.md` walked from cwd to root, plus discovered project skills (cwd-stable; see next section)
+6. **Project conventions + skills** — `CLAUDE.md`/`AGENTS.md`/`AGENT.md` walked from cwd to root, plus discovered project skills (cwd-stable; see next section)
 7. **Extension instructions** — blocks registered by extensions via `registerInstruction()` (e.g. per-extension usage hints)
 8. **Image support** — appended when the active model accepts image input
 
@@ -63,9 +63,9 @@ Extensions populate either via `ctx.agent.registerContextProducer(name, fn, { mo
 
 ## Project Conventions
 
-The agent automatically loads `CLAUDE.md` or `AGENT.md` files from your working directory hierarchy. These are included in the system prompt on every query, so the agent respects project-specific conventions without being told each time.
+The agent automatically loads `CLAUDE.md`, `AGENTS.md` or `AGENT.md` files from your working directory hierarchy. These are included in the system prompt on every query, so the agent respects project-specific conventions without being told each time.
 
-The agent scans from your current directory upward to the filesystem root. In each directory it checks for `CLAUDE.md` first, then `AGENT.md` as a fallback (only one per directory). Files are included root-first, so more specific project conventions appear last and take precedence.
+The agent scans from your current directory upward to the filesystem root. In each directory it checks for `CLAUDE.md` first, then `AGENTS.md` (the name pi, codex and opencode read), then `AGENT.md` (only one per directory). Files are included root-first, so more specific project conventions appear last and take precedence.
 
 ```
 ~/projects/myapp/src/        ← cwd
