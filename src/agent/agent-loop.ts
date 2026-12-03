@@ -83,6 +83,8 @@ const MAX_EMPTY_RETRIES = 2;
 /** Tools a jailed run hides: they act outside the project (child agents and
  *  workflows do not inherit the jail; the others type into the live shell). */
 const JAIL_ESCAPES = new Set(["spawn_agent", "run_workflow", "terminal_keys", "user_shell"]);
+/** A jailed call refused before it ran; the model gets the message as the result. */
+class JailRefusal extends Error {}
 
 export class AgentLoop implements AgentBackend {
   private abortController: AbortController | null = null;
@@ -1185,11 +1187,9 @@ export class AgentLoop implements AgentBackend {
         return { content, exitCode: 1, isError: true };
       }
 
+      // A jail refusal goes through the display events like a failed call,
+      // so you see what the jail stopped.
       const escape = this.jailEscape(tool, args);
-      if (escape) {
-        if (telemetry) this.bus.emit("agent:tool-call", { tool: name, args });
-        return { content: escape, exitCode: 1, isError: true };
-      }
 
       const display = tool.getDisplayInfo?.(args) ?? { kind: "execute" as const };
       let onChunk: ((chunk: string) => void) | undefined;
@@ -1224,6 +1224,7 @@ export class AgentLoop implements AgentBackend {
       }
       let result: Awaited<ReturnType<typeof tool.execute>>;
       try {
+        if (escape) throw new JailRefusal(escape);
         result = await raceAbort(() => {
           if (ctx.attribution !== false && tool.modifiesFiles && this.runState) {
             this.runState.result.mutatingToolExecuted = true;
@@ -1237,9 +1238,11 @@ export class AgentLoop implements AgentBackend {
         if (signal.aborted) {
           try { this.handlers.call("tool:cancel", { name, args, reason: "user-aborted" }); } catch {}
         }
-        if (!signal.aborted && this.runState?.options.throwToolErrors) throw err;
+        if (!signal.aborted && !(err instanceof JailRefusal) && this.runState?.options.throwToolErrors) throw err;
         const message = err instanceof Error ? err.message : String(err);
-        result = { content: message, exitCode: 1, isError: true };
+        result = err instanceof JailRefusal
+          ? { content: message, exitCode: 1, isError: true, display: { summary: "blocked by the jail" } }
+          : { content: message, exitCode: 1, isError: true };
       }
 
       if (tool.modifiesFiles && typeof args.path === "string" && !result.isError) {

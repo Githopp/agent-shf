@@ -129,13 +129,17 @@ function harness(cwd: string, calls: Array<{ name: string; args: Record<string, 
 test("a jailed run: file tools write inside the project only; escapes are hidden; the prompt says so", async () => {
   const root = tmp("jail-run-");
   try {
-    const { loop, requests, wrote } = harness(root, [
+    const { loop, bus, requests, wrote } = harness(root, [
       { name: "write", args: { path: "notes.txt" } },
       { name: "write", args: { path: "/etc/hosts" } },
       { name: "write", args: { path: "../elsewhere.txt" } },
       { name: "spawn_agent", args: {} },
     ]);
+    const shown: string[] = [];
+    bus.on("agent:tool-started", (e) => shown.push(`started ${e.locations?.[0]?.path ?? e.name}`));
+    bus.on("agent:tool-completed", (e) => shown.push(`completed ${e.exitCode}`));
     const result = await loop.run("fix it", { systemPrompt: "test", dynamicContext: "", jail: { root } });
+    assert.deepEqual(shown.slice(2, 4), ["started /etc/hosts", "completed 1"], "a refused write is shown as a failed call");
 
     const tools = (requests[0]!.tools as Array<{ function: { name: string } }>).map((t) => t.function.name);
     assert.ok(tools.includes("write") && tools.includes("read"));

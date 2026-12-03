@@ -123,6 +123,14 @@ export default function activate(ctx: ExtensionContext): void {
   let shellCwd = process.cwd();
   bus.on("shell:cwd-change", (e) => { shellCwd = e.cwd; });
 
+  /** A path as you would type it here: relative inside the shell's cwd, else with ~ for home. */
+  function shortPath(fp: string): string {
+    const home = process.env.HOME;
+    if (fp.startsWith(shellCwd + "/")) return fp.slice(shellCwd.length + 1);
+    if (home && fp.startsWith(home + "/")) return "~/" + fp.slice(home.length + 1);
+    return fp;
+  }
+
   /** Shorthand — get the current agent surface. */
   function out(): RenderSurface { return compositor.surface("agent"); }
 
@@ -734,10 +742,7 @@ export default function activate(ctx: ExtensionContext): void {
   function extractDetail(extra: { rawInput?: unknown; locations?: { path: string; line?: number | null }[] }): string {
     if (extra.locations && extra.locations.length > 0) {
       const loc = extra.locations[0]!;
-      const home = process.env.HOME;
-      let fp = loc.path;
-      if (fp.startsWith(shellCwd + "/")) fp = fp.slice(shellCwd.length + 1);
-      else if (home && fp.startsWith(home + "/")) fp = "~/" + fp.slice(home.length + 1);
+      const fp = shortPath(loc.path);
       return loc.line ? `${fp}:${loc.line}` : fp;
     }
     const raw = extra.rawInput as Record<string, unknown> | undefined;
@@ -748,13 +753,7 @@ export default function activate(ctx: ExtensionContext): void {
       return firstLine.length > 80 ? firstLine.slice(0, 77) + "…" : firstLine;
     }
     if (typeof raw.pattern === "string") return raw.pattern;
-    if (typeof raw.path === "string") {
-      const home = process.env.HOME;
-      let fp = raw.path as string;
-      if (fp.startsWith(shellCwd + "/")) fp = fp.slice(shellCwd.length + 1);
-      else if (home && fp.startsWith(home + "/")) fp = "~/" + fp.slice(home.length + 1);
-      return fp;
-    }
+    if (typeof raw.path === "string") return shortPath(raw.path);
     if (typeof raw.query === "string") return `"${raw.query}"`;
     return "";
   }
@@ -1027,7 +1026,7 @@ export default function activate(ctx: ExtensionContext): void {
     const stats = diff.isNewFile
       ? `${p.success}+${diff.added}${p.reset}`
       : `${p.success}+${diff.added}${p.reset} ${p.error}-${diff.removed}${p.reset}`;
-    return `${p.dim}${filePath}${p.reset}  ${stats}`;
+    return `${p.dim}${shortPath(filePath)}${p.reset}  ${stats}`;
   }
 
   function toggleThinkingDisplay(): void {
