@@ -66,6 +66,13 @@ export interface AgentModeConfig {
    * and the conversation; it can still stage a command at your prompt.
    */
   terminalOnly?: boolean;
+  /**
+   * Jailed mode: the agent may change files only in the project around your
+   * cwd (its git work tree, else the directory). Shell commands run in a
+   * bubblewrap jail (system read-only, network on, `nix run` available);
+   * file tools are refused outside the project. `readOnly` wins over it.
+   */
+  jail?: boolean;
   /** Extra system-prompt text for this mode's queries. */
   systemPrompt?: string;
   /** File holding system-prompt text (`~` expands), read again on every

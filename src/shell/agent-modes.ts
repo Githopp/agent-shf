@@ -42,6 +42,7 @@ export interface ResolvedAgentMode extends AgentModeConfig {
   indicator: string;
   readOnly: boolean;
   terminalOnly: boolean;
+  jail: boolean;
   history: boolean;
   followUp: "direct" | "interactive";
   /** The indicator came from settings, so toggling read-only keeps it. */
@@ -57,10 +58,16 @@ function defaultMode(trigger: string): ResolvedAgentMode {
     indicator: "●",
     readOnly: false,
     terminalOnly: false,
+    jail: false,
     history: true,
     followUp: "direct",
     indicatorSet: false,
   };
+}
+
+/** The prompt indicator for an access level: ● read-write, ◐ jailed, ○ read-only. */
+function accessIndicator(restricted: boolean, jail: boolean): string {
+  return restricted ? "○" : jail ? "◐" : "●";
 }
 
 function resolveOne(trigger: string, raw: AgentModeConfig | boolean): ResolvedAgentMode | null {
@@ -75,9 +82,10 @@ function resolveOne(trigger: string, raw: AgentModeConfig | boolean): ResolvedAg
     aliases: [],
     label: cfg.label ?? base.label,
     promptIcon: cfg.promptIcon ?? base.promptIcon,
-    indicator: cfg.indicator ?? (restricted ? "○" : base.indicator),
+    indicator: cfg.indicator ?? accessIndicator(restricted, cfg.jail === true),
     readOnly: cfg.readOnly === true,
     terminalOnly: cfg.terminalOnly === true,
+    jail: cfg.jail === true && !restricted,
     history: cfg.history !== false,
     followUp: cfg.followUp === "interactive" ? "interactive" : "direct",
     indicatorSet: typeof cfg.indicator === "string",
@@ -489,7 +497,7 @@ export function registerAgentModes(
 
     /** This mode's switches, changed with ← in the prompt: they hold for the
      *  rest of the session, settings stay untouched. */
-    const state = { readOnly: mode.readOnly, history: mode.history, followUp: mode.followUp };
+    const state = { readOnly: mode.readOnly, jail: mode.jail, history: mode.history, followUp: mode.followUp };
     /** The history switch of this mode's last query: turning it over starts
      *  a new conversation (a folder agent should not carry terminal chatter). */
     let sentHistory: boolean | null = null;
@@ -499,18 +507,22 @@ export function registerAgentModes(
     /** The backend this mode's next query goes to. */
     const targetBackend = (): string | undefined =>
       target()?.backend ?? activeBackend()?.name ?? undefined;
-    const canReadOnly = (): boolean => {
+    /** The target backend enforces `capability` (unknown: assume so). */
+    const canEnforce = (capability: "readOnly" | "jail"): boolean => {
       const name = targetBackend();
       if (!name || !call) return true;
       const caps = call("backend:capabilities", name) as BackendCapabilities | null | undefined;
-      return caps?.readOnly === true;
+      return caps?.[capability] === true;
     };
+    /** The access switch's restriction and whether the backend can hold it. */
+    const accessEnforced = (): boolean =>
+      state.readOnly ? canEnforce("readOnly") : state.jail ? canEnforce("jail") : true;
 
     const segmentText = (segment: Segment): string => {
       switch (segment) {
         case "f": return `f:${state.followUp}`;
         case "h": return state.history ? "h:on" : "h:off";
-        case "rw": return mode.terminalOnly ? "t" : state.readOnly ? "r" : "rw";
+        case "rw": return mode.terminalOnly ? "t" : state.readOnly ? "r" : state.jail ? "j" : "rw";
         default: return "";
       }
     };
@@ -523,11 +535,14 @@ export function registerAgentModes(
       const model = chosen?.model
         ? modelName(backend, chosen.model, chosen.provider)
         : modelName(backend, own?.model, own?.provider);
+      const refused = accessEnforced() ? "" : ` — ${backend ?? "this backend"} cannot enforce it, queries are refused`;
       const access = mode.terminalOnly
         ? "terminal only: no tools, answers from your terminal"
         : state.readOnly
-          ? `read-only${canReadOnly() ? "" : ` — ${backend ?? "this backend"} cannot enforce it, queries are refused`}`
-          : "read-write";
+          ? `read-only${refused}`
+          : state.jail
+            ? `jailed — files change only in this project${refused}`
+            : "read-write";
       const rows: Array<[string, string]> = [
         ["backend", `${backend ?? "none yet"}${chosen?.label ? ` (preset ${chosen.label})` : ""}`],
         ["model", model ?? "the backend's current model"],
@@ -577,10 +592,16 @@ export function registerAgentModes(
         cycle(delta) {
           switch (focus) {
             case "model": return main?.cycle(delta) ?? false;
-            case "rw":
+            case "rw": {
+              // rw → r → j (jailed) → rw; ↑ goes the other way.
               if (mode.terminalOnly) return false;
-              state.readOnly = !state.readOnly;
+              const levels = ["rw", "r", "j"] as const;
+              const now = state.readOnly ? 1 : state.jail ? 2 : 0;
+              const next = levels[(now + delta + levels.length) % levels.length];
+              state.readOnly = next === "r";
+              state.jail = next === "j";
               return true;
+            }
             case "h":
               state.history = !state.history;
               return true;
@@ -598,7 +619,7 @@ export function registerAgentModes(
           .map((segment) => ({
             text: segmentText(segment),
             focused: segment === focus,
-            ...(segment === "rw" && state.readOnly && !mode.terminalOnly && !canReadOnly() ? { muted: true } : {}),
+            ...(segment === "rw" && !mode.terminalOnly && !accessEnforced() ? { muted: true } : {}),
           })),
         focus(delta) {
           const list = order();
@@ -615,6 +636,7 @@ export function registerAgentModes(
       const active = activeBackend();
       const needs: string[] = [];
       if (state.readOnly) needs.push("read-only");
+      else if (state.jail && !mode.terminalOnly) needs.push("a jail");
       if (mode.terminalOnly) needs.push("terminal-only");
 
       let systemPrompt: { text: string; mode: "append" | "replace" } | undefined;
@@ -630,6 +652,7 @@ export function registerAgentModes(
         const caps = active.capabilities;
         const missing = needs.filter((need) =>
           (need === "read-only" && !caps.readOnly) ||
+          (need === "a jail" && !caps.jail) ||
           (need === "terminal-only" && !caps.terminalOnly) ||
           (need === "a system prompt" && !caps.systemPrompt));
         if (missing.length > 0) {
@@ -657,6 +680,7 @@ export function registerAgentModes(
           query,
           ...(state.readOnly ? { readOnly: true } : {}),
           ...(mode.terminalOnly ? { terminalOnly: true } : {}),
+          ...(state.jail && !state.readOnly && !mode.terminalOnly ? { jail: true } : {}),
           ...(systemPrompt ? { systemPrompt } : {}),
         });
       };
@@ -721,7 +745,7 @@ export function registerAgentModes(
     // settings chose an indicator for the mode.
     Object.defineProperty(config, "indicator", {
       enumerable: true,
-      get: () => mode.indicatorSet ? mode.indicator : (state.readOnly || mode.terminalOnly ? "○" : "●"),
+      get: () => mode.indicatorSet ? mode.indicator : accessIndicator(state.readOnly || mode.terminalOnly, state.jail),
     });
     config.picker = segmentPicker;
 

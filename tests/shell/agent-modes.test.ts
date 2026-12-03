@@ -492,6 +492,54 @@ test("rw ⇄ r switches read-only for the session; the indicator follows; Esc re
   assert.equal(agent!.indicator, "○", "Esc keeps read-only from before ←");
 });
 
+test("the access switch goes rw → r → j (jailed) → rw; ◐ marks the jail; the query asks for one", async () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS, caps: { ash: { ...FULL, jail: true } } });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  const picker = agent!.picker!()!;
+  picker.focus!(-1);
+  picker.cycle(1);
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[j]"]);
+  assert.equal(agent!.indicator, "◐");
+  assert.match(picker.card!(80).map(strip).join("\n"), /access\s+jailed — files change only in this project/);
+  agent!.onSubmit("fix the build", h.bus);
+  await flush();
+  assert.equal(h.submits.at(-1)!.jail, true);
+  assert.equal(h.submits.at(-1)!.readOnly, undefined);
+
+  const again = agent!.picker!()!;
+  again.focus!(-1);
+  again.cycle(1);
+  assert.deepEqual(segmentTexts(again), ["f:direct", "h:on", "[rw]"], "j wraps to rw");
+  again.cycle(-1);
+  assert.deepEqual(segmentTexts(again), ["f:direct", "h:on", "[j]"], "↑ goes back");
+});
+
+test("a jail on a backend that cannot hold one is marked and the query refused", async () => {
+  const h = withBackends({ active: "claude-code", models: MODEL_LISTS });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({ agentModes: { ">": { jail: true } } }), { presets: [], call: h.call });
+  assert.equal(agent!.indicator, "◐");
+  const picker = agent!.picker!()!;
+  picker.focus!(-1);
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[j]!"]);
+  picker.cancel();
+  agent!.onSubmit("q", h.bus);
+  await flush();
+  assert.equal(h.submits.length, 0);
+  assert.match(h.refusals.at(-1)!, /needs a jail/);
+});
+
+test("jail in settings: ◐ by default; readOnly and terminalOnly win over it", () => {
+  const [jailed, both, terminal] = resolveAgentModes({
+    agentModes: { ">": { jail: true }, "?": { jail: true, readOnly: true }, "#": { jail: true, terminalOnly: true } },
+  });
+  assert.equal(jailed!.jail, true);
+  assert.equal(jailed!.indicator, "◐");
+  assert.equal(both!.jail, false);
+  assert.equal(both!.indicator, "○");
+  assert.equal(terminal!.jail, false);
+});
+
 test("read-only on a backend that cannot enforce it is marked and the query refused", async () => {
   const h = withBackends({ active: "pi", models: MODEL_LISTS });
   const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });

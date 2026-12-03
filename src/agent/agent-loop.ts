@@ -29,6 +29,9 @@ import { createToolProtocol, type ToolProtocol, type PendingToolCall as Protocol
 import { discoverGlobalSkills, discoverProjectSkills } from "./skills.js";
 import type { FileReadCache } from "./tools/read-file.js";
 import { getReadOnlySandbox } from "./read-only-sandbox.js";
+import { insideJail, jailRoot, jailTooBroad } from "./jail.js";
+import { expandHome } from "./tools/expand-home.js";
+import * as fs from "node:fs";
 import { DEFAULT_REASONING_LEVELS, REASONING_LEVELS, effectiveReasoningLevel } from "../core/reasoning-levels.js";
 
 type PendingToolCall = ProtocolPendingToolCall;
@@ -77,6 +80,9 @@ export interface AgentLoopConfig {
 
 /** Re-sends of a request whose reply had neither text nor tool calls. */
 const MAX_EMPTY_RETRIES = 2;
+/** Tools a jailed run hides: they act outside the project (child agents and
+ *  workflows do not inherit the jail; the others type into the live shell). */
+const JAIL_ESCAPES = new Set(["spawn_agent", "run_workflow", "terminal_keys", "user_shell"]);
 
 export class AgentLoop implements AgentBackend {
   private abortController: AbortController | null = null;
@@ -229,10 +235,24 @@ export class AgentLoop implements AgentBackend {
     });
 
 
-    on("agent:submit", ({ query, images, readOnly, terminalOnly, systemPrompt }) => {
+    on("agent:submit", ({ query, images, readOnly, terminalOnly, jail, systemPrompt }) => {
+      // Read-only and terminal-only are stricter than a jail and win.
+      let jailed: { root: string } | undefined;
+      if (jail && !readOnly && !terminalOnly) {
+        const root = jailRoot((this.handlers.call("cwd") as string | undefined) || process.cwd());
+        const tooBroad = jailTooBroad(root);
+        if (tooBroad) {
+          this.bus.emit("agent:processing-start", {});
+          this.bus.emit("agent:error", { message: `Jail: ${tooBroad} (${root}). cd into a project first; nothing was sent.` });
+          this.bus.emit("agent:processing-done", {});
+          return;
+        }
+        jailed = { root };
+      }
       this.submitLegacy(query, images, {
         readOnly,
         terminalOnly,
+        ...(jailed ? { jail: jailed } : {}),
         ...(systemPrompt?.mode === "replace" ? { systemPrompt: systemPrompt.text } : {}),
         ...(systemPrompt?.mode === "append" ? { appendSystemPrompt: systemPrompt.text } : {}),
       }).catch(() => {});
@@ -465,11 +485,22 @@ export class AgentLoop implements AgentBackend {
     return this.runState?.options.terminalOnly === true;
   }
 
+  private jailRun(): { root: string } | undefined {
+    return this.runState?.options.jail;
+  }
+
   /** In a read-only run, mutating tools are hidden; shell tools are hidden too
    *  when no OS sandbox is available to enforce the restriction. A
-   *  terminal-only run keeps nothing but suggest_command. */
+   *  terminal-only run keeps nothing but suggest_command. A jailed run hides
+   *  the tools that would escape the jail, and file tools that name no path
+   *  (they cannot be checked against it). */
   private readOnlyBlocked(tool: ToolDefinition): boolean {
     if (this.terminalOnlyRun()) return tool.name !== "suggest_command";
+    if (this.jailRun()) {
+      if (JAIL_ESCAPES.has(tool.name) || tool.name === "pwsh") return true;
+      if (tool.name === "bash") return !getReadOnlySandbox();
+      return tool.modifiesFiles === true && !tool.getDisplayInfo;
+    }
     if (!this.readOnlyRun()) return false;
     // Child agents/workflows don't inherit this run's read-only policy yet, so
     // delegation tools would otherwise be a write escape hatch. terminal_keys
@@ -493,6 +524,51 @@ export class AgentLoop implements AgentBackend {
         : "When the user's goal requires a change, explain it and give them the exact command to run themselves.",
     ];
     return lines.join("\n");
+  }
+
+  /** Why this jailed call would change something outside the jail, or null.
+   *  File tools run in agent-sh's own process, so their paths are checked;
+   *  bash runs inside the bubblewrap jail itself. */
+  private jailEscape(tool: ToolDefinition, args: Record<string, unknown>): string | null {
+    const jail = this.jailRun();
+    if (!jail || !tool.modifiesFiles || tool.name === "bash") return null;
+    let named: string[] = [];
+    try {
+      named = (tool.getDisplayInfo?.(args)?.locations ?? [])
+        .map((location) => location.path)
+        .filter((p): p is string => typeof p === "string" && p.length > 0);
+    } catch { /* unreadable arguments: nothing named */ }
+    if (named.length === 0) return `Jail: ${tool.name} names no file, so it cannot be checked against ${jail.root}.`;
+    const cwd = (this.handlers.call("cwd") as string | undefined) || process.cwd();
+    const outside = named.find((p) => !insideJail(path.resolve(cwd, expandHome(p)), jail.root));
+    return outside
+      ? `Jail: ${outside} is outside ${jail.root}. This run can change files only there; ` +
+        "for a change elsewhere, explain it and use suggest_command so the user can run it."
+      : null;
+  }
+
+  private jailInstructions(root: string): string {
+    const nix = (process.env.PATH ?? "").split(path.delimiter).some((dir) => {
+      try {
+        fs.accessSync(path.join(dir, "nix"), fs.constants.X_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    return [
+      "# Jailed mode",
+      `You can change files only under ${root} (the project). Writes anywhere else are refused.`,
+      getReadOnlySandbox()
+        ? "Shell commands run in a sandbox: outside the project the filesystem is read-only, /tmp is private, the network works."
+        : "Shell commands are unavailable because no OS sandbox (bubblewrap) could be started.",
+      ...(nix && getReadOnlySandbox()
+        ? ["A program you need is not installed? Use it through nix without installing anything: " +
+          "`nix run nixpkgs#<package> -- <args>`, or `nix shell nixpkgs#<package> -c <command>`."]
+        : []),
+      "Delegating to other agents and typing into the user's shell are unavailable. For a change outside the project, " +
+        "explain it and call suggest_command so the user can run it.",
+    ].join("\n");
   }
 
   private terminalOnlyInstructions(): string {
@@ -615,7 +691,7 @@ export class AgentLoop implements AgentBackend {
   private async submitLegacy(
     query: string,
     images?: ImageContent[],
-    modeOptions: Pick<AgentRunOptions, "readOnly" | "terminalOnly" | "systemPrompt" | "appendSystemPrompt"> = {},
+    modeOptions: Pick<AgentRunOptions, "readOnly" | "terminalOnly" | "jail" | "systemPrompt" | "appendSystemPrompt"> = {},
   ): Promise<void> {
     const submission = ++this.legacySubmission;
     const previous = this.activeRun;
@@ -1100,10 +1176,19 @@ export class AgentLoop implements AgentBackend {
         const content = this.terminalOnlyRun()
           ? `Terminal-only mode: ${name} is unavailable; this run has no tools. ` +
             "Answer from the terminal history, and use suggest_command for a command the user should run."
-          : `Read-only mode: ${name} is unavailable because this run has no write access. ` +
-            "Inspect with read-only tools, and use suggest_command for changes the user should run.";
+          : this.jailRun()
+            ? `Jailed mode: ${name} is unavailable because it could act outside the project. ` +
+              "Use bash and the file tools inside the project, and suggest_command for anything else."
+            : `Read-only mode: ${name} is unavailable because this run has no write access. ` +
+              "Inspect with read-only tools, and use suggest_command for changes the user should run.";
         if (telemetry) this.bus.emit("agent:tool-call", { tool: name, args });
         return { content, exitCode: 1, isError: true };
+      }
+
+      const escape = this.jailEscape(tool, args);
+      if (escape) {
+        if (telemetry) this.bus.emit("agent:tool-call", { tool: name, args });
+        return { content: escape, exitCode: 1, isError: true };
       }
 
       const display = tool.getDisplayInfo?.(args) ?? { kind: "execute" as const };
@@ -1111,6 +1196,7 @@ export class AgentLoop implements AgentBackend {
       let toolCtx: ToolExecutionContext = {
         signal,
         ...(this.readOnlyRun() ? { readOnly: true } : {}),
+        ...(this.jailRun() ? { jail: this.jailRun() } : {}),
       };
       if (telemetry) {
         const label = tool.displayName ?? name;
@@ -1131,6 +1217,7 @@ export class AgentLoop implements AgentBackend {
           toolCtx = {
             signal,
             ...(this.readOnlyRun() ? { readOnly: true } : {}),
+            ...(this.jailRun() ? { jail: this.jailRun() } : {}),
             ui: createToolUI(this.bus, this.compositor.surface("agent")),
           };
         }
@@ -1350,7 +1437,9 @@ export class AgentLoop implements AgentBackend {
 
       const baseSystemPrompt = options.systemPrompt ?? (cachedSystemPrompt ?? (cachedSystemPrompt = this.handlers.call("system-prompt:build") as string));
       const modeSections = [
-        options.terminalOnly ? this.terminalOnlyInstructions() : options.readOnly ? this.readOnlyInstructions() : "",
+        options.terminalOnly ? this.terminalOnlyInstructions()
+          : options.readOnly ? this.readOnlyInstructions()
+          : options.jail ? this.jailInstructions(options.jail.root) : "",
         options.appendSystemPrompt?.trim() ?? "",
       ].filter(Boolean);
       const systemPrompt = modeSections.length > 0

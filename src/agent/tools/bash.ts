@@ -2,6 +2,7 @@ import { executeArgv, executeCommand, findBash, killSession } from "../../utils/
 import type { EventBus } from "../../core/event-bus.js";
 import type { ToolDefinition } from "../types.js";
 import { bubblewrapReadOnlyArgs, getReadOnlySandbox } from "../read-only-sandbox.js";
+import { bubblewrapJailArgs } from "../jail.js";
 
 export function createBashTool(opts: {
   getCwd: () => string;
@@ -70,19 +71,23 @@ export function createBashTool(opts: {
 
       const cwd = opts.getCwd();
       const readOnly = ctx?.readOnly === true;
-      const sandbox = readOnly ? getReadOnlySandbox() : null;
-      if (readOnly && !sandbox) {
+      const jail = readOnly ? undefined : ctx?.jail;
+      const sandbox = readOnly || jail ? getReadOnlySandbox() : null;
+      if ((readOnly || jail) && !sandbox) {
         return {
-          content: "Read-only mode: no OS read-only sandbox (bubblewrap) is available, so shell commands are disabled.",
+          content: `${readOnly ? "Read-only" : "Jailed"} mode: no OS sandbox (bubblewrap) is available, so shell commands are disabled.`,
           exitCode: 1,
           isError: true,
         };
       }
 
+      const shell = findBash() ?? "/bin/sh";
       const { session, done } = sandbox
         ? executeArgv({
             file: sandbox.file,
-            args: bubblewrapReadOnlyArgs(command, cwd, findBash() ?? "/bin/sh"),
+            args: jail
+              ? bubblewrapJailArgs(command, cwd, jail.root, shell)
+              : bubblewrapReadOnlyArgs(command, cwd, shell),
             cwd,
             env: opts.getEnv(),
             timeout,

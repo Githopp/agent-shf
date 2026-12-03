@@ -10,6 +10,8 @@ export interface BackendCapabilities {
   terminalOnly?: boolean;
   /** Honors `agent:submit` systemPrompt (append and replace). */
   systemPrompt?: boolean;
+  /** Honors `agent:submit` jail: files change only in the project, shell jailed. */
+  jail?: boolean;
 }
 
 export interface BackendRegistration {

@@ -42,6 +42,8 @@ declare module "../core/event-bus.js" {
       images?: ImageContent[];
       readOnly?: boolean;
       terminalOnly?: boolean;
+      /** Change files only in the project around the shell's cwd (backends with capabilities.jail). */
+      jail?: boolean;
       systemPrompt?: { text: string; mode: "append" | "replace" };
     };
     "agent:cancel-request": { silent?: boolean };

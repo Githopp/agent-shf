@@ -68,6 +68,10 @@ export interface AgentRunOptions {
   /** Terminal-only run: every tool except suggest_command is hidden and refused, so the
    *  answer comes from the shell events and conversation alone. */
   terminalOnly?: boolean;
+  /** Jailed run: files change only under `root`. Shell commands run in a bubblewrap jail
+   *  (read-only system, `root` writable), file tools are refused outside `root`, and tools
+   *  that would escape (delegation, the user's live shell) are hidden. */
+  jail?: { root: string };
   /** Text added to the end of the system prompt for this run (systemPrompt still replaces). */
   appendSystemPrompt?: string;
 }
