@@ -535,6 +535,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `historySize` | `500` | Max agent query history entries (persisted across sessions) |
 | `shellTruncateThreshold` | `20` | Shell output lines before spill-to-tempfile |
 | `shellHeadLines` / `shellTailLines` | `10` / `10` | Lines kept from start/end when output is spilled |
+| `shellHistoryWindow` | `10` | Your last commands (with output) that a fresh agent conversation starts with: the first query, the first after switching backend, or after a reset. Later queries get only what you ran since. `0` = none |
 | `autoCompactThreshold` | `0.5` | Fraction of the model's context window at which the auto-compact trigger fires. Stock there is no compaction strategy to answer it (`rolling-history` ships dormant) — see [Context Management](context-management.md) |
 | `historyMaxBytes` | `104857600` | (Dormant) max size of the rolling-history store before front-truncation — stock, `rolling-history` never activates |
 | `historyStartupEntries` | `100` | (Dormant) prior-session entries injected as a `[Prior session history]` preamble on launch — stock, `rolling-history` never activates |

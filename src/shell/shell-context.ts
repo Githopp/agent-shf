@@ -13,6 +13,9 @@ const CWD_DRIFT_NOTE = `\`<cwd>\` is the working directory your own tool calls r
 
 const PREFERENCES_NOTE = `Treat the user's commands as standing preferences: check them for recurring patterns and apply them proactively, without waiting to be asked.`;
 
+/** User commands a fresh conversation starts with when the setting is unusable. */
+const DEFAULT_HISTORY_WINDOW = 10;
+
 interface ShellExchange {
   id: number;
   timestamp: number;
@@ -38,7 +41,24 @@ export default function activate(ctx: ExtensionContext): void {
   let currentCwd = process.cwd();
   let agentShellActive = false;
   let nextUserExcluded = false;
+  /** Newest exchange id the agent's conversation has seen. */
   let lastSeq = 0;
+  /** The backend that received the last query context; another one (or a
+   *  reset) starts a conversation that has seen none of the earlier ones. */
+  let lastBackend: string | null | undefined;
+  let sessionFresh = true;
+  bus.on("agent:reset-session", () => { sessionFresh = true; });
+
+  /** A fresh conversation gets the last `shellHistoryWindow` user commands,
+   *  also ones an earlier conversation already saw, but no older ones. */
+  const rewindForFreshSession = (): void => {
+    const setting = Number(getSettings().shellHistoryWindow);
+    const window = Number.isFinite(setting) ? Math.max(0, Math.floor(setting)) : DEFAULT_HISTORY_WINDOW;
+    const user = exchanges.filter((ex) => ex.source === "user");
+    const recent = window > 0 ? user.slice(-window) : [];
+    const before = recent.length > 0 ? recent[0]!.id - 1 : (exchanges.at(-1)?.id ?? 0);
+    lastSeq = before;
+  };
 
   bus.on("shell:command-done", (e) => {
     const lines = e.output.split("\n");
@@ -91,6 +111,13 @@ export default function activate(ctx: ExtensionContext): void {
   // attaches `ctx.agent`, so the sugar isn't available yet.
   ctx.advise("query-context:build", (next) => {
     const base = next() as string;
+    const backend = (ctx.call("backend:active") as { name?: string } | null | undefined)?.name ?? null;
+    if (lastBackend !== undefined && backend !== lastBackend) sessionFresh = true;
+    lastBackend = backend;
+    if (sessionFresh) {
+      sessionFresh = false;
+      rewindForFreshSession();
+    }
     const fresh = exchanges.filter((ex) => ex.id > lastSeq && ex.source === "user");
     let shellEvents = "";
     if (fresh.length > 0) {

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createCore } from "../../src/core/index.js";
 import activateShellContext from "../../src/shell/shell-context.js";
+import { setSessionOverlay, clearSessionOverlay } from "../../src/core/settings.js";
 
 function setup(): { core: ReturnType<typeof createCore> } {
   const core = createCore({});
@@ -90,3 +91,72 @@ test("exclude-next flag is one-shot — the command after it IS injected", () =>
   assert.doesNotMatch(ctxText, /topsecret/);
   assert.match(ctxText, /public/);
 });
+
+// ── Fresh conversations (shellHistoryWindow) ──────────────────────
+
+function withWindow(window: number, fn: () => Promise<void> | void): () => Promise<void> {
+  return async () => {
+    setSessionOverlay({ shellHistoryWindow: window });
+    try { await fn(); } finally { clearSessionOverlay("shellHistoryWindow"); }
+  };
+}
+
+function run(core: ReturnType<typeof createCore>, ...commands: string[]): void {
+  for (const command of commands) {
+    core.bus.emit("shell:command-done", { command, output: `out of ${command}`, cwd: "/work", exitCode: 0 });
+  }
+}
+
+function withTwoBackends(core: ReturnType<typeof createCore>): (name: string) => Promise<unknown> {
+  for (const name of ["pi", "claude-code"]) {
+    core.bus.emit("agent:register-backend", { name, kill: () => {} });
+  }
+  return (name) => Promise.resolve(core.handlers.call("backend:activate", name, { persist: false }));
+}
+
+test("a backend switched to gets the recent commands the previous backend already saw", withWindow(10, async () => {
+  const { core } = setup();
+  const activate = withTwoBackends(core);
+  await activate("pi");
+  run(core, "make", "ls");
+  assert.match(captureQueryContext(core), /\$ make[\s\S]*\$ ls/);
+  assert.doesNotMatch(captureQueryContext(core), /<shell_events>/, "the same conversation gets nothing twice");
+
+  await activate("claude-code");
+  const switched = captureQueryContext(core);
+  assert.match(switched, /\$ make/, "claude-code's conversation never saw make");
+  assert.match(switched, /\$ ls/);
+
+  run(core, "git status");
+  const next = captureQueryContext(core);
+  assert.match(next, /\$ git status/);
+  assert.doesNotMatch(next, /\$ make/, "after that, only new commands");
+}));
+
+test("a fresh conversation starts with at most shellHistoryWindow commands", withWindow(2, () => {
+  const { core } = setup();
+  run(core, "one", "two", "three", "four");
+  const first = captureQueryContext(core);
+  assert.doesNotMatch(first, /\$ one|\$ two/);
+  assert.match(first, /\$ three[\s\S]*\$ four/);
+}));
+
+test("agent:reset-session gives the new conversation the recent commands again", withWindow(10, () => {
+  const { core } = setup();
+  run(core, "cargo build");
+  assert.match(captureQueryContext(core), /cargo build/);
+  core.bus.emit("agent:reset-session", {});
+  assert.match(captureQueryContext(core), /cargo build/);
+}));
+
+test("shellHistoryWindow 0: a fresh conversation starts with no earlier commands", withWindow(0, async () => {
+  const { core } = setup();
+  const activate = withTwoBackends(core);
+  await activate("pi");
+  run(core, "old");
+  assert.doesNotMatch(captureQueryContext(core), /\$ old/);
+  run(core, "new");
+  assert.match(captureQueryContext(core), /\$ new/, "commands since the last query still come");
+  await activate("claude-code");
+  assert.doesNotMatch(captureQueryContext(core), /<shell_events>/);
+}));

@@ -17,6 +17,9 @@ Releases before this file are recorded in the git tags and GitHub releases.
   model picker and the query box. Without a label, models of ash and pi are
   shown as `provider/id` (`ash (strata/swift-1.5)`), so two providers serving
   the same id can be told apart.
+- `shellHistoryWindow` setting (default 10): a fresh agent conversation (the
+  first query, the first after the active backend changed, or after a session
+  reset) starts with your last commands and their output.
 
 - `agentModes` in `settings.json`: extra agent activation characters (`'`,
   `"`, `?`, …), each with an optional `provider`/`model` selection and
@@ -72,6 +75,13 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Fixed
 
+- After the active backend changed (a mode pinned to another backend, then
+  `>` again), the new conversation never saw the commands you ran before:
+  each command was sent once, to whichever backend asked first. pi and ash
+  start a new conversation when they are switched back to, so they lost
+  them. Such a conversation now starts with the last `shellHistoryWindow`
+  commands. The very first query also gets only those, no longer every
+  command since agent-sh started.
 - pi-bridge: `/model` (and its completion) failed with "async handler in sync
   pipe" since pi 1.x lists models asynchronously; `/model` printed "Model:
   none" and `/model <id>` "Unknown model". The bridge now answers

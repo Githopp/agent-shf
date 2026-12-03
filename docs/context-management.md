@@ -54,6 +54,8 @@ The delta is sent **once per user query**, not per tool-use step inside the agen
 
 Prior-turn shell events remain visible in later turns because they're embedded in earlier user messages in the conversation history. They are not *re-sent* as fresh bytes — the provider's prefix cache amortizes them to O(1) per turn.
 
+A **fresh conversation** is different: it has none of those earlier user messages. Before the first query, the first query after the active backend changed (a mode pinned to another backend, `/backend`), and the first query after `agent:reset-session`, the cursor moves back so the query carries the last `shellHistoryWindow` user commands (default 10), including ones an earlier conversation already saw, and nothing older. A backend that resumes its own conversation (claude-code keeps its session id while another backend answers) may therefore see up to that many commands twice, with the same `#id`s.
+
 ## Handling long shell outputs
 
 A `find /` or a verbose build can produce megabytes of output. Storing that verbatim in context is wasteful: most of it is never referenced.
@@ -177,6 +179,7 @@ All settings live in `~/.agent-sh/settings.json`:
 | `shellTruncateThreshold` | 20 | Output lines that trigger spill-to-tempfile at capture |
 | `shellHeadLines` | 10 | Lines kept from the top when an output is spilled |
 | `shellTailLines` | 10 | Lines kept from the bottom when an output is spilled |
+| `shellHistoryWindow` | 10 | User commands a fresh conversation starts with (first query, after a backend switch or a reset); 0 = none |
 | `autoCompactThreshold` | 0.5 | Fraction of available context window that triggers auto-compact |
 
 The `rolling-history` extension reads its own settings, namespaced under `"rolling-history"`:

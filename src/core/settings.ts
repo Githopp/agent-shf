@@ -146,6 +146,10 @@ export interface Settings {
   shellHeadLines?: number;
   /** Lines kept from end of spilled shell output. */
   shellTailLines?: number;
+  /** User commands (with output) a fresh agent conversation starts with: the
+   *  first query, the first one after switching backend, or after a reset.
+   *  Later queries get only commands run since the previous one. 0 = none. */
+  shellHistoryWindow?: number;
 
   // ── History ──────────────────────────────────────────────
   /** Max history file size in bytes (default: 102400 = 100KB). */
@@ -263,6 +267,7 @@ const DEFAULTS: Required<Settings> = {
   shellTruncateThreshold: 20,
   shellHeadLines: 10,
   shellTailLines: 10,
+  shellHistoryWindow: 10,
   historyMaxBytes: 104857600, // 100MB — history is only accessed via search/expand, never loaded wholesale
   historyStartupEntries: 100,
   historyFilePath: undefined as unknown as string,
