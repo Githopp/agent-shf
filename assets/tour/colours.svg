@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="910" height="738" viewBox="0 0 910 738" role="img" aria-label="agent-sh · fish · ~/projects/webapp">
+<rect width="910" height="738" rx="10" fill="#0d1117" stroke="#30363d"/>
+<path d="M0 10a10 10 0 0 1 10-10h890a10 10 0 0 1 10 10v20h-910z" fill="#161b22"/>
+<line x1="0" y1="30" x2="910" y2="30" stroke="#30363d"/>
+<text x="455" y="20" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="12">agent-sh · fish · ~/projects/webapp</text>
+<g font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
+<text x="14.0" y="57" fill="#39c5cf" textLength="142.8" lengthAdjust="spacingAndGlyphs">~/projects/webapp</text>
+<text x="156.8" y="57" fill="#c9d1d9" textLength="58.8" lengthAdjust="spacingAndGlyphs"> ❯ git </text>
+<text x="215.6" y="57" fill="#39c5cf" textLength="33.6" lengthAdjust="spacingAndGlyphs">diff</text>
+<text x="14.0" y="75" fill="#c9d1d9" textLength="369.6" lengthAdjust="spacingAndGlyphs" font-weight="700">diff --git a/src/slugify.js b/src/slugify.js</text>
+<text x="14.0" y="93" fill="#c9d1d9" textLength="243.6" lengthAdjust="spacingAndGlyphs" font-weight="700">index 18c66f4..436be25 100644</text>
+<text x="14.0" y="111" fill="#c9d1d9" textLength="168.0" lengthAdjust="spacingAndGlyphs" font-weight="700">--- a/src/slugify.js</text>
+<text x="14.0" y="129" fill="#c9d1d9" textLength="168.0" lengthAdjust="spacingAndGlyphs" font-weight="700">+++ b/src/slugify.js</text>
+<text x="14.0" y="147" fill="#39c5cf" textLength="92.4" lengthAdjust="spacingAndGlyphs">@@ -1 +1 @@</text>
+<text x="14.0" y="165" fill="#ff7b72" textLength="688.8" lengthAdjust="spacingAndGlyphs">-export const slugify = (s) =&gt; s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-");</text>
+<text x="14.0" y="183" fill="#3fb950" textLength="873.6" lengthAdjust="spacingAndGlyphs">+export const slugify = (s) =&gt; s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");</text>
+<text x="14.0" y="219" fill="#bc8cff">╭</text>
+<text x="30.8" y="219" fill="#bc8cff" font-weight="700">#</text>
+<text x="47.6" y="219" fill="#bc8cff" textLength="638.4" lengthAdjust="spacingAndGlyphs">────────────────────────────────────────────────────────────────────────────</text>
+<text x="694.4" y="219" fill="#c9d1d9" textLength="33.6" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash/</text>
+<text x="728.0" y="219" fill="#c9d1d9" textLength="142.8" lengthAdjust="spacingAndGlyphs" font-weight="700">local/qwen3-coder</text>
+<text x="879.2" y="219" fill="#bc8cff">╮</text>
+<text x="14.0" y="237" fill="#bc8cff">│</text>
+<text x="30.8" y="237" fill="#bc8cff" textLength="218.4" lengthAdjust="spacingAndGlyphs">a commit message for this?</text>
+<text x="879.2" y="237" fill="#bc8cff">│</text>
+<text x="14.0" y="255" fill="#bc8cff" textLength="873.6" lengthAdjust="spacingAndGlyphs">╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
+<text x="30.8" y="273" fill="#bc8cff" textLength="848.4" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="14.0" y="291" fill="#c9d1d9" textLength="873.6" lengthAdjust="spacingAndGlyphs">  From the diff above:                                                                                  </text>
+<text x="14.0" y="327" fill="#c9d1d9" textLength="873.6" lengthAdjust="spacingAndGlyphs">      slugify: strip dashes at the start and end                                                        </text>
+<text x="30.8" y="363" fill="#8abeb7" textLength="184.8" lengthAdjust="spacingAndGlyphs">.replace(/^-|-$/g, "")</text>
+<text x="215.6" y="363" fill="#c9d1d9" textLength="361.2" lengthAdjust="spacingAndGlyphs"> drops the dash that a leading or trailing </text>
+<text x="576.8" y="363" fill="#8abeb7">!</text>
+<text x="585.2" y="363" fill="#c9d1d9" textLength="302.4" lengthAdjust="spacingAndGlyphs"> left behind.                       </text>
+<text x="30.8" y="399" fill="#c9d1d9" textLength="268.8" lengthAdjust="spacingAndGlyphs" opacity="0.6">⬆ 1840  ⬇ 96  ctx: 1.8k/60k (3%)</text>
+<text x="30.8" y="417" fill="#bc8cff" textLength="848.4" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="14.0" y="471" fill="#56d4dd">╭</text>
+<text x="30.8" y="471" fill="#56d4dd" font-weight="700">?</text>
+<text x="47.6" y="471" fill="#56d4dd" textLength="638.4" lengthAdjust="spacingAndGlyphs">────────────────────────────────────────────────────────────────────────────</text>
+<text x="694.4" y="471" fill="#c9d1d9" textLength="33.6" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash/</text>
+<text x="728.0" y="471" fill="#c9d1d9" textLength="142.8" lengthAdjust="spacingAndGlyphs" font-weight="700">local/qwen3-coder</text>
+<text x="879.2" y="471" fill="#56d4dd">╮</text>
+<text x="14.0" y="489" fill="#56d4dd">│</text>
+<text x="30.8" y="489" fill="#56d4dd" textLength="260.4" lengthAdjust="spacingAndGlyphs">how do I commit just this file?</text>
+<text x="879.2" y="489" fill="#56d4dd">│</text>
+<text x="14.0" y="507" fill="#56d4dd" textLength="873.6" lengthAdjust="spacingAndGlyphs">╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
+<text x="30.8" y="525" fill="#56d4dd" textLength="848.4" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="14.0" y="543" fill="#c9d1d9" textLength="873.6" lengthAdjust="spacingAndGlyphs">  Name the file and only it is committed, whatever else is staged:                                      </text>
+<text x="30.8" y="579" fill="#d29922">⏎</text>
+<text x="47.6" y="579" fill="#c9d1d9" textLength="504.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">git commit -m "slugify: strip dashes at the start and end...</text>
+<text x="560.0" y="579" fill="#3fb950">✓</text>
+<text x="14.0" y="615" fill="#c9d1d9" textLength="873.6" lengthAdjust="spacingAndGlyphs">  Staged at your prompt.                                                                                </text>
+<text x="30.8" y="651" fill="#c9d1d9" textLength="268.8" lengthAdjust="spacingAndGlyphs" opacity="0.6">⬆ 1840  ⬇ 96  ctx: 1.8k/60k (3%)</text>
+<text x="30.8" y="669" fill="#56d4dd" textLength="848.4" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="14.0" y="723" fill="#39c5cf" textLength="142.8" lengthAdjust="spacingAndGlyphs">~/projects/webapp</text>
+<text x="156.8" y="723" fill="#c9d1d9" textLength="58.8" lengthAdjust="spacingAndGlyphs"> ❯ git </text>
+<text x="215.6" y="723" fill="#39c5cf" textLength="50.4" lengthAdjust="spacingAndGlyphs">commit</text>
+<text x="274.4" y="723" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs">-m</text>
+<text x="299.6" y="723" fill="#d29922" textLength="369.6" lengthAdjust="spacingAndGlyphs">"slugify: strip dashes at the start and end"</text>
+<text x="677.6" y="723" fill="#39c5cf" textLength="117.6" lengthAdjust="spacingAndGlyphs" text-decoration="underline">src/slugify.js</text>
+</g>
+</svg>

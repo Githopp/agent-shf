@@ -116,7 +116,7 @@ async function session(model, { settings = {}, cols = 96, rows = 34 } = {}) {
   const term = new Terminal({ cols, rows, allowProposedApi: true, scrollback: 0 });
   const p = pty.spawn(process.execPath,
     ["--import", "tsx", "src/cli/index.ts", "--shell", FISH, "--backend", "ash"],
-    { cols, rows, cwd: repo, env: { ...env, HOME: root, LANG: "C.UTF-8", LC_ALL: "C.UTF-8", LANGUAGE: "en", npm_config_update_notifier: "false", TERM: "xterm-256color", COLORTERM: "truecolor", XDG_CONFIG_HOME: config, AGENT_SH_HOME: home, AGENT_SH_NO_AUTO_UPDATE: "1" } });
+    { cols, rows, cwd: repo, env: { ...env, HOME: root, LANG: "C.UTF-8", LC_ALL: "C.UTF-8", LANGUAGE: "en", npm_config_update_notifier: "false", GIT_PAGER: "cat", TERM: "xterm-256color", COLORTERM: "truecolor", XDG_CONFIG_HOME: config, AGENT_SH_HOME: home, AGENT_SH_NO_AUTO_UPDATE: "1" } });
   let last = Date.now();
   p.onData((d) => { last = Date.now(); term.write(d); });
   term.onData((d) => p.write(d));
@@ -246,16 +246,16 @@ function save(name, svg) {
 
 // ── Scenes ─────────────────────────────────────────────────────────
 
-/** Rows of { keys, runs, caption } as lines: the keys on the left, the
- *  captured prompt line, a caption on the right. */
+/** Rows of { keys, runs, caption, keyFg? } as lines: the keys on the left
+ *  (in keyFg, else yellow), the captured prompt line, a caption on the right. */
 function annotated(rows) {
   const keyCols = Math.max(...rows.map((r) => [...r.keys].length)) + 3;
   const used = (runs) => runs.filter((r) => r.text.trim() || r.style.bg).reduce((end, r) => Math.max(end, r.x + r.cols), 0);
   const captionAt = keyCols + Math.max(...rows.map((r) => used(r.runs))) + 4;
   const muted = { fg: THEME.ansi[8], bg: null, bold: false, dim: false, italic: false, underline: false };
   const keys = { ...muted, fg: THEME.ansi[3], bold: true };
-  const lines = rows.map(({ keys: k, runs, caption }) => [
-    { style: keys, text: k, x: 1, cols: [...k].length, narrow: false },
+  const lines = rows.map(({ keys: k, runs, caption, keyFg }) => [
+    { style: keyFg ? { ...keys, fg: keyFg } : keys, text: k, x: 1, cols: [...k].length, narrow: false },
     ...runs.map((r) => ({ ...r, x: r.x + keyCols })),
     ...(caption ? [{ style: muted, text: caption, x: captionAt, cols: [...caption].length, narrow: false }] : []),
   ]);
@@ -377,6 +377,59 @@ const scenes = {
     await s.close();
     if (escaped) throw new Error("the jail let ~/.npmrc be written");
   },
+
+  async keys(model) {
+    const s = await opened(model, { settings: { agentModes: MORE_KEYS } });
+    const rows = [];
+    for (const [key, query, fg, caption] of [
+      [">", "fix the failing test", THEME.ansi[3], "the agent: reads, writes, runs"],
+      ["?", "what does tar -xzf do", THEME.ansi[14], "read-only: explains, stages commands"],
+      ["#", "what did I just run", THEME.ansi[5], "no tools: answers from your terminal"],
+    ]) {
+      await s.type(key);
+      await s.settle(400);
+      await s.type(query);
+      await s.settle(300);
+      rows.push({ keys: key, keyFg: fg, runs: s.cursorLine(), caption });
+      await s.key(ESC);
+      await s.settle(400);
+    }
+    const { lines, cols } = annotated(rows);
+    save("keys", svgWindow(lines, "each key, its own colour", cols));
+    await s.close();
+  },
+
+  async colours(model) {
+    const message = "slugify: strip dashes at the start and end";
+    model.script([
+      { content: `From the diff above:\n\n    ${message}\n\n\`.replace(/^-|-$/g, "")\` drops the dash that a leading or trailing \`!\` left behind.` },
+      call("suggest_command", { command: `git commit -m "${message}" src/slugify.js` },
+        "Name the file and only it is committed, whatever else is staged:"),
+      { content: "Staged at your prompt." },
+    ]);
+    const s = await opened(model, { settings: { agentModes: MORE_KEYS }, cols: 104, rows: 44 });
+    const file = path.join(s.project, "src", "slugify.js");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(`"-");`, `"-").replace(/^-|-$/g, "");`));
+    await clear(s);
+    await s.type("git diff\r");
+    await s.settle();
+    for (const [key, query] of [["#", "a commit message for this?"], ["?", "how do I commit just this file?"]]) {
+      await s.type(key);
+      await s.settle(400);
+      await s.type(query);
+      await s.key("\r");
+      await s.settle(1500);
+      if (key === "#") { await s.key(ESC); await s.settle(400); }
+    }
+    shot("colours", s);
+    await s.close();
+  },
+};
+
+/** Two more keys, as a settings.json might add them. */
+const MORE_KEYS = {
+  "?": { label: "explain", readOnly: true },
+  "#": { label: "terminal", terminalOnly: true },
 };
 
 const wanted = process.argv.slice(2);
