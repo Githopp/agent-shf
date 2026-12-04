@@ -7,14 +7,14 @@
 <text x="22.4" y="57" fill="#d29922" font-weight="700">&gt;</text>
 <text x="47.6" y="57" fill="#c9d1d9" textLength="193.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash (local/qwen3-coder)</text>
 <text x="249.2" y="57" fill="#3fb950">●</text>
-<text x="266.0" y="57" fill="#d29922" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
-<text x="282.8" y="57" fill="#d29922" textLength="168.0" lengthAdjust="spacingAndGlyphs">fix the failing test</text>
+<text x="266.0" y="57" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
+<text x="282.8" y="57" fill="#39c5cf" textLength="168.0" lengthAdjust="spacingAndGlyphs">fix the failing test</text>
 <text x="492.8" y="57" fill="#6e7681">the agent: reads, writes, runs</text>
 <text x="22.4" y="75" fill="#56d4dd" font-weight="700">?</text>
 <text x="47.6" y="75" fill="#c9d1d9" textLength="193.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash (local/qwen3-coder)</text>
 <text x="249.2" y="75" fill="#3fb950">○</text>
-<text x="266.0" y="75" fill="#56d4dd" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">? </text>
-<text x="282.8" y="75" fill="#56d4dd" textLength="176.4" lengthAdjust="spacingAndGlyphs">what does tar -xzf do</text>
+<text x="266.0" y="75" fill="#d29922" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">? </text>
+<text x="282.8" y="75" fill="#d29922" textLength="176.4" lengthAdjust="spacingAndGlyphs">what does tar -xzf do</text>
 <text x="492.8" y="75" fill="#6e7681">read-only: explains, stages commands</text>
 <text x="22.4" y="93" fill="#bc8cff" font-weight="700">#</text>
 <text x="47.6" y="93" fill="#c9d1d9" textLength="193.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash (local/qwen3-coder)</text>

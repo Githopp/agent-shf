@@ -7,7 +7,7 @@
 <text x="22.4" y="57" fill="#d29922" font-weight="700">&gt;</text>
 <text x="98.0" y="57" fill="#c9d1d9" textLength="193.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash (local/qwen3-coder)</text>
 <text x="299.6" y="57" fill="#3fb950">●</text>
-<text x="316.4" y="57" fill="#d29922" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
+<text x="316.4" y="57" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
 <text x="551.6" y="57" fill="#6e7681">the agent prompt: backend (model), access</text>
 <text x="22.4" y="75" fill="#d29922" font-weight="700">←</text>
 <text x="98.0" y="75" fill="#c9d1d9" textLength="67.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">f:direct</text>
@@ -17,7 +17,7 @@
 <text x="266.0" y="75" fill="#0d1117" textLength="193.2" lengthAdjust="spacingAndGlyphs">ash (local/qwen3-coder)</text>
 <text x="459.2" y="75" fill="#c9d1d9" textLength="16.8" lengthAdjust="spacingAndGlyphs" opacity="0.6"> ↕</text>
 <text x="484.4" y="75" fill="#3fb950">●</text>
-<text x="501.2" y="75" fill="#d29922" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
+<text x="501.2" y="75" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
 <text x="551.6" y="75" fill="#6e7681">↑↓ picks the model</text>
 <text x="22.4" y="93" fill="#d29922" font-weight="700">← ←</text>
 <text x="98.0" y="93" fill="#c9d1d9" textLength="67.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">f:direct</text>
@@ -26,7 +26,7 @@
 <text x="232.4" y="93" fill="#0d1117" textLength="16.8" lengthAdjust="spacingAndGlyphs">rw</text>
 <text x="266.0" y="93" fill="#c9d1d9" textLength="210.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash (local/qwen3-coder) ↕</text>
 <text x="484.4" y="93" fill="#3fb950">●</text>
-<text x="501.2" y="93" fill="#d29922" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
+<text x="501.2" y="93" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
 <text x="551.6" y="93" fill="#6e7681">↑↓ access: rw read-write …</text>
 <text x="22.4" y="111" fill="#d29922" font-weight="700">    ↓</text>
 <text x="98.0" y="111" fill="#c9d1d9" textLength="67.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">f:direct</text>
@@ -35,7 +35,7 @@
 <text x="232.4" y="111" fill="#0d1117">r</text>
 <text x="257.6" y="111" fill="#c9d1d9" textLength="210.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash (local/qwen3-coder) ↕</text>
 <text x="476.0" y="111" fill="#3fb950">○</text>
-<text x="492.8" y="111" fill="#d29922" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
+<text x="492.8" y="111" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
 <text x="551.6" y="111" fill="#6e7681">… r read-only …</text>
 <text x="22.4" y="129" fill="#d29922" font-weight="700">    ↓</text>
 <text x="98.0" y="129" fill="#c9d1d9" textLength="67.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">f:direct</text>
@@ -44,7 +44,7 @@
 <text x="232.4" y="129" fill="#0d1117">j</text>
 <text x="257.6" y="129" fill="#c9d1d9" textLength="210.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash (local/qwen3-coder) ↕</text>
 <text x="476.0" y="129" fill="#3fb950">◐</text>
-<text x="492.8" y="129" fill="#d29922" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
+<text x="492.8" y="129" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
 <text x="551.6" y="129" fill="#6e7681">… j jailed in this project</text>
 <text x="22.4" y="147" fill="#d29922" font-weight="700">← ← ←</text>
 <text x="98.0" y="147" fill="#c9d1d9" textLength="67.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">f:direct</text>
@@ -53,7 +53,7 @@
 <text x="232.4" y="147" fill="#c9d1d9" textLength="16.8" lengthAdjust="spacingAndGlyphs" opacity="0.6">rw</text>
 <text x="266.0" y="147" fill="#c9d1d9" textLength="210.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash (local/qwen3-coder) ↕</text>
 <text x="484.4" y="147" fill="#3fb950">●</text>
-<text x="501.2" y="147" fill="#d29922" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
+<text x="501.2" y="147" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
 <text x="551.6" y="147" fill="#6e7681">↑↓ terminal history on / off</text>
 <text x="22.4" y="165" fill="#d29922" font-weight="700">← ← ← ←</text>
 <rect x="98.0" y="151" width="67.2" height="18" fill="#c9d1d9"/>
@@ -62,7 +62,7 @@
 <text x="232.4" y="165" fill="#c9d1d9" textLength="16.8" lengthAdjust="spacingAndGlyphs" opacity="0.6">rw</text>
 <text x="266.0" y="165" fill="#c9d1d9" textLength="210.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash (local/qwen3-coder) ↕</text>
 <text x="484.4" y="165" fill="#3fb950">●</text>
-<text x="501.2" y="165" fill="#d29922" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
+<text x="501.2" y="165" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
 <text x="551.6" y="165" fill="#6e7681">↑↓ follow-up: direct / interactive</text>
 </g>
 </svg>

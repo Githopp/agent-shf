@@ -9,7 +9,7 @@
 <text x="30.8" y="111" fill="#6e7681" textLength="67.2" lengthAdjust="spacingAndGlyphs">Backend:</text>
 <text x="106.4" y="111" fill="#c9d1d9" textLength="25.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash</text>
 <text x="30.8" y="147" fill="#6e7681" textLength="42.0" lengthAdjust="spacingAndGlyphs">Type </text>
-<text x="72.8" y="147" fill="#d29922">&gt;</text>
+<text x="72.8" y="147" fill="#39c5cf">&gt;</text>
 <text x="81.2" y="147" fill="#6e7681" textLength="109.2" lengthAdjust="spacingAndGlyphs"> to ask AI · </text>
 <text x="190.4" y="147" fill="#d29922" textLength="50.4" lengthAdjust="spacingAndGlyphs">&gt;/help</text>
 <text x="240.8" y="147" fill="#6e7681" textLength="134.4" lengthAdjust="spacingAndGlyphs"> for commands · </text>
@@ -31,9 +31,9 @@
 <text x="224.0" y="183" fill="#3fb950" textLength="16.8" lengthAdjust="spacingAndGlyphs">- </text>
 <text x="240.8" y="183" fill="#58a6ff" textLength="16.8" lengthAdjust="spacingAndGlyphs">+ </text>
 <text x="257.6" y="183" fill="#ff7b72" textLength="16.8" lengthAdjust="spacingAndGlyphs">, </text>
-<text x="274.4" y="183" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs">' </text>
+<text x="274.4" y="183" fill="#e3b341" textLength="16.8" lengthAdjust="spacingAndGlyphs">' </text>
 <text x="291.2" y="183" fill="#d2a8ff" textLength="16.8" lengthAdjust="spacingAndGlyphs">" </text>
-<text x="308.0" y="183" fill="#56d4dd" textLength="16.8" lengthAdjust="spacingAndGlyphs">? </text>
+<text x="308.0" y="183" fill="#d29922" textLength="16.8" lengthAdjust="spacingAndGlyphs">? </text>
 <text x="324.8" y="183" fill="#56d364" textLength="16.8" lengthAdjust="spacingAndGlyphs">= </text>
 <text x="341.6" y="183" fill="#79c0ff">@</text>
 <text x="350.0" y="183" fill="#6e7681" textLength="352.8" lengthAdjust="spacingAndGlyphs"> (agentModes in ~/.agent-sh/settings.json)</text>

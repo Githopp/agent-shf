@@ -6,7 +6,7 @@
 <g font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
 <text x="14.0" y="57" fill="#c9d1d9" opacity="0.6">╭</text>
 <text x="22.4" y="57" fill="#c9d1d9" textLength="67.2" lengthAdjust="spacingAndGlyphs">  agent </text>
-<text x="89.6" y="57" fill="#d29922" font-weight="700">❯</text>
+<text x="89.6" y="57" fill="#39c5cf" font-weight="700">❯</text>
 <text x="114.8" y="57" fill="#c9d1d9" textLength="411.6" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────</text>
 <text x="526.4" y="57" fill="#c9d1d9" textLength="151.2" lengthAdjust="spacingAndGlyphs">  ← ↑↓ to change  </text>
 <text x="677.6" y="57" fill="#c9d1d9" opacity="0.6">╮</text>
@@ -49,6 +49,6 @@
 <text x="14.0" y="255" fill="#c9d1d9" textLength="672.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">╰──────────────────────────────────────────────────────────────────────────────╯</text>
 <text x="14.0" y="273" fill="#c9d1d9" textLength="193.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash (local/qwen3-coder)</text>
 <text x="215.6" y="273" fill="#3fb950">●</text>
-<text x="232.4" y="273" fill="#d29922" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
+<text x="232.4" y="273" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
 </g>
 </svg>

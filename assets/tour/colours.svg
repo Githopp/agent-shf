@@ -33,24 +33,24 @@
 <text x="585.2" y="363" fill="#c9d1d9" textLength="302.4" lengthAdjust="spacingAndGlyphs"> left behind.                       </text>
 <text x="30.8" y="399" fill="#c9d1d9" textLength="268.8" lengthAdjust="spacingAndGlyphs" opacity="0.6">⬆ 1840  ⬇ 96  ctx: 1.8k/60k (3%)</text>
 <text x="30.8" y="417" fill="#bc8cff" textLength="848.4" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────────────</text>
-<text x="14.0" y="471" fill="#56d4dd">╭</text>
-<text x="30.8" y="471" fill="#56d4dd" font-weight="700">?</text>
-<text x="47.6" y="471" fill="#56d4dd" textLength="638.4" lengthAdjust="spacingAndGlyphs">────────────────────────────────────────────────────────────────────────────</text>
+<text x="14.0" y="471" fill="#d29922">╭</text>
+<text x="30.8" y="471" fill="#d29922" font-weight="700">?</text>
+<text x="47.6" y="471" fill="#d29922" textLength="638.4" lengthAdjust="spacingAndGlyphs">────────────────────────────────────────────────────────────────────────────</text>
 <text x="694.4" y="471" fill="#c9d1d9" textLength="33.6" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash/</text>
 <text x="728.0" y="471" fill="#c9d1d9" textLength="142.8" lengthAdjust="spacingAndGlyphs" font-weight="700">local/qwen3-coder</text>
-<text x="879.2" y="471" fill="#56d4dd">╮</text>
-<text x="14.0" y="489" fill="#56d4dd">│</text>
-<text x="30.8" y="489" fill="#56d4dd" textLength="260.4" lengthAdjust="spacingAndGlyphs">how do I commit just this file?</text>
-<text x="879.2" y="489" fill="#56d4dd">│</text>
-<text x="14.0" y="507" fill="#56d4dd" textLength="873.6" lengthAdjust="spacingAndGlyphs">╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
-<text x="30.8" y="525" fill="#56d4dd" textLength="848.4" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="879.2" y="471" fill="#d29922">╮</text>
+<text x="14.0" y="489" fill="#d29922">│</text>
+<text x="30.8" y="489" fill="#d29922" textLength="260.4" lengthAdjust="spacingAndGlyphs">how do I commit just this file?</text>
+<text x="879.2" y="489" fill="#d29922">│</text>
+<text x="14.0" y="507" fill="#d29922" textLength="873.6" lengthAdjust="spacingAndGlyphs">╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
+<text x="30.8" y="525" fill="#d29922" textLength="848.4" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────────────</text>
 <text x="14.0" y="543" fill="#c9d1d9" textLength="873.6" lengthAdjust="spacingAndGlyphs">  Name the file and only it is committed, whatever else is staged:                                      </text>
 <text x="30.8" y="579" fill="#d29922">⏎</text>
 <text x="47.6" y="579" fill="#c9d1d9" textLength="504.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">git commit -m "slugify: strip dashes at the start and end...</text>
 <text x="560.0" y="579" fill="#3fb950">✓</text>
 <text x="14.0" y="615" fill="#c9d1d9" textLength="873.6" lengthAdjust="spacingAndGlyphs">  Staged at your prompt.                                                                                </text>
 <text x="30.8" y="651" fill="#c9d1d9" textLength="268.8" lengthAdjust="spacingAndGlyphs" opacity="0.6">⬆ 1840  ⬇ 96  ctx: 1.8k/60k (3%)</text>
-<text x="30.8" y="669" fill="#56d4dd" textLength="848.4" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="30.8" y="669" fill="#d29922" textLength="848.4" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────────────</text>
 <text x="14.0" y="723" fill="#39c5cf" textLength="142.8" lengthAdjust="spacingAndGlyphs">~/projects/webapp</text>
 <text x="156.8" y="723" fill="#c9d1d9" textLength="58.8" lengthAdjust="spacingAndGlyphs"> ❯ git </text>
 <text x="215.6" y="723" fill="#39c5cf" textLength="50.4" lengthAdjust="spacingAndGlyphs">commit</text>

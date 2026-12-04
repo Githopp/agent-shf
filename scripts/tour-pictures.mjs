@@ -276,6 +276,27 @@ const opened = async (model, options) => {
 };
 const clear = async (s) => { await s.type("clear\r"); await s.settle(600); };
 
+/** git push fails; asked why, the agent explains and stages the fix. */
+async function askWhy(model, name, settings = {}) {
+  model.script([
+    call("suggest_command", { command: "git remote add origin git@github.com:you/webapp.git" },
+      "`git push` has nowhere to go: this repository has no remote yet, so Git does not know " +
+      "where `main` should be pushed.\n\nAdd one; then `git push -u origin main` makes it the default for later pushes."),
+    { content: "Staged at your prompt: check the URL, then press Enter." },
+  ]);
+  const s = await opened(model, { settings });
+  await clear(s);
+  await s.type("git push\r");
+  await s.settle();
+  await s.type(">");
+  await s.settle(400);
+  await s.type("why did that fail?");
+  await s.key("\r");
+  await s.settle(1500);
+  shot(name, s);
+  await s.close();
+}
+
 const scenes = {
   async start(model) {
     const s = await opened(model);
@@ -283,25 +304,10 @@ const scenes = {
     await s.close();
   },
 
-  async ask(model) {
-    model.script([
-      call("suggest_command", { command: "git remote add origin git@github.com:you/webapp.git" },
-        "`git push` has nowhere to go: this repository has no remote yet, so Git does not know " +
-        "where `main` should be pushed.\n\nAdd one; then `git push -u origin main` makes it the default for later pushes."),
-      { content: "Staged at your prompt: check the URL, then press Enter." },
-    ]);
-    const s = await opened(model);
-    await clear(s);
-    await s.type("git push\r");
-    await s.settle();
-    await s.type(">");
-    await s.settle(400);
-    await s.type("why did that fail?");
-    await s.key("\r");
-    await s.settle(1500);
-    shot("ask", s);
-    await s.close();
-  },
+  ask: (model) => askWhy(model, "ask"),
+
+  /** The same question in the vibe theme (/theme). */
+  vibe: (model) => askWhy(model, "vibe", { theme: "vibe" }),
 
   async picker(model) {
     const s = await opened(model);

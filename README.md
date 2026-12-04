@@ -94,11 +94,15 @@ Linux with bubblewrap; see [Jailed mode](docs/usage.md#jailed-mode-nix-tools-in-
 
 Each key has its own colour: its sign, what you type after it, the box your question is sent in and the lines around the answer.
 
-![three agent prompts: > in yellow, ? in cyan, # in magenta](assets/tour/keys.svg)
+![three agent prompts: > in cyan, ? in yellow, # in magenta](assets/tour/keys.svg)
 
 So the modes are told apart in the scrollback too: a `#` turn and a `?` turn after a `git diff`.
 
-![after git diff: a magenta # turn writes a commit message from the diff, a cyan ? turn stages git commit for just that file](assets/tour/colours.svg)
+![after git diff: a magenta # turn writes a commit message from the diff, a yellow ? turn stages git commit for just that file](assets/tour/colours.svg)
+
+`/theme` switches all the colours and remembers the choice: alone it toggles between `default` and `vibe`, `/theme vibe` picks one. Step 2 in `vibe`:
+
+![the git push question of step 2 in the vibe theme](assets/tour/vibe.svg)
 
 More in [Make it yours](#make-it-yours) and [Agent modes and presets](docs/usage.md#agent-modes-and-presets).
 

@@ -4,17 +4,17 @@
 <line x1="0" y1="30" x2="843" y2="30" stroke="#30363d"/>
 <text x="421.5" y="20" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="12">agent-sh · fish · ~/projects/webapp</text>
 <g font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
-<text x="14.0" y="57" fill="#d29922">╭</text>
-<text x="30.8" y="57" fill="#d29922" font-weight="700">❯</text>
-<text x="47.6" y="57" fill="#d29922" textLength="571.2" lengthAdjust="spacingAndGlyphs">────────────────────────────────────────────────────────────────────</text>
+<text x="14.0" y="57" fill="#39c5cf">╭</text>
+<text x="30.8" y="57" fill="#39c5cf" font-weight="700">❯</text>
+<text x="47.6" y="57" fill="#39c5cf" textLength="571.2" lengthAdjust="spacingAndGlyphs">────────────────────────────────────────────────────────────────────</text>
 <text x="627.2" y="57" fill="#c9d1d9" textLength="33.6" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash/</text>
 <text x="660.8" y="57" fill="#c9d1d9" textLength="142.8" lengthAdjust="spacingAndGlyphs" font-weight="700">local/qwen3-coder</text>
-<text x="812.0" y="57" fill="#d29922">╮</text>
-<text x="14.0" y="75" fill="#d29922">│</text>
-<text x="30.8" y="75" fill="#d29922" textLength="462.0" lengthAdjust="spacingAndGlyphs">which version is this? and make npm save exact versions</text>
-<text x="812.0" y="75" fill="#d29922">│</text>
-<text x="14.0" y="93" fill="#d29922" textLength="806.4" lengthAdjust="spacingAndGlyphs">╰──────────────────────────────────────────────────────────────────────────────────────────────╯</text>
-<text x="30.8" y="111" fill="#d29922" textLength="781.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="812.0" y="57" fill="#39c5cf">╮</text>
+<text x="14.0" y="75" fill="#39c5cf">│</text>
+<text x="30.8" y="75" fill="#39c5cf" textLength="462.0" lengthAdjust="spacingAndGlyphs">which version is this? and make npm save exact versions</text>
+<text x="812.0" y="75" fill="#39c5cf">│</text>
+<text x="14.0" y="93" fill="#39c5cf" textLength="806.4" lengthAdjust="spacingAndGlyphs">╰──────────────────────────────────────────────────────────────────────────────────────────────╯</text>
+<text x="30.8" y="111" fill="#39c5cf" textLength="781.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────</text>
 <text x="14.0" y="129" fill="#c9d1d9" textLength="806.4" lengthAdjust="spacingAndGlyphs">  jq is not installed here; I'll run it through nix.                                            </text>
 <text x="30.8" y="165" fill="#d29922">▶</text>
 <text x="47.6" y="165" fill="#c9d1d9" textLength="470.4" lengthAdjust="spacingAndGlyphs" opacity="0.6">execute $ nix run nixpkgs#jq -- -r .version package.json</text>
@@ -60,9 +60,9 @@
 <text x="652.4" y="417" fill="#8abeb7" textLength="50.4" lengthAdjust="spacingAndGlyphs">.npmrc</text>
 <text x="702.8" y="417" fill="#c9d1d9" textLength="117.6" lengthAdjust="spacingAndGlyphs"> instead.     </text>
 <text x="30.8" y="453" fill="#c9d1d9" textLength="268.8" lengthAdjust="spacingAndGlyphs" opacity="0.6">⬆ 1840  ⬇ 96  ctx: 1.8k/60k (3%)</text>
-<text x="30.8" y="471" fill="#d29922" textLength="781.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="30.8" y="471" fill="#39c5cf" textLength="781.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────</text>
 <text x="14.0" y="507" fill="#c9d1d9" textLength="193.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash (local/qwen3-coder)</text>
 <text x="215.6" y="507" fill="#3fb950">◐</text>
-<text x="232.4" y="507" fill="#d29922" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
+<text x="232.4" y="507" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
 </g>
 </svg>
