@@ -344,7 +344,9 @@ agent-sh (`exit`, Ctrl-D, `agent-sh exit` or `> /exit`) and start it again.
 The agent prompt names the backend and model it answers on
 (`pi (deepseek-v4-1-flash-1017) ● ❯`), with the mode's sign in its own colour
 (`#` magenta, `?` cyan …; see [Choosing trigger characters](#choosing-trigger-characters)),
-and the box around your query repeats that sign. Press **←** on the empty input (or
+and the box around your query repeats that sign. The whole turn takes the
+key's colour: what you type, the box and the query in it, the spinner and
+the rules around the answer. Press **←** on the empty input (or
 with the cursor at the start of your text) and the picker opens: the model
 is highlighted, and the mode's switches appear on its left. Every further
 **←** moves one switch to the left, **↑/↓** change what is highlighted:
@@ -641,8 +643,9 @@ Only these keys can open a mode:
 
 Each is plain ASCII, so it exists on every keyboard layout, and none starts a
 command you type by hand in bash, zsh or fish. Each also has its own colour
-for its sign in the prompt, in the mode card and in the title of the query
-box (`>` yellow, `#` magenta, `?` cyan, `-` green …), so the modes are told
+for its sign in the prompt and the mode card, for what you type, and for the
+box around the query and the rules around the answer (`>` yellow, `#`
+magenta, `?` cyan, `-` green …), so the modes are told
 apart at a glance; the startup banner shows every key in its colour. Any
 other key in `agentModes` is ignored with a warning that lists these, and the
 banner shows the ones still free as "Configurable keys". Left out on purpose:

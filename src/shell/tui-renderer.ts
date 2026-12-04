@@ -148,12 +148,27 @@ export default function activate(ctx: ExtensionContext): void {
   define("tui:should-render-agent", (): boolean => true);
   function shouldRender(): boolean { return ctx.call("tui:should-render-agent"); }
 
+  /** The input mode whose query starts the running turn: its sign, styled
+   *  as the prompt shows it, and its colour. The whole turn wears the colour
+   *  of the key that asked (the box around the query, the spinner, the rules
+   *  around the answer), and the box repeats the sign (`#` for a `#` mode,
+   *  not always ❯). It is announced before the backend picks the query up,
+   *  and a message steered into the turn belongs to the same mode. */
+  let turnMode: { icon: string; color: string } | undefined;
+  let announcedMode: { icon: string; color: string } | undefined;
+  bus.on("input-mode:query", ({ promptIcon, color }) => {
+    announcedMode = { icon: `${color}${p.bold}${promptIcon}${p.reset}`, color };
+  });
+  /** The running turn's colour; the palette's accent when no input mode is
+   *  behind it (a remote session, a script). */
+  function turnColour(): string { return turnMode?.color ?? p.accent; }
+
   // ── Advisable rendering handlers ───────────────────────────────
   // Extensions advise these to customize how the TUI renders content.
   // Each handler receives data and returns rendered strings.
 
   define("tui:response-border", (position: "top" | "bottom", width: number): string | null => {
-    return `${p.dim}${p.accent}${"─".repeat(width)}${p.reset}`;
+    return `${p.dim}${turnColour()}${"─".repeat(width)}${p.reset}`;
   });
   define("tui:response-start", (): void => {});
   define("tui:response-end", (_hadToolCalls: boolean): void => {});
@@ -188,17 +203,19 @@ export default function activate(ctx: ExtensionContext): void {
   define("tui:render-spinner", (label: string, frame: string, elapsed: string, hint: string | undefined): string => {
     const timer = elapsed ? ` ${p.dim}${elapsed}${p.reset}` : "";
     const hintStr = hint ? ` ${p.dim}${hint}${p.reset}` : "";
-    return `${p.accent}${frame} ${label}...${p.reset}${timer}${hintStr}`;
+    return `${turnColour()}${frame} ${label}...${p.reset}${timer}${hintStr}`;
   });
 
   /** `icon`: the sign of the input mode the query came from, styled as the
-   *  prompt shows it; `❯` when no input mode is behind the query (a remote
-   *  session, a script). */
-  define("tui:render-user-query", (query: string, width: number, modelLabel: string | undefined, icon?: string): string[] => {
+   *  prompt shows it, and `color` that mode's colour, which the frame and
+   *  the query take on; `❯` and the palette's accent when no input mode is
+   *  behind the query (a remote session, a script). */
+  define("tui:render-user-query", (query: string, width: number, modelLabel: string | undefined, icon?: string, color?: string): string[] => {
+    const c = color ?? p.accent;
     const contentW = width - 4;
     let lines: string[] = [];
     for (const raw of query.split("\n")) {
-      for (const wrapped of wrapLine(`${p.accent}${raw}${p.reset}`, contentW)) {
+      for (const wrapped of wrapLine(`${c}${raw}${p.reset}`, contentW)) {
         lines.push(wrapped);
       }
     }
@@ -210,25 +227,14 @@ export default function activate(ctx: ExtensionContext): void {
     return renderBoxFrame(lines, {
       width,
       style: "rounded",
-      borderColor: p.accent,
-      title: icon ?? `${p.accent}${p.bold}❯${p.reset}`,
+      borderColor: c,
+      title: icon ?? `${c}${p.bold}❯${p.reset}`,
       titleRight: modelLabel,
     });
   });
 
   let backendInfo: { name: string; model?: string; provider?: string; contextWindow?: number } | null = null;
   bus.on("agent:info", (info) => { backendInfo = info; });
-
-  /** The sign of the input mode whose query starts the running turn, so the
-   *  box repeats it (`#` for a `#` mode, not always ❯). It is announced
-   *  before the backend picks the query up, and a message steered into the
-   *  turn belongs to the same mode. */
-  let turnIcon: string | undefined;
-  let announcedIcon: string | undefined;
-  bus.on("input-mode:query", ({ promptIcon, color }) => {
-    announcedIcon = `${color}${p.bold}${promptIcon}${p.reset}`;
-  });
-  bus.on("agent:processing-done", () => { turnIcon = undefined; announcedIcon = undefined; });
 
   // ── Register fenced block transform (code blocks → ContentBlock) ──
   // Nobody is special — tui-renderer uses the same primitive as any extension.
@@ -243,9 +249,9 @@ export default function activate(ctx: ExtensionContext): void {
   // ── Event subscriptions ─────────────────────────────────────
 
   bus.on("agent:query", (e) => {
-    if (announcedIcon !== undefined) {
-      turnIcon = announcedIcon;
-      announcedIcon = undefined;
+    if (announcedMode !== undefined) {
+      turnMode = announcedMode;
+      announcedMode = undefined;
     }
     if (!shouldRender()) return;
     s.spinnerStartTime = 0;
@@ -448,6 +454,8 @@ export default function activate(ctx: ExtensionContext): void {
     stopCurrentSpinner();
     endAgentResponse();
   });
+  // Forgotten only now, after the rule under the answer was drawn in its colour.
+  bus.on("agent:processing-done", () => { turnMode = undefined; announcedMode = undefined; });
 
   bus.on("agent:error", (e) => {
     if (!shouldRender()) return;
@@ -555,7 +563,7 @@ export default function activate(ctx: ExtensionContext): void {
     }
 
     const querySurface = compositor.surface("query");
-    const framed: string[] = ctx.call("tui:render-user-query", query, querySurface.columns, modelLabel, turnIcon);
+    const framed: string[] = ctx.call("tui:render-user-query", query, querySurface.columns, modelLabel, turnMode?.icon, turnMode?.color);
     if (framed.length > 0) {
       querySurface.write("\n");
       for (const line of framed) {

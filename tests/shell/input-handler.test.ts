@@ -258,6 +258,10 @@ test("the prompt shows the key a mode was opened with, in that key's colour: an 
   const alias = h.screen.join("");
   assert.match(alias, /\x1b\[35m\x1b\[1m# /, "the # typed, in #'s magenta");
   assert.doesNotMatch(alias, /❯/);
+  h.screen.length = 0;
+  h.handler.handleInput("w");
+  assert.match(h.screen.join(""), /\x1b\[35mw/, "what you type wears the key's colour too");
+  h.handler.handleInput("\x7f");
   // ← then Enter: the card is asked for with that key too.
   h.screen.length = 0;
   h.handler.handleInput("\x1b[D");

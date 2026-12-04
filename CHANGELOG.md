@@ -110,8 +110,8 @@ Releases before this file are recorded in the git tags and GitHub releases.
   the prompt showed and its `color`) when a query is handed to an input
   mode, `InputModeConfig.picker(key)` receives the key the mode was opened
   with (its trigger or an alias), and `tui:render-user-query` gets that
-  key's styled sign as a fourth argument (the default `❯` when no input mode
-  is behind the query).
+  key's styled sign and its colour as fourth and fifth arguments (the default
+  `❯` and the palette's accent when no input mode is behind the query).
 
 ### Changed
 
@@ -119,7 +119,9 @@ Releases before this file are recorded in the git tags and GitHub releases.
   agent prompt, `#` is magenta, `?` cyan, `-` green …), used for its sign in
   the prompt, in the mode card and in the title of the box around your query,
   which so far always said `❯` whatever mode asked. The startup banner shows
-  each key in its colour.
+  each key in its colour. The whole turn wears it: what you type in the
+  prompt, the box around the query and the query in it, the spinner and the
+  rules above and below the answer, which were always cyan.
 - An alias (`"#": ">"`) shows the key it was opened with, not its target's
   icon: the `>` mode opened with `#` says `#`, also in the mode card and the
   query box, and keeps that sign when it reopens after a response.

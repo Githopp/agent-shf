@@ -15,7 +15,8 @@ export interface PromptVM {
   displayCursor: number;
   indicator: string;
   promptIcon: string;
-  /** SGR colour of the icon: each mode key has its own (see mode-style.ts). */
+  /** SGR colour of the icon and of the typed text: each mode key has its own
+   *  (see mode-style.ts). */
   iconColor: string;
   agentInfo: { info: string };
 }
@@ -120,6 +121,8 @@ export class TuiInputView {
         ? `${vm.agentInfo.info} ${p.success}${vm.indicator}${p.reset} `
         : `${p.success}${vm.indicator}${p.reset} `;
       const promptPrefix = infoPrefix + vm.iconColor + p.bold + vm.promptIcon + " " + p.reset;
+      // What you type wears the key's colour too, as the box it is sent in does.
+      const text = vm.iconColor;
       const promptVisLen = visibleLen(infoPrefix) + visibleLen(vm.promptIcon) + 1;
 
       const display = vm.showBuffer ? vm.displayText : "";
@@ -135,9 +138,9 @@ export class TuiInputView {
         const before = display.slice(0, dCursor);
         const after = display.slice(dCursor);
         this.emit(
-          promptPrefix + p.accent + before + p.reset +
+          promptPrefix + text + before + p.reset +
           "\x1b7" +
-          p.accent + after + p.reset +
+          text + after + p.reset +
           "\x1b8"
         );
         const cursorVisCol = promptVisLen + visibleLen(before);
@@ -171,15 +174,15 @@ export class TuiInputView {
           if (li === cursorLine) {
             const before = lineText.slice(0, charsRemaining);
             const after = lineText.slice(charsRemaining);
-            output += prefix + p.accent + before + p.reset;
+            output += prefix + text + before + p.reset;
             output += "\x1b7";
-            output += p.accent + after + p.reset;
+            output += text + after + p.reset;
 
             const beforeVisCol = promptVisLen + visibleLen(before);
             cursorRowFromTop = rowsSoFar + (beforeVisCol > 0 ? Math.ceil(beforeVisCol / termW) - 1 : 0);
             this.cursorTermCol = beforeVisCol === 0 ? 1 : (beforeVisCol % termW === 0 ? termW : (beforeVisCol % termW) + 1);
           } else {
-            output += prefix + p.accent + lineText + p.reset;
+            output += prefix + text + lineText + p.reset;
           }
 
           if (li < lines.length - 1) output += "\n";
