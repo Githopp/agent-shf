@@ -269,12 +269,12 @@ test("the prompt shows the key a mode was opened with, in that key's colour: an 
   assert.deepEqual(keys, ["#"]);
   assert.ok(h.screen.join("").includes("card for #"));
 
-  // Left with Ctrl-C, opened by the trigger: the mode's icon, in >'s yellow.
+  // Left with Ctrl-C, opened by the trigger: the mode's icon, in >'s cyan.
   h.handler.handleInput("\x03");
   h.screen.length = 0;
   h.handler.handleInput(">");
   const own = h.screen.join("");
-  assert.match(own, /\x1b\[33m\x1b\[1m❯ /);
+  assert.match(own, /\x1b\[36m\x1b\[1m❯ /);
   assert.doesNotMatch(own, /\x1b\[35m/);
 });
 
@@ -298,7 +298,7 @@ test("a query announces the mode and its sign (input-mode:query); the mode comes
   h.handler.handleInput(">");
   h.handler.handleInput("again");
   h.handler.handleInput("\r");
-  assert.deepEqual(queries[1], { id: "agent", promptIcon: "❯", color: "\x1b[33m" });
+  assert.deepEqual(queries[1], { id: "agent", promptIcon: "❯", color: "\x1b[36m" });
   h.handler.handleProcessingDone();
 
   // A /command or a !command is not a query of the mode.

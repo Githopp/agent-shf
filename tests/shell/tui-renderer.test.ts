@@ -91,7 +91,7 @@ test("the whole turn wears the colour of the key that asked: box, query, spinner
 
 test("a mode whose query is refused leaves no sign behind for the next query", () => {
   const h = harness();
-  h.bus.emit("input-mode:query", { id: "agent-3f", promptIcon: "?", color: "\x1b[96m" });
+  h.bus.emit("input-mode:query", { id: "agent-3f", promptIcon: "?", color: "\x1b[33m" });
   // The mode refuses (no agent:query): start, error, done.
   h.bus.emit("agent:processing-start", {});
   h.bus.emit("agent:error", { message: "refused" });

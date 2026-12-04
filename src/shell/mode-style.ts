@@ -10,8 +10,9 @@ import type { InputModeConfig } from "./host-types.js";
 /**
  * The colour of each safe trigger (see SAFE_TRIGGERS in agent-modes.ts).
  * Basic ANSI colours follow the terminal's own palette, so they suit every
- * theme; `>` keeps the agent prompt's yellow (palette `warning`), read on
- * every draw so a theme set with setPalette() applies to it too.
+ * theme; `>` takes the palette's `accent` (cyan by default), the colour of
+ * everything the agent draws, read on every draw so a theme (`/theme`,
+ * setPalette()) applies to it too. No other key is cyan, so `>` stands out.
  */
 const TRIGGER_COLOURS: Readonly<Record<string, string>> = {
   "#": "\x1b[35m", // magenta
@@ -19,16 +20,16 @@ const TRIGGER_COLOURS: Readonly<Record<string, string>> = {
   "+": "\x1b[34m", // blue
   ",": "\x1b[31m", // red
   "<": "\x1b[91m", // bright red
-  "'": "\x1b[36m", // cyan
+  "'": "\x1b[93m", // bright yellow
   "\"": "\x1b[95m", // bright magenta
-  "?": "\x1b[96m", // bright cyan
+  "?": "\x1b[33m", // yellow
   "=": "\x1b[92m", // bright green
   "@": "\x1b[94m", // bright blue
 };
 
 /** The SGR colour of `key`, a trigger or an alias of one. */
 export function triggerColour(key: string): string {
-  return key === ">" ? p.warning : TRIGGER_COLOURS[key] ?? p.warning;
+  return key === ">" ? p.accent : TRIGGER_COLOURS[key] ?? p.accent;
 }
 
 /**

@@ -700,13 +700,14 @@ test("f:interactive: a command the mode's agent staged comes back to the agent w
   assert.equal(runs.length, 1);
 });
 
-test("every safe key has a colour of its own; > keeps the agent prompt's yellow", () => {
+test("every safe key has a colour of its own; > takes the palette's accent (cyan), and no other key is cyan", () => {
   const colours = SAFE_TRIGGERS.map((key) => triggerColour(key));
   assert.equal(new Set(colours).size, SAFE_TRIGGERS.length, "no two keys share a colour");
-  assert.equal(triggerColour(">"), p.warning);
+  assert.equal(triggerColour(">"), p.accent);
+  for (const key of SAFE_TRIGGERS.filter((k) => k !== ">")) assert.notEqual(triggerColour(key), "\x1b[36m", `${key} is not cyan too`);
   for (const colour of colours) assert.match(colour, /^\x1b\[\d+m$/, `basic SGR, so it follows the terminal theme: ${JSON.stringify(colour)}`);
   assert.equal(triggerColour("?"), triggerColour("?"), "stable");
-  assert.equal(triggerColour("x"), p.warning, "an unknown key falls back to >");
+  assert.equal(triggerColour("x"), p.accent, "an unknown key falls back to >");
 });
 
 test("the card and the icon name the mode by the key it was opened with: an alias shows its own sign", () => {
@@ -717,7 +718,7 @@ test("the card and the icon name the mode by the key it was opened with: an alia
   assert.deepEqual(agent!.aliases, ["#"]);
 
   const own = agent!.picker!()!.card!(100)[0]!;
-  assert.match(own, /agent \x1b\[33m\x1b\[1m❯\x1b\[0m/, "opened by its trigger: its icon, in >'s yellow");
+  assert.match(own, /agent \x1b\[36m\x1b\[1m❯\x1b\[0m/, "opened by its trigger: its icon, in >'s cyan");
   const alias = agent!.picker!("#")!.card!(100)[0]!;
   assert.match(alias, /agent \x1b\[35m\x1b\[1m#\x1b\[0m/, "opened by #: the #, in #'s magenta");
   assert.ok(strip(alias).includes("agent # ") && !strip(alias).includes("❯"));
