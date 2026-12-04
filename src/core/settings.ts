@@ -191,6 +191,9 @@ export interface Settings {
   /** Width of agent responses: `"full"` uses the whole terminal, a number
    *  (20 or more) caps prose and code blocks at that many columns. */
   contentWidth?: number | "full";
+  /** The colour theme: `"default"` or `"vibe"`. `/theme` switches it and
+   *  saves the choice here. */
+  theme?: string;
   /** Display names for models in the agent prompt, the model picker and the
    *  query box, keyed by `provider/id` or the bare id
    *  (`{ "strata/swift-1.5": "swift", "opus": "Opus" }`). */
@@ -253,7 +256,7 @@ export interface Settings {
 
   // ── Built-in extensions ──────────────────────────────────
   /** Names of loader-managed built-in extensions to disable
-   * (slash-commands, file-autocomplete, codex-provider). */
+   * (slash-commands, theme, file-autocomplete, codex-provider). */
   disabledBuiltins?: string[];
 
   /**
@@ -295,6 +298,7 @@ const DEFAULTS: Required<Settings> = {
   autoCompact: true,
   autoCompactThreshold: 0.5,
   contentWidth: "full" as number | "full",
+  theme: "default",
   modelLabels: {},
   maxCommandOutputLines: 3,
   readOutputMaxLines: 10,

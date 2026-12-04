@@ -343,7 +343,7 @@ agent-sh (`exit`, Ctrl-D, `agent-sh exit` or `> /exit`) and start it again.
 
 The agent prompt names the backend and model it answers on
 (`pi (deepseek-v4-1-flash-1017) ● ❯`), with the mode's sign in its own colour
-(`#` magenta, `?` cyan …; see [Choosing trigger characters](#choosing-trigger-characters)),
+(`>` cyan, `#` magenta, `?` yellow …; see [Choosing trigger characters](#choosing-trigger-characters)),
 and the box around your query repeats that sign. The whole turn takes the
 key's colour: what you type, the box and the query in it, the spinner and
 the rules around the answer. Press **←** on the empty input (or
@@ -644,8 +644,9 @@ Only these keys can open a mode:
 Each is plain ASCII, so it exists on every keyboard layout, and none starts a
 command you type by hand in bash, zsh or fish. Each also has its own colour
 for its sign in the prompt and the mode card, for what you type, and for the
-box around the query and the rules around the answer (`>` yellow, `#`
-magenta, `?` cyan, `-` green …), so the modes are told
+box around the query and the rules around the answer (`>` cyan, the
+theme's accent; `#` magenta, `?` yellow, `-` green …; no other key is
+cyan), so the modes are told
 apart at a glance; the startup banner shows every key in its colour. Any
 other key in `agentModes` is ignored with a warning that lists these, and the
 banner shows the ones still free as "Configurable keys". Left out on purpose:
@@ -712,6 +713,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `autoCompactThreshold` | `0.5` | Fraction of the model's context window at which the auto-compact trigger fires. Stock there is no compaction strategy to answer it (`rolling-history` ships dormant) — see [Context Management](context-management.md) |
 | `historyMaxBytes` | `104857600` | (Dormant) max size of the rolling-history store before front-truncation — stock, `rolling-history` never activates |
 | `historyStartupEntries` | `100` | (Dormant) prior-session entries injected as a `[Prior session history]` preamble on launch — stock, `rolling-history` never activates |
+| `theme` | `"default"` | Colour theme: `"default"` or `"vibe"` (dark pinks, purples and blues). `/theme` switches it and saves the choice here; a theme extension that calls `setPalette` still wins at startup |
 | `contentWidth` | `"full"` | Width of agent responses. `"full"` uses the whole terminal; a number (20 or more) caps prose and code blocks at that many columns (agent-sh used a fixed 90 before) |
 | `modelLabels` | `{}` | Display names for models in the prompt, the model picker and the query box, keyed by `provider/id` or the bare id; see [← then ↑/↓](#-then--pick-the-model-in-the-prompt) |
 | `maxCommandOutputLines` | `3` | Max tool output lines shown inline in TUI |
@@ -726,7 +728,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `toolMode` | `"api"` | How tools are presented to the LLM. `"api"` sends all tool schemas. `"deferred"` bundles extension tools behind a `use_extension(name, args)` meta-tool (saves prompt tokens, loses schema fidelity). `"deferred-lookup"` keeps extension schemas dormant until the model calls `load_tool(names[])` — loaded tools then become first-class on the next turn with full schemas. `"inline"` describes tools as text. |
 | `disabledExtensions` | `[]` | Names of user extensions in `~/.agent-sh/extensions/` to skip when auto-discovering. Match by basename without extension for files (`"peer-mesh"` matches `peer-mesh.ts`) or by directory name for dir-style extensions (`"superash"` matches `superash/index.ts`). Avoids having to rename files to `.disabled`. |
 | `autoUpdate` | unset | Background updates for installed bundled bridges (see [Updating](#updating)). Unset: on, except when agent-sh runs from the Nix store. `false` turns them off, `true` forces them on. `AGENT_SH_NO_AUTO_UPDATE=1` also turns them off. |
-| `disabledBuiltins` | `[]` | Names of loader-managed built-in extensions to disable (`slash-commands`, `file-autocomplete`, `codex-provider`). Note: `rolling-history` is dormant stock — no backend activates it, so it can't be "disabled" (or enabled) via settings |
+| `disabledBuiltins` | `[]` | Names of loader-managed built-in extensions to disable (`slash-commands`, `theme`, `file-autocomplete`, `codex-provider`). Note: `rolling-history` is dormant stock — no backend activates it, so it can't be "disabled" (or enabled) via settings |
 
 ## Startup Banner
 
@@ -757,6 +759,7 @@ This means you can run a failing command, then type `> fix this` and the agent k
 | `/help` | Show available commands |
 | `/model [name]` | Pick a model from a menu; with a name, switch to it directly |
 | `/backend [name]` | Pick a backend from a menu; with a name, switch to it directly |
+| `/theme [name]` | Switch the colour theme and save it: alone, to the next one (with `default` and `vibe`, a toggle); with a name, to that one |
 | `/thinking [level]` | Pick a reasoning effort from a menu, or set one directly (off, low, medium, high) |
 | `/compact` | Fire the compaction handler (a no-op stock — no strategy installed; active only with an installed `conversation:compact` advisor) |
 | `/context` | Show context budget usage (active tokens vs. budget) |

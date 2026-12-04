@@ -106,6 +106,12 @@ Releases before this file are recorded in the git tags and GitHub releases.
   `capabilities.jail`; on others jailed queries are refused. claude-code and
   ACP agents can run inside a jail wrapper instead (`executable` /
   `command`); pi cannot be jailed.
+- Colour themes: the `theme` setting and `/theme`. `/theme` alone switches
+  to the next theme (with two, a toggle), `/theme <name>` picks one; the
+  choice is saved to settings.json. Ships `default` and `vibe` (dark pinks,
+  purples and blues, the pi theme `vibe-nix`); themes are written in pi's
+  theme format, so a pi theme carries over unchanged. A theme extension
+  (`setPalette`) still wins at startup.
 - For extensions: the `input-mode:query` event (mode `id`, the `promptIcon`
   the prompt showed and its `color`) when a query is handed to an input
   mode, `InputModeConfig.picker(key)` receives the key the mode was opened
@@ -115,13 +121,14 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Changed
 
-- Every agent-mode key has a colour of its own (`>` keeps the yellow of the
-  agent prompt, `#` is magenta, `?` cyan, `-` green …), used for its sign in
+- Every agent-mode key has a colour of its own (`>` takes the palette's
+  accent, cyan unless a theme changes it, `#` is magenta, `?` yellow,
+  `-` green …; no other key is cyan), used for its sign in
   the prompt, in the mode card and in the title of the box around your query,
   which so far always said `❯` whatever mode asked. The startup banner shows
   each key in its colour. The whole turn wears it: what you type in the
   prompt, the box around the query and the query in it, the spinner and the
-  rules above and below the answer, which were always cyan.
+  rules above and below the answer, which were always the accent colour.
 - An alias (`"#": ">"`) shows the key it was opened with, not its target's
   icon: the `>` mode opened with `#` says `#`, also in the mode card and the
   query box, and keeps that sign when it reopens after a response.

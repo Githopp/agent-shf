@@ -29,10 +29,12 @@ index.ts — interactive terminal frontend:
   │     shell-context     — PTY exchange tracking, cwd advisor, <cwd>/<shell_events> producer
   │     tui-renderer      — markdown rendering, inline diffs, thinking display, spinner
   │     slash-commands    — /help, /model, /thinking, /backend, /reload (the ash backend adds /compact, /context)
+  │     theme             — the theme setting and /theme
   │     file-autocomplete — @ file path completion
   │
   ├── Shared utilities:
   │     palette           — semantic color system (accent, success, warning, error, muted)
+  │     themes            — named palettes (default, vibe), written in pi's theme format
   │     diff-renderer     — syntax-highlighted diffs (split/unified/summary)
   │     box-frame         — bordered TUI panels
   │     tool-display      — width-adaptive tool call rendering + pure spinner
@@ -158,6 +160,7 @@ agent-sh/
 │   ├── extensions/           # Cross-cutting built-ins (loaded via manifest)
 │   │   ├── index.ts          # Declarative manifest + loader
 │   │   ├── slash-commands/   # /reload, /quit, command dispatch; events.ts ships command:* events
+│   │   ├── theme.ts          # theme setting, /theme
 │   │   └── file-autocomplete.ts
 │   │
 │   └── utils/                # Shared primitives
