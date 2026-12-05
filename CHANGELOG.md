@@ -10,6 +10,24 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- `?` is built in: `explain`, a terminal-only mode that explains what your
+  terminal shows. It sees only the terminal's text (your commands and their
+  output), has no tools but `suggest_command`, and its instructions say so:
+  explain, quote the lines that matter, name the command that would show
+  what is missing, never claim to have opened or run anything. `"?": false`
+  turns it off; a `"?"` entry replaces it.
+- `/backend` sets up the keys: a menu of your backend and every key (its
+  own ones, aliases, free ones) with what each asks and may do; a key's
+  fields (backend, model, access rw/r/j/t, history, follow-up, label,
+  remove); a field's values, each backend marked with what it cannot enforce
+  for that key. Every level can be typed (`/backend ? backend claude-code`).
+  Changes are saved to `agentModes` and the keys are registered again at
+  once, no restart. `/backend <backend>` and `/backend default <backend>`
+  switch your backend as before. The banner's free keys point at it.
+- For extensions: `input-mode:unregister` takes an input mode away;
+  `command:register` takes `menu(words)`, a command menu one word at a
+  time (an option with `edit` leaves the words in the input to type on),
+  and a command with a menu completes its own words, not `@` files.
 - `contentWidth` setting: agent responses now use the whole terminal width
   (`"full"`, the default) instead of a fixed 90 columns; a number caps prose
   and code blocks at that many columns.
@@ -35,8 +53,8 @@ Releases before this file are recorded in the git tags and GitHub releases.
   (`models` or a `model` config option) in `/model` and the ← picker;
   Ctrl-C sends `session/cancel`; a new session after `cd`; a crashing agent
   is reported with its stderr and restarted on the next query. It enforces
-  no restrictions, so read-only, terminal-only and system-prompt modes are
-  refused on it. A hand-written JSON-RPC client with no npm dependencies;
+  no restrictions, so read-only, terminal-only and system-prompt modes
+  answer on ash instead. A hand-written JSON-RPC client with no npm dependencies;
   flake package `acp-bridge`. `--backend vibe` without it suggests
   `agent-sh install acp-bridge`.
 - `!command` in an agent prompt runs the command at the shell prompt, as in
@@ -83,8 +101,10 @@ Releases before this file are recorded in the git tags and GitHub releases.
   (append or replace, file re-read per query), and `preset` / `backend` to pin
   a mode.
 - Backends declare `capabilities` (readOnly, terminalOnly, systemPrompt). A
-  mode needing one the active backend lacks is refused with an error instead of
-  running unrestricted (pi and opencode enforce none of them).
+  query needing one its backend lacks answers on ash, which enforces them
+  all; the prompt, the ← picker and the mode card name ash and say why. Only
+  without ash is it refused with an error, never run unrestricted (pi
+  enforces system prompts only, opencode none).
 - claude-code-bridge: `/model` and preset model switching (`opus`, `sonnet`,
   `haiku` or full ids), read-only runs (Read/Glob/Grep plus Bash rewritten into
   the bubblewrap sandbox by a PreToolUse guard; no user settings, plugins or
@@ -103,7 +123,7 @@ Releases before this file are recorded in the git tags and GitHub releases.
   installing anything; file tools are refused outside the project (symlinks
   followed); delegation and typing into your live shell are hidden. A jail of
   `/` or your whole home is refused. Backends declare it with
-  `capabilities.jail`; on others jailed queries are refused. claude-code and
+  `capabilities.jail`; on others jailed queries answer on ash. claude-code and
   ACP agents can run inside a jail wrapper instead (`executable` /
   `command`); pi cannot be jailed.
 - Colour themes: the `theme` setting and `/theme`. `/theme` alone switches

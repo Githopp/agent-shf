@@ -18,7 +18,7 @@ The frontend bundled with agent-sh: a normal shell on top of node-pty — your r
 
 ## A tour
 
-Eight steps, with pictures. Every picture is a real agent-sh session (fish, the built-in `ash` agent, a small demo project); only the model's answers are scripted, so the pictures come out the same each time ([`scripts/tour-pictures.mjs`](scripts/tour-pictures.mjs) makes them).
+Nine steps, with pictures. Every picture is a real agent-sh session (fish, the built-in `ash` agent, a small demo project); only the model's answers are scripted, so the pictures come out the same each time ([`scripts/tour-pictures.mjs`](scripts/tour-pictures.mjs) makes them).
 
 ### 1. Start it: your shell, as before
 
@@ -79,16 +79,15 @@ Linux with bubblewrap; see [Jailed mode](docs/usage.md#jailed-mode-nix-tools-in-
 
 ### 7. Bring another agent
 
-`/backend claude-code` (or `pi`, `opencode`, `vibe`) swaps the agent behind `>`; the prompt, the keys and the shell context stay the same. Where a backend cannot enforce a switch, the switch shows `!` and the query is refused, never run unrestricted. See [Bring your own agent](#bring-your-own-agent).
+`/backend claude-code` (or `pi`, `opencode`, `vibe`) swaps the agent behind `>`; the prompt, the keys and the shell context stay the same. Where a backend cannot enforce what a key asks for (read-only or terminal-only on pi, opencode or vibe; a jail on claude-code), ash answers that query instead and the prompt names it; it is never run unrestricted. See [Bring your own agent](#bring-your-own-agent).
 
 ### 8. More keys, each in its own colour
 
-`>` is one key of several. Give `?` and `#` modes of their own in `settings.json`, here a read-only `?` that explains and stages commands, and a `#` with no tools at all that answers from what your terminal showed:
+`>` is one key of several. `?` comes built in: it explains what your terminal shows, from its text alone; it cannot open files or folders or run commands, only stage one at your prompt. More keys are set up with `/backend` (step 9), here a read-only `#` that may look around and stages commands; in `settings.json` it reads:
 
 ```json
 "agentModes": {
-  "?": { "label": "explain", "readOnly": true },
-  "#": { "label": "terminal", "terminalOnly": true }
+  "#": { "label": "look", "readOnly": true }
 }
 ```
 
@@ -106,6 +105,14 @@ So the modes are told apart in the scrollback too: a `#` turn and a `?` turn aft
 
 More in [Make it yours](#make-it-yours) and [Agent modes and presets](docs/usage.md#agent-modes-and-presets).
 
+### 9. `/backend`: set up the keys
+
+`> /backend` lists your backend and every key with what it asks and may do. Pick a key, then a field (backend, model, access, history, follow-up, label, remove), then a value: it is saved to `settings.json` and works at once, no restart. A free key becomes a new key the same way. Here `@ → access → r` made `@` a read-only key, and the menu, opened again, lists it:
+
+![/backend after @ was set up: the saved line, then the menu with your backend, each key and the free ones](assets/tour/backend.svg)
+
+Every level can be typed too: `/backend ? backend claude-code`, `/backend @ model opus`. See [`/backend`](docs/usage.md#backend-set-up-the-keys).
+
 ### The keys at a glance
 
 `agent-sh --help` prints this; `man agent-sh` explains every key:
@@ -122,7 +129,7 @@ The ← picker, in an agent mode with the cursor at the start of the input:
 
 ### Make it yours
 
-Add more activation characters in `settings.json` (`agentModes`): a `?` mode with `readOnly: true` that cannot modify files and stages proposed commands at your prompt instead, a `#` mode with `terminalOnly: true` that answers from your terminal history alone, or one with its own system prompt. Each key has its own colour, and its whole turn wears it (step 8). A character can also be an alias of another mode (`"#": ">"`) or be pinned to a backend (`"-"` for claude-code). In any agent prompt, ← highlights the model it answers on and ↑/↓ switch it. List backend/model combinations in `agentPresets` (say claude-code opus, a local qwen, pi deepseek) and ↑/↓ picks which one answers. See [Agent modes and presets](docs/usage.md#agent-modes-and-presets).
+Add more activation characters with `/backend` or in `settings.json` (`agentModes`): a mode with `readOnly: true` that cannot modify files and stages proposed commands at your prompt instead, one with `terminalOnly: true` that answers from your terminal history alone (the built-in `?` is one), or one with its own system prompt. Each key has its own colour, and its whole turn wears it (step 8). A character can also be an alias of another mode (`"#": ">"`) or be pinned to a backend (`"-"` for claude-code). In any agent prompt, ← highlights the model it answers on and ↑/↓ switch it. List backend/model combinations in `agentPresets` (say claude-code opus, a local qwen, pi deepseek) and ↑/↓ picks which one answers. See [Agent modes and presets](docs/usage.md#agent-modes-and-presets).
 
 **The agent behind `>` is swappable — the terminal stays the same.** Out of the box it's **`ash`**, agent-sh's own lightweight agent: it works with any OpenAI-compatible API and shares its tool surface with every extension you install. Already invested in another coding agent? The same `>` and the same shell-context wiring can host **pi**, **claude-code**, or **opencode** instead through in-the-box bridges — bring your own backend, keep the workflow. The Quick Start below walks through both.
 

@@ -7,7 +7,8 @@
 //
 //   nix develop -c node scripts/tour-pictures.mjs [scene…]
 //
-// Scenes: start ask picker card follow-up jail (default: all).
+// Scenes: start ask vibe picker card follow-up jail keys colours backend
+// (default: all).
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
@@ -389,8 +390,8 @@ const scenes = {
     const rows = [];
     for (const [key, query, fg, caption] of [
       [">", "fix the failing test", THEME.ansi[3], "the agent: reads, writes, runs"],
-      ["?", "what does tar -xzf do", THEME.ansi[14], "read-only: explains, stages commands"],
-      ["#", "what did I just run", THEME.ansi[5], "no tools: answers from your terminal"],
+      ["?", "what did I just run", THEME.ansi[14], "built in: explains your terminal, from its text"],
+      ["#", "what does tar -xzf do", THEME.ansi[5], "read-only: looks around, stages commands"],
     ]) {
       await s.type(key);
       await s.settle(400);
@@ -430,12 +431,34 @@ const scenes = {
     shot("colours", s);
     await s.close();
   },
+
+  /** /backend sets up a free key, and the menu shows it at once. */
+  async backend(model) {
+    const s = await opened(model, { settings: { agentModes: { "#": ">", "-": { label: "claude", backend: "claude-code" } } } });
+    await clear(s);
+    await s.type(">");
+    await s.settle(400);
+    await s.type("/backend");
+    await s.key("\r", 600);
+    await s.type("@");
+    await s.key("\r", 600);
+    await s.type("acc");
+    await s.key("\r", 600);
+    await s.key(DOWN);
+    await s.key("\r", 900);
+    await s.settle(600);
+    await s.type("/backend");
+    await s.key("\r", 600);
+    await s.settle(600);
+    shot("backend", s);
+    await s.key(ESC);
+    await s.close();
+  },
 };
 
-/** Two more keys, as a settings.json might add them. */
+/** One more key, as /backend # (or settings.json) might add it; ? is built in. */
 const MORE_KEYS = {
-  "?": { label: "explain", readOnly: true },
-  "#": { label: "terminal", terminalOnly: true },
+  "#": { label: "look", readOnly: true },
 };
 
 const wanted = process.argv.slice(2);

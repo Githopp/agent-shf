@@ -315,7 +315,10 @@ Switching mid-conversation preserves your conversation state — only the LLM en
 Two settings shape the agent prompt. **`agentPresets`** is *who* answers:
 a list you cycle with ↑/↓ inside any agent mode. **`agentModes`** is *how* it
 answers: each trigger character can be read-only, terminal-only, or carry its
-own system prompt.
+own system prompt. Two keys are there without any settings: `>`, the agent,
+and `?`, which [explains the terminal](#-explain-what-the-terminal-shows).
+**`/backend`** sets the keys up from the prompt (below), so you rarely need
+to write `agentModes` by hand.
 
 ```json
 {
@@ -325,7 +328,7 @@ own system prompt.
     { "label": "pi deepseek", "backend": "pi", "model": "deepseek-chat" }
   ],
   "agentModes": {
-    "?": {
+    "=": {
       "label": "man",
       "readOnly": true,
       "systemPrompt": "The user wants a command. Stage exactly one with suggest_command, then explain each flag in one short line."
@@ -336,8 +339,81 @@ own system prompt.
 }
 ```
 
-Settings are read once, at startup. After editing `settings.json`, leave
+What `/backend` changes is saved to `settings.json` and applies at once. A
+change you make to `settings.json` by hand is read at the next start: leave
 agent-sh (`exit`, Ctrl-D, `agent-sh exit` or `> /exit`) and start it again.
+
+#### `/backend`: set up the keys
+
+`> /backend` opens a menu: your backend first, then every key, each with
+what it asks and may do; free keys last. ↑/↓ move, typing filters, Enter
+opens the next menu, Esc closes it.
+
+```
+ash (strata/swift-1.5) ● ❯ /backend
+   default      pi — your backend: keys without their own ask it
+   >            agent · pi (default) · read-write · also # , '
+   ?            explain · pi (default) → ash · terminal only
+   -            claude · claude-code · read-write
+   "            read-only · ash (mistral/deepseek-v4) · read-only
+   <            free — set it up
+```
+
+Pick a key and its fields come up; pick a field and its values do, the
+current one marked:
+
+```
+/backend ?                         /backend ? access
+   backend    pi (default) → ash      rw   read-write
+   model      ash's current model     r    read-only … — pi cannot enforce read-only: answers on ash
+   access     terminal only           j    jailed …
+   history    on — …                  t    terminal only … (active)
+   follow-up  direct — …
+   label      explain — type a new one
+   remove     take ? away
+```
+
+| Field | Values |
+|---|---|
+| `backend` | `default` (your backend, see below) or one of the installed backends; each is marked with what it cannot enforce for this key and whether ash answers in its place |
+| `model` | `default` (the backend's current model) or one of the models of the backend that answers; a model pins that backend too |
+| `access` | `rw`, `r` (read-only), `j` (jailed), `t` (terminal only) |
+| `history` | `on`, `off` (a folder agent) |
+| `follow-up` | `direct`, `interactive` (only with history on) |
+| `label` | Enter leaves `/backend ? label ` in the input: type the name |
+| `remove` | takes the key away; a built-in key (`?`) is turned off (`"?": false`), and the aliases of a removed key go with it. `>` stays |
+
+A free key becomes a key with the first field you set, and an alias
+(`"#": ">"`) becomes a key of its own, starting as a copy of the mode it
+opened. Each change is saved to `agentModes` in `settings.json`, the keys are
+registered again at once (the ← picks of the session start afresh), and a
+line says what changed: `? explain: backend claude-code (saved)`. Every menu
+level can be typed instead: `/backend ? access r`, `/backend @ model opus`.
+
+`default` is **your backend**: the one agent-sh starts on and keys without a
+backend of their own ask. `/backend default <backend>`, or as before
+`/backend <backend>`, switches it and saves it as `defaultBackend`. Alone,
+outside the shell's menus (ashi, `input-mode:run`), `/backend` prints the
+keys.
+
+#### `?`: explain what the terminal shows
+
+`?` is built in: a terminal-only mode with history on, labelled `explain`.
+It sees nothing but your terminal's text, the commands you ran and their
+output (`<shell_events>`); it has no tools to read files, list folders or run
+commands, only `suggest_command` to stage one at your prompt. Its
+instructions say so, and tell it to explain what the terminal shows, quote
+the lines that matter, and name the command that would show what is missing.
+
+```
+fish> ls /srv/data
+ls: cannot access '/srv/data': Permission denied
+ash (strata/swift-1.5) ○ ? why
+```
+
+On a backend that cannot hold terminal-only (pi, opencode, ACP agents) ash
+answers `?` instead (below). Make it your own with `/backend ?`, or with a
+`"?"` entry in `agentModes`, which replaces it; `"?": false` turns it off.
 
 #### ← then ↑/↓: pick the model in the prompt
 
@@ -370,7 +446,7 @@ The switches:
 
 | Switch | Values | Effect |
 |---|---|---|
-| `rw` | `rw` → `r` → `j` | read-write, read-only (as the `readOnly` option) or jailed (as the `jail` option: files change only in the project, see [Jailed mode](#jailed-mode-nix-tools-in-a-sandbox)). The indicator follows: `●` read-write, `○` read-only, `◐` jailed. On a backend that cannot enforce the choice (pi; claude-code for `j`) the switch shows `r!` / `j!` and queries are refused, never run unrestricted. A `terminalOnly` mode shows `t` here. |
+| `rw` | `rw` → `r` → `j` | read-write, read-only (as the `readOnly` option) or jailed (as the `jail` option: files change only in the project, see [Jailed mode](#jailed-mode-nix-tools-in-a-sandbox)). The indicator follows: `●` read-write, `○` read-only, `◐` jailed. On a backend that cannot enforce the choice (pi; claude-code for `j`) ash answers instead and the prompt names it; only without ash does the switch show `r!` / `j!`, and then queries are refused, never run unrestricted. A `terminalOnly` mode shows `t` here. |
 | `h` | `h:on` ⇄ `h:off` | terminal history (as the `history` option). On: your recent commands and their output reach the agent, a terminal helper. Off: a **folder agent**, a fresh coding agent in the current directory that sees none of your commands. Turning it over starts a new conversation. |
 | `f` | `f:direct` ⇄ `f:interactive` | only with history on (as the `followUp` option): whether the agent comes back after a command from this mode ran in your terminal (see `!command` below). |
 
@@ -500,9 +576,17 @@ them:
 | opencode | — | — | — | — |
 | ACP agents (vibe) | — | — | — ([wrapper](#other-backends-in-a-jail)) | — |
 
-On a backend that cannot enforce what a mode asks for, the query is
-**refused** with an error naming the gap, never run unrestricted. Pick a
-preset on ash or claude-code with ↑/↓, or pin the mode with `backend`.
+**Where a backend cannot enforce it, ash answers.** pi, opencode and ACP
+agents run their tools themselves, so agent-sh cannot hold them to
+read-only or terminal-only, and ACP takes no system prompt; claude-code
+cannot be jailed from outside. A query that needs one of those goes to ash,
+which enforces them all: the prompt names it (`ash (strata/swift-1.5) ○ ?`
+while your backend is pi), the switch says why (`→ ash (pi cannot enforce
+terminal-only)`), the mode card's backend row too, and ← ↑↓ steps ash's
+models. A query that needs nothing goes back to your backend. Only when ash
+is not available (no provider set up) is the query **refused** with an
+error naming the gap, never run unrestricted. Switching backends costs what
+it always does: a fresh conversation on pi and ash.
 
 **The terminal helper.** A mode with history on (`h:on`, the default) and no
 system prompt of its own sends a short built-in one along: the agent stages
@@ -510,8 +594,10 @@ the next command at your prompt with `suggest_command` and says what it does,
 reads the result of what you ran from `<shell_events>`, and still uses its
 tools when you ask it to do the work. With `h:off` (a folder agent) nothing is
 added: the backend works from its own instructions (`CLAUDE.md`, `AGENTS.md`,
-skills), like a coding agent freshly started in the directory. A mode's own
-`systemPrompt` replaces the helper text. The helper is only sent where the
+skills), like a coding agent freshly started in the directory. A
+terminal-only mode (`?`) gets the **terminal explainer** instead: it sees only
+the terminal's text and explains it. A mode's own `systemPrompt` replaces the
+helper and explainer text. The helper is only sent where the
 backend takes a system prompt (ash, claude-code, pi); elsewhere it is left
 out, never a reason to refuse the query. Enter in the ← picker shows which
 instructions a mode uses.
@@ -584,7 +670,7 @@ ash (strata/swift-1.5) ◐ ❯ the tests need jq, fix the failing one
 ##### Other backends in a jail
 
 claude-code and ACP agents run their own tools, so agent-sh cannot jail them
-from the outside, and `j` is refused on them. Instead, the whole agent can run
+from the outside: a `j` query answers on ash instead. Or the whole agent can run
 inside a jail wrapper (for example one built with
 [jail.nix](https://git.sr.ht/~alexdavid/jail.nix)); keep agent-sh's access at
 `rw`, since the wrapper is the boundary.
@@ -649,7 +735,7 @@ theme's accent; `#` magenta, `?` yellow, `-` green …; no other key is
 cyan), so the modes are told
 apart at a glance; the startup banner shows every key in its colour. Any
 other key in `agentModes` is ignored with a warning that lists these, and the
-banner shows the ones still free as "Configurable keys". Left out on purpose:
+banner shows the ones still free as "Free keys" (`/backend` sets them up). Left out on purpose:
 
 | Keys | Why |
 |---|---|
@@ -723,7 +809,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `diagnose` | `false` | Enable the `diagnose` tool — lets the agent evaluate JS expressions against its own runtime state (introspection; agent already has bash, so this is convenience, not new capability) |
 | `startupBanner` | `true` | Show the startup banner (backend / model / extensions / skills) on launch |
 | `promptIndicator` | `true` | Show a subtle agent-sh indicator in the shell prompt |
-| `agentModes` | `{ ">": {} }` | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); see [Agent modes and presets](#agent-modes-and-presets). |
+| `agentModes` | `>` and `?` (explain) | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); `false` turns a built-in key off. `/backend` writes it for you; see [Agent modes and presets](#agent-modes-and-presets). |
 | `agentPresets` | `[]` | Backend/model choices cycled with ↑/↓ in agent modes (history moves to Ctrl-P/Ctrl-N); see [Agent modes and presets](#agent-modes-and-presets). |
 | `toolMode` | `"api"` | How tools are presented to the LLM. `"api"` sends all tool schemas. `"deferred"` bundles extension tools behind a `use_extension(name, args)` meta-tool (saves prompt tokens, loses schema fidelity). `"deferred-lookup"` keeps extension schemas dormant until the model calls `load_tool(names[])` — loaded tools then become first-class on the next turn with full schemas. `"inline"` describes tools as text. |
 | `disabledExtensions` | `[]` | Names of user extensions in `~/.agent-sh/extensions/` to skip when auto-discovering. Match by basename without extension for files (`"peer-mesh"` matches `peer-mesh.ts`) or by directory name for dir-style extensions (`"superash"` matches `superash/index.ts`). Avoids having to rename files to `.disabled`. |
@@ -758,7 +844,7 @@ This means you can run a failing command, then type `> fix this` and the agent k
 |---|---|
 | `/help` | Show available commands |
 | `/model [name]` | Pick a model from a menu; with a name, switch to it directly |
-| `/backend [name]` | Pick a backend from a menu; with a name, switch to it directly |
+| `/backend [name]` | In the shell: set up the keys (backend, model, access, history, follow-up, label; new keys, remove) from menus, saved and live; see [`/backend`](#backend-set-up-the-keys). With a backend name, or `default <name>`, switch your backend. Other frontends: pick a backend from a menu |
 | `/theme [name]` | Switch the colour theme and save it: alone, to the next one (with `default` and `vibe`, a toggle); with a name, to that one |
 | `/thinking [level]` | Pick a reasoning effort from a menu, or set one directly (off, low, medium, high) |
 | `/compact` | Fire the compaction handler (a no-op stock — no strategy installed; active only with an installed `conversation:compact` advisor) |

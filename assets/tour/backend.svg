@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="633" height="288" viewBox="0 0 633 288" role="img" aria-label="agent-sh · fish · ~/projects/webapp">
+<rect width="633" height="288" rx="10" fill="#0d1117" stroke="#30363d"/>
+<path d="M0 10a10 10 0 0 1 10-10h613a10 10 0 0 1 10 10v20h-633z" fill="#161b22"/>
+<line x1="0" y1="30" x2="633" y2="30" stroke="#30363d"/>
+<text x="316.5" y="20" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="12">agent-sh · fish · ~/projects/webapp</text>
+<g font-family="ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
+<text x="14.0" y="57" fill="#6e7681" textLength="310.8" lengthAdjust="spacingAndGlyphs">@ (new key): access read-only (saved)</text>
+<text x="14.0" y="75" fill="#c9d1d9" textLength="193.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">ash (local/qwen3-coder)</text>
+<text x="215.6" y="75" fill="#3fb950">●</text>
+<text x="232.4" y="75" fill="#39c5cf" textLength="16.8" lengthAdjust="spacingAndGlyphs" font-weight="700">❯ </text>
+<text x="249.2" y="75" fill="#39c5cf" textLength="75.6" lengthAdjust="spacingAndGlyphs">/backend </text>
+<rect x="30.8" y="79" width="8.4" height="18" fill="#c9d1d9"/>
+<rect x="39.2" y="79" width="100.8" height="18" fill="#39c5cf"/>
+<text x="39.2" y="93" fill="#0d1117" textLength="100.8" lengthAdjust="spacingAndGlyphs">default     </text>
+<rect x="140.0" y="79" width="428.4" height="18" fill="#c9d1d9"/>
+<text x="140.0" y="93" fill="#0d1117" textLength="428.4" lengthAdjust="spacingAndGlyphs"> ash — your backend: keys without their own ask it </text>
+<text x="39.2" y="111" fill="#6e7681" textLength="470.4" lengthAdjust="spacingAndGlyphs">&gt;            agent · ash (default) · read-write · also #</text>
+<text x="39.2" y="129" fill="#6e7681" textLength="386.4" lengthAdjust="spacingAndGlyphs">-            claude · claude-code · read-write</text>
+<text x="39.2" y="147" fill="#6e7681" textLength="403.2" lengthAdjust="spacingAndGlyphs">@            agent @ · ash (default) · read-only</text>
+<text x="39.2" y="165" fill="#6e7681" textLength="436.8" lengthAdjust="spacingAndGlyphs">?            explain · ash (default) · terminal only</text>
+<text x="39.2" y="183" fill="#6e7681" textLength="235.2" lengthAdjust="spacingAndGlyphs">#            opens &gt; (agent)</text>
+<text x="39.2" y="201" fill="#6e7681" textLength="243.6" lengthAdjust="spacingAndGlyphs">&lt;            free — set it up</text>
+<text x="39.2" y="219" fill="#6e7681" textLength="243.6" lengthAdjust="spacingAndGlyphs">+            free — set it up</text>
+<text x="39.2" y="237" fill="#6e7681" textLength="243.6" lengthAdjust="spacingAndGlyphs">,            free — set it up</text>
+<text x="39.2" y="255" fill="#6e7681" textLength="243.6" lengthAdjust="spacingAndGlyphs">'            free — set it up</text>
+<text x="39.2" y="273" fill="#c9d1d9" textLength="210.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">↓ 2 more · type to filter</text>
+</g>
+</svg>

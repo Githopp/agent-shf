@@ -68,7 +68,8 @@ Leave the agent prompt.
 Cancel a running answer.
 .TP
 .BI / command
-Run a slash command, e.g. \fB/help\fR, \fB/model\fR, \fB/backend\fR, \fB/exit\fR,
+Run a slash command, e.g. \fB/help\fR, \fB/model\fR, \fB/backend\fR (set up the
+keys, see \fBMODES AND PRESETS\fR), \fB/exit\fR,
 or \fB/theme\fR (the colour theme: alone it toggles between \fBdefault\fR and
 \fBvibe\fR, with a name it picks one; saved as the \fBtheme\fR setting).
 .TP
@@ -79,8 +80,8 @@ Run the command at the shell prompt, as if typed. With \fBfollowUp\fR
 Type \fBexit\fR or press \fBCtrl-D\fR at the shell prompt, run \fBagent-sh exit\fR,
 or send \fB/exit\fR from an agent prompt.
 .PP
-Settings are read once, at startup.
-After editing \fI~/.agent-sh/settings.json\fR, leave agent-sh and start it again.
+What \fB/backend\fR changes is saved and applies at once. After editing
+\fI~/.agent-sh/settings.json\fR by hand, leave agent-sh and start it again.
 Starting \fBagent-sh\fR inside a running session is refused (nested sessions are not supported).
 .SH OPTIONS
 .TP
@@ -112,7 +113,23 @@ Each entry has a \fBlabel\fR and a \fBbackend\fR, \fBmodel\fR, or both
 (\fBprovider\fR when a model id is ambiguous on ash).
 The choice applies when you send a query, lasts for the session, and is not saved.
 .PP
-\fBagentModes\fR maps a trigger character to \fIhow\fR the agent answers:
+\fBagentModes\fR maps a trigger character to \fIhow\fR the agent answers.
+\fB>\fR (the agent) and \fB?\fR (\fIexplain\fR) are built in; \fB"?": false\fR turns
+\fB?\fR off, a \fB"?"\fR entry replaces it.
+.PP
+\fB?\fR explains what the terminal shows. It is terminal-only: it sees only the
+terminal's text (your recent commands and their output), cannot open files or
+folders or run commands, and can only stage a command at your prompt.
+.PP
+\fB/backend\fR sets the keys up from the agent prompt: a menu of your backend
+and every key, then a key's fields (\fBbackend\fR, \fBmodel\fR, \fBaccess\fR
+rw/r/j/t, \fBhistory\fR, \fBfollow-up\fR, \fBlabel\fR, \fBremove\fR), then a field's
+values. Each level can be typed: \fB/backend ? backend claude-code\fR,
+\fB/backend @ access r\fR. A change is saved to \fBagentModes\fR and the keys are
+registered again at once. \fB/backend\fR \fIname\fR or \fB/backend default\fR \fIname\fR
+switches your backend, the one keys without their own ask.
+.PP
+The options of a mode:
 .TP
 .B readOnly
 No file writes. Shell commands run inside a bubblewrap read-only sandbox
@@ -155,12 +172,14 @@ result and suggest the next command.
 .PP
 A mode with \fBreadOnly\fR, \fBterminalOnly\fR, \fBjail\fR or a system prompt only
 runs on a backend that enforces it (ash enforces all four, claude-code all but
-\fBjail\fR, pi system prompts only, opencode none).
-On any other backend the query is refused, never run unrestricted.
+\fBjail\fR, pi system prompts only, opencode and ACP agents none).
+On any other backend ash answers the query instead; the prompt names ash and
+says why. Only without ash is the query refused, never run unrestricted.
 .PP
 With history on and no system prompt of its own, a mode sends a short
 built-in \fIterminal helper\fR prompt where the backend takes one: stage the
-next command at the prompt, explain what the last one did.
+next command at the prompt, explain what the last one did. A terminal-only
+mode such as \fB?\fR gets the \fIterminal explainer\fR prompt instead.
 .PP
 Avoid triggers you type at the start of commands: \fB.\fR (source in bash),
 \fB,\fR (the Nix \fIcomma\fR tool), \fB!\fR (bash history).
@@ -175,7 +194,7 @@ Avoid triggers you type at the start of commands: \fB.\fR (source in bash),
     { "label": "pi deepseek", "backend": "pi", "model": "deepseek-chat" }
   ],
   "agentModes": {
-    "?": { "label": "man", "readOnly": true,
+    "=": { "label": "man", "readOnly": true,
            "systemPrompt": "Stage one command with suggest_command, then explain each flag in one line." },
     "#": { "label": "terminal", "terminalOnly": true }
   }
