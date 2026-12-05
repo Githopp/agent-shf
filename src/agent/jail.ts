@@ -115,6 +115,8 @@ export interface HarnessMounts {
   rw: string[];
   /** Inside those: what runs code later, outside the jail, read-only. */
   protect: string[];
+  /** Protected files that do not exist yet: moved away after the run if it made them. */
+  absent: string[];
   /** Jail-only copies: `src` (in ~/.agent-sh/jail) bound read-write at `dest`. */
   private: Array<{ src: string; dest: string }>;
 }
@@ -137,6 +139,8 @@ export interface JailProfile {
   /** The project is read-only too (`r` for a harness run whole in the jail). */
   readOnlyProject: boolean;
   harness?: HarnessMounts;
+  /** A folder of this jail's own (its sockets), bound read-write where it is. */
+  runDir?: string;
   /** Protected paths: made read-only (present), or restored after each run (absent). */
   protect: { present: string[]; absent: string[] };
 }
@@ -238,6 +242,7 @@ export function jailProfile(root: string, opts: JailOptions & {
   readOnlyProject?: boolean;
   harness?: HarnessMounts;
   support?: string[];
+  runDir?: string;
   home?: string;
   user?: string;
 } = {}): JailProfile {
@@ -262,6 +267,7 @@ export function jailProfile(root: string, opts: JailOptions & {
     missing,
     readOnlyProject: opts.readOnlyProject === true,
     ...(opts.harness ? { harness: opts.harness } : {}),
+    ...(opts.runDir ? { runDir: opts.runDir } : {}),
     protect: projectProtection(realpathOr(root)),
   };
 }
@@ -499,21 +505,23 @@ export function jailCommand(
   }
   for (const p of profile.harness?.rw ?? []) if (exists(p)) binds.push({ kind: "rw", src: p, dest: p });
   for (const { src, dest } of profile.harness?.private ?? []) {
-    if (!exists(src)) fs.mkdirSync(src, { recursive: true });
+    if (!exists(src)) fs.mkdirSync(src, { recursive: true, mode: 0o700 });
     binds.push({ kind: "rw", src, dest });
   }
+  if (profile.runDir) binds.push({ kind: "rw", src: profile.runDir, dest: profile.runDir });
   binds.sort((a, b) => depth(a.dest) - depth(b.dest));
   for (const b of binds) args.push(b.kind === "rw" ? "--bind" : "--ro-bind", b.src, b.dest);
 
   // Protected files inside the writable folders, last. `.git` is bound onto
-  // itself first: a mount point cannot be renamed away and replaced.
+  // itself first: a mount point cannot be renamed away and replaced. (A
+  // read-only project needs none of its own; a harness's still do.)
+  const protect = (profile.harness?.protect ?? []).filter(exists);
   if (!profile.readOnlyProject) {
     const dotGit = path.join(profile.root, ".git");
     if (profile.protect.present.some((p) => p.startsWith(dotGit + path.sep))) args.push("--bind", dotGit, dotGit);
-    const protect = [...profile.protect.present, ...(profile.harness?.protect ?? []).filter(exists)]
-      .sort((a, b) => depth(a) - depth(b));
-    for (const p of protect) args.push("--ro-bind", p, p);
+    protect.push(...profile.protect.present);
   }
+  for (const p of protect.sort((a, b) => depth(a) - depth(b))) args.push("--ro-bind", p, p);
 
   // DNS through pasta: its address in place of the host's resolver (whose
   // 127.0.0.53 is not reachable from the jail's network).
@@ -583,9 +591,13 @@ export function restoreProtected(profile: JailProfile): string[] {
   const moved: string[] = [];
   let quarantine: string | null = null;
   const move = (p: string) => {
-    quarantine ??= path.join(jailDir(), "quarantine", new Date().toISOString().replace(/[:.]/g, "-"), path.basename(profile.root));
-    const rel = path.relative(profile.root, p);
-    const dest = path.join(quarantine, rel);
+    quarantine ??= path.join(jailDir(), "quarantine", new Date().toISOString().replace(/[:.]/g, "-"));
+    // The project's paths by their place in it, a harness's under ~.
+    const inProject = within(p, profile.root);
+    const rel = inProject ? path.relative(profile.root, p) : `~/${path.relative(profile.home, p)}`;
+    const dest = inProject
+      ? path.join(quarantine, path.basename(profile.root), rel)
+      : path.join(quarantine, "home", path.relative(profile.home, p));
     try {
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.renameSync(p, dest);
@@ -597,6 +609,7 @@ export function restoreProtected(profile: JailProfile): string[] {
       } catch { /* leave it: reported by the caller as not restored */ }
     }
   };
+  for (const p of profile.harness?.absent ?? []) if (exists(p)) move(p);
   for (const p of profile.protect.absent) {
     if (!exists(p)) continue;
     if (path.basename(p) !== ".git") {
@@ -638,32 +651,53 @@ export function restoredNote(moved: string[]): string {
 /**
  * The jail as the agent's instructions describe it: what it may change, the
  * network, nix, VMs, and what to do for anything else. `shell` names how it
- * runs commands ("Shell commands", "Bash").
+ * runs commands ("Shell commands", "Bash"). `harness`: the agent itself runs
+ * whole in the jail (claude-code, pi, …), not only its tools; `egress`: with
+ * web off it still reaches its own API, through agent-sh's proxy.
  */
-export function jailInstructionsText(profile: JailProfile, opts: { shell?: string; suggest?: string } = {}): string {
+export function jailInstructionsText(
+  profile: JailProfile,
+  opts: { shell?: string; suggest?: string; harness?: string; egress?: boolean } = {},
+): string {
   const shell = opts.shell ?? "Shell commands";
   const suggest = opts.suggest ?? "suggest_command";
+  const whole = opts.harness !== undefined;
   const tools = getJailTools();
   const network: JailNetwork = !profile.web ? "off" : tools?.pasta ? "pasta" : "host";
   const nix = profile.nix && fs.existsSync("/nix/var/nix/daemon-socket/socket");
   const lines = [
-    "# Jailed mode",
+    profile.readOnlyProject ? "# Read-only mode (a jail)" : "# Jailed mode",
     profile.readOnlyProject
-      ? `You are in a jail with the project ${profile.root} read-only: you cannot change files anywhere.`
+      ? `You run in a jail with the project ${profile.root} read-only: you cannot change the user's files. ` +
+        "Do not try to; your edit tools fail with \"read-only file system\"."
       : `You can change files only under ${profile.root} (the project). Writes anywhere else are refused or vanish.`,
   ];
   if (profile.rw.length > 0) lines.push(`Also writable: ${profile.rw.join(", ")}.`);
   if (profile.ro.length > 0) lines.push(`Also readable: ${profile.ro.join(", ")}.`);
   lines.push(
-    `${shell} and your tools run in a sandbox built from nothing: the system (/nix, /etc, /usr) is read-only, ` +
-      "your home starts empty and /tmp is private (what you put there lasts only for this session), " +
-      "and the user's files, sessions, keys and services are not there." +
-      (opts.shell ? "" : " A program left running in the background is stopped when its command ends."),
-    "Protected, read-only even in the project: .git/config, .git/hooks and agent settings that run code " +
-      "(.claude/settings*.json, .mcp.json, opencode.json, .opencode, .pi, .vibe). " +
-      "So `git config`, `git remote add` and `git push -u` fail; commits work.",
+    whole
+      ? `You run whole in a sandbox built from nothing, with every command and tool: the system (/nix, /etc, /usr) is ` +
+        "read-only, your home holds only your own settings and sessions, /tmp is private (it lasts until you are " +
+        "restarted), and the user's other files, keys and services are not there."
+      : `${shell} and your tools run in a sandbox built from nothing: the system (/nix, /etc, /usr) is read-only, ` +
+        "your home starts empty and /tmp is private (what you put there lasts only for this session), " +
+        "and the user's files, sessions, keys and services are not there." +
+        (opts.shell ? "" : " A program left running in the background is stopped when its command ends."),
+  );
+  if (!profile.readOnlyProject) {
+    lines.push(
+      "Protected, read-only even in the project: .git/config, .git/hooks and agent settings that run code " +
+        "(.claude/settings*.json, .mcp.json, opencode.json, .opencode, .pi, .vibe)" +
+        (whole ? ", and your own settings, hooks, plugins and skills" : "") + ". " +
+        "So `git config`, `git remote add` and `git push -u` fail; commits work.",
+    );
+  }
+  lines.push(
     network === "off"
-      ? "There is no network: only loopback. Do not try to download anything" + (nix ? " except through nix." : ".")
+      ? (whole && opts.egress
+        ? "There is no network except your own API (through a proxy that refuses every other host). "
+        : "There is no network: only loopback. ") +
+        "Do not try to download anything" + (nix ? " except through nix." : ".")
       : network === "pasta"
         ? "The network works (the internet only: nothing on the user's machine is reachable)."
         : "The network works.",
@@ -703,8 +737,9 @@ export function jailInstructionsText(profile: JailProfile, opts: { shell?: strin
   }
   lines.push(
     `Nothing outside can be switched from here (sudo cannot work in the jail): for \`sudo nixos-rebuild switch\` ` +
-      `or any change outside the project, explain it and call ${suggest} so the user can run it.`,
-    "Delegating to other agents and typing into the user's shell are unavailable.",
+      "or any change outside the project, explain it and " +
+      (suggest ? `call ${suggest} so the user can run it.` : "give the user the command to run."),
   );
+  if (!whole) lines.push("Delegating to other agents and typing into the user's shell are unavailable.");
   return lines.join("\n");
 }

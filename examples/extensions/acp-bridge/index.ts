@@ -25,6 +25,13 @@
  * - Tools: the agent's own. Its permission requests are allowed once each,
  *   as agent-sh's other backends run their tools without asking; the
  *   agent's own approval settings still apply.
+ * - Jail (`j`): the agent's process starts in agent-sh's jail around the
+ *   project (files change only there; web on or off). A change of jail
+ *   restarts the process, and the session is loaded again when the agent
+ *   can (ACP loadSession). The agent is told about its jail at the start of
+ *   the session's next prompt. Vibe keeps ~/.vibe there (its config, trusted
+ *   folders and the like read-only); another agent sees an empty home, so
+ *   give it its config through the key's `jail.rw`, or its key in `env`.
  * - Not enforced, so modes needing them are refused on these backends (never
  *   run unrestricted): read-only, terminal-only, and mode system prompts
  *   (ACP has no channel for them).
@@ -56,7 +63,24 @@ interface SubmitEvent {
   query: string;
   readOnly?: boolean;
   terminalOnly?: boolean;
+  jail?: boolean | Json;
   systemPrompt?: unknown;
+}
+
+/** What the host's `sandbox:jail-spawn` gives back (see agent-sh's jail-harness.ts). */
+interface JailSpawn {
+  file: string;
+  args: string[];
+  env: Record<string, string>;
+  check(): { note: string };
+  done(): { note: string };
+}
+
+/** How the agent's process runs: plain, or in a jail around `dir`. */
+interface Want {
+  key: string;
+  dir: string;
+  jail?: boolean | Json;
 }
 
 // ── JSON-RPC 2.0 over newline-delimited JSON ─────────────────────────
@@ -289,7 +313,12 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
   let connecting: Promise<void> | null = null;
   let stderrTail = "";
   let agentVersion = "acp";
-  let session: { id: string; cwd: string } | null = null;
+  /** The session; `told`: what it was last told about a jail. */
+  let session: { id: string; cwd: string; told?: "jail" | "plain" } | null = null;
+  /** The running process: how it runs, its jail, and whether it can load a session. */
+  let running: { key: string; jail: JailSpawn | null; canLoad: boolean } | null = null;
+  /** A session to load in the next process (it was restarted for a change of jail). */
+  let carried: { id: string; cwd: string; told?: "jail" | "plain" } | null = null;
   let models: ModelState | null = null;
   /** A model picked before the session existed, applied when it opens. */
   let wantedModel: string | undefined;
@@ -348,24 +377,77 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
 
   // ── Connecting ──
 
-  const disconnect = () => {
-    turn?.fail(new Error(`${name} was stopped`));
+  /** The process goes; a turn in progress is not failed by it. */
+  const stopProcess = () => {
     peer?.close(new Error(`${name} was stopped`));
     if (child && child.exitCode === null) child.kill();
     child = null;
     peer = null;
     session = null;
     connecting = null;
+    running = null;
   };
 
-  const spawnAgent = async (): Promise<void> => {
+  const disconnect = () => {
+    turn?.fail(new Error(`${name} was stopped`));
+    carried = null;
+    stopProcess();
+  };
+
+  const plain = (dir: string): Want => ({ key: "plain", dir });
+
+  /** Whether the host can build a jail here (older hosts cannot). */
+  const jailAvailable = (): boolean => {
+    try {
+      return (call("sandbox:jail-status") as { available?: boolean } | null)?.available === true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** What the agent is told about its jail, at the start of a prompt. */
+  const jailNote = (want: Want): string => {
+    try {
+      const info = call("sandbox:jail-instructions", {
+        cwd: want.dir, jail: want.jail, harness: name, shell: "Commands", suggest: "",
+      }) as { text?: unknown } | null;
+      return typeof info?.text === "string" ? info.text : "";
+    } catch {
+      return "";
+    }
+  };
+
+  const spawnAgent = async (want: Want): Promise<void> => {
     stderrTail = "";
-    const proc = spawn(command[0]!, command.slice(1), {
-      cwd: cwd(),
-      env: { ...process.env, ...env },
+    let file = command[0]!;
+    let args = command.slice(1);
+    let spawnEnv: NodeJS.ProcessEnv = { ...process.env, ...env };
+    let jail: JailSpawn | null = null;
+    if (want.jail) {
+      const made = call("sandbox:jail-spawn", {
+        argv: command, cwd: want.dir, env: process.env, extraEnv: env, harness: name, jail: want.jail,
+      }) as JailSpawn | { error: string } | null | undefined;
+      if (!made || "error" in made) {
+        throw new Error(`${name}: no jail: ${made && "error" in made ? made.error : "this agent-sh cannot build one"}`);
+      }
+      jail = made;
+      file = made.file;
+      args = made.args;
+      spawnEnv = made.env;
+    }
+    const proc = spawn(file, args, {
+      cwd: want.dir,
+      env: spawnEnv,
       stdio: ["pipe", "pipe", "pipe"],
     });
     child = proc;
+    running = { key: want.key, jail, canLoad: false };
+    const thisRun = running;
+    proc.once("close", () => {
+      // What the jail moved away or refused since the last turn.
+      const note = jail?.done().note;
+      if (note) bus.emit("ui:info", { message: note });
+    });
     // agent-sh leaving takes the agent along (it may not stop on stdin EOF).
     const stopWithUs = () => { if (proc.exitCode === null) proc.kill(); };
     process.once("exit", stopWithUs);
@@ -409,16 +491,30 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
       exited,
     ]);
     if (typeof init?.agentInfo?.version === "string") agentVersion = init.agentInfo.version;
+    thisRun.canLoad = init?.agentCapabilities?.loadSession === true;
   };
 
-  /** A session in `dir`: the agent's process is started first when needed. */
-  const openSession = async (dir: string): Promise<void> => {
+  /** A session in `dir`: the agent's process is started first when needed
+   *  (as `want` says), and a session carried over a restart is loaded. */
+  const openSession = async (dir: string, want: Want = plain(dir)): Promise<void> => {
     if (!peer) {
-      connecting ??= spawnAgent().finally(() => { connecting = null; });
+      connecting ??= spawnAgent(want).finally(() => { connecting = null; });
       await connecting;
     }
     const rpc = peer;
     if (!rpc) throw new Error(`${name} is not running`);
+    const resume = carried && carried.cwd === dir && running?.canLoad ? carried : null;
+    carried = null;
+    if (resume) {
+      try {
+        // The agent replays the conversation as updates first: no turn
+        // is open and no session set, so they are not shown again.
+        await rpc.request("session/load", { sessionId: resume.id, cwd: dir, mcpServers: [] }, CONNECT_TIMEOUT_MS);
+        session = resume;
+        emitIdentity();
+        return;
+      } catch { /* a new session then */ }
+    }
     let result: Json;
     try {
       result = await rpc.request("session/new", { cwd: dir, mcpServers: [] }, CONNECT_TIMEOUT_MS);
@@ -548,9 +644,25 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
         bus.emit("agent:reset-session", {});
         bus.emit("ui:info", { message: `(${name}: new session in ${dir})` });
       }
-      if (!session) await Promise.race([openSession(dir), current.failed]);
+      // A jail is fixed when the process starts: another one (j or w
+      // flipped, another project) restarts it, keeping the session.
+      const jailed = e.jail !== undefined && e.jail !== false;
+      const want: Want = jailed ? { key: JSON.stringify({ jail: e.jail, dir }), dir, jail: e.jail! } : plain(dir);
+      if (running && running.key !== want.key) {
+        carried = session;
+        stopProcess();
+        bus.emit("ui:info", { message: `(${name}: restarting ${jailed ? "in a jail" : "outside the jail"})` });
+      }
+      if (!session) await Promise.race([openSession(dir, want), current.failed]);
       const ctxText = String(call("query-context:build") ?? "").trim();
-      const text = ctxText ? `${ctxText}\n\n${e.query}` : e.query;
+      // What the session was told about a jail, when that changed.
+      let jailText = "";
+      if (jailed && session!.told !== "jail") jailText = jailNote(want);
+      else if (!jailed && session!.told === "jail") {
+        jailText = "You no longer run in a jail: what was said about one before no longer applies.";
+      }
+      if (jailText) session!.told = jailed ? "jail" : "plain";
+      const text = [jailText && `<agent-sh>\n${jailText}\n</agent-sh>`, ctxText, e.query].filter(Boolean).join("\n\n");
       const result = await Promise.race([
         peer!.request("session/prompt", { sessionId: session!.id, prompt: [{ type: "text", text }] }),
         current.failed,
@@ -567,6 +679,9 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
       bus.emit("agent:error", { message: err instanceof Error ? err.message : String(err) });
     } finally {
       if (turn === current) turn = null;
+      // Protected paths the turn made are moved away, refused hosts named.
+      const note = running?.jail?.check().note;
+      if (note) bus.emit("ui:info", { message: note });
       bus.emit("agent:processing-done", {});
     }
   };
@@ -637,8 +752,10 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
 
   bus.emit("agent:register-backend", {
     name,
-    // Nothing is enforced: the agent's own tools decide what runs.
-    capabilities: {},
+    // The agent's own tools decide what runs; a jail holds the whole process.
+    capabilities: {
+      get jail() { return jailAvailable(); },
+    },
     models: () => modelCache.slice(),
     start: async () => {
       wireListeners();

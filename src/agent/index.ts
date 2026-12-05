@@ -11,7 +11,9 @@ import { LlmClient } from "./llm-client.js";
 import { attachAgentSurface } from "./surface.js";
 import { bindLlmClient } from "./llm-binding.js";
 import {
+  getSettings,
   globalSettingsService,
+  type JailSettings,
   type SettingsService,
   type ResolvedProvider,
 } from "../core/settings.js";
@@ -27,6 +29,7 @@ import activateOpencode from "./providers/opencode.js";
 import { findBash } from "../utils/executor.js";
 import { bubblewrapReadOnlyArgs, getReadOnlySandbox } from "./read-only-sandbox.js";
 import { getJailTools } from "./jail.js";
+import { jailInstructionsFor, jailSpawn, type JailSpawnRequest } from "./jail-harness.js";
 import { createBashTool } from "./tools/bash.js";
 import { createPwshTool } from "./tools/pwsh.js";
 import { createReadFileTool, type FileReadCache } from "./tools/read-file.js";
@@ -507,6 +510,13 @@ export function activateAgent(ctx: ExtensionContext): void {
     const tools = getJailTools();
     return { available: tools !== null, web: tools?.pasta ? "pasta" : "host" };
   });
+  // Backends that run whole in a jail (claude-code, ACP agents, opencode,
+  // pi) start their process through these: the command that runs it in a
+  // jail around its cwd (see jail-harness.ts), and what its agent is told.
+  const jailSection = (): JailSettings | undefined =>
+    ((ctx.call("config:settings") as { get(): { jail?: JailSettings } } | undefined)?.get() ?? getSettings()).jail;
+  ctx.define("sandbox:jail-spawn", (req: JailSpawnRequest) => jailSpawn(req, jailSection()));
+  ctx.define("sandbox:jail-instructions", (req: Parameters<typeof jailInstructionsFor>[0]) => jailInstructionsFor(req, jailSection()));
   agentBackend(ctx);
   const agentCtx = ctx as AgentContext;
   activateOpenrouter(agentCtx);

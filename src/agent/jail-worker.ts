@@ -42,14 +42,15 @@ interface Pending {
 const WORKER_PACKAGES = ["diff", "string-width", "strip-ansi", "@vscode/ripgrep"];
 
 /**
- * The worker's program and how node runs it, and the folders it loads from:
- * agent-sh's own (package.json) and the node_modules its packages resolve
- * to (a package manager may have put them above agent-sh's folder).
+ * How node runs one of agent-sh's programs in a jail (`jail-worker-main`,
+ * `jail-relay`), and the read-only folders that takes: node's own, agent-sh's
+ * (package.json) and the node_modules its packages resolve to (a package
+ * manager may have put them above agent-sh's folder).
  */
-function workerProgram(): { folders: string[]; argv: string[] } {
+export function jailedNodeProgram(name: "jail-worker-main" | "jail-relay"): { folders: string[]; argv: string[] } {
   const here = fileURLToPath(import.meta.url);
   const ext = path.extname(here);
-  const main = path.join(path.dirname(here), `jail-worker-main${ext}`);
+  const main = path.join(path.dirname(here), `${name}${ext}`);
   const folders = new Set([path.resolve(path.dirname(here), "..", "..")]);
   const marker = `${path.sep}node_modules${path.sep}`;
   const specifiers = [...WORKER_PACKAGES, ...(ext === ".ts" ? ["tsx"] : [])];
@@ -62,7 +63,7 @@ function workerProgram(): { folders: string[]; argv: string[] } {
   }
   // From the sources (tests, `npm run dev`) node needs tsx to load TypeScript.
   const loader = ext === ".ts" ? ["--import", import.meta.resolve("tsx")] : [];
-  return { folders: [...folders], argv: [process.execPath, ...loader, main] };
+  return { folders: [nodePrefix(), ...folders], argv: [process.execPath, ...loader, main] };
 }
 
 /** Folders of the skills the prompt lists, so read_file can open them in the jail. */
@@ -90,10 +91,10 @@ export class JailWorker {
   exited = false;
 
   constructor(readonly run: JailRun) {
-    const { folders, argv } = workerProgram();
+    const { folders, argv } = jailedNodeProgram("jail-worker-main");
     this.profile = jailProfile(run.root, {
       ...run.options,
-      support: [nodePrefix(), ...folders, ...skillDirs(run.root)],
+      support: [...folders, ...skillDirs(run.root)],
     });
     const cmd = jailCommand(this.profile, argv, { cwd: this.profile.root });
     this.child = spawn(cmd.file, cmd.args, { env: cmd.env, stdio: ["pipe", "pipe", "pipe"] });

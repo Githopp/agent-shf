@@ -3,6 +3,7 @@
  * over real stdio: connect, prompt turns, tool calls and permissions,
  * cancel, models, a crashing or dying agent, and a new session after cd.
  */
+import "../fixtures/jail-home.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -13,12 +14,16 @@ import { pathToFileURL } from "node:url";
 import { createCore } from "../../src/core/index.js";
 import { createSettingsService } from "../../src/core/settings.js";
 import type { AppConfig } from "../../src/shell/host-types.js";
+import { getJailTools } from "../../src/agent/jail.js";
+import { jailInstructionsFor, jailSpawn } from "../../src/agent/jail-harness.js";
 
 const BRIDGE_URL = pathToFileURL(path.resolve("examples/extensions/acp-bridge/index.ts")).href;
 const FAKE = path.resolve("tests/fixtures/fake-acp-agent.mjs");
 const bridgeModule = await import(BRIDGE_URL) as typeof import("../../examples/extensions/acp-bridge/index.ts");
 
 interface Loaded {
+  /** The shell's directory at the start (and the agent's log). */
+  dir: string;
   core: ReturnType<typeof createCore>;
   bus: ReturnType<typeof createCore>["bus"];
   events: Array<{ name: string; payload: any }>;
@@ -34,7 +39,7 @@ test.afterEach(async () => {
   await new Promise((r) => setTimeout(r, 30));
 });
 
-async function load(env: Record<string, string> = {}, opts: { context?: string } = {}): Promise<Loaded> {
+async function load(env: Record<string, string> = {}, opts: { context?: string; jail?: boolean } = {}): Promise<Loaded> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "acp-bridge-test-"));
   const logFile = path.join(dir, "received.jsonl");
   const core = createCore({
@@ -48,6 +53,12 @@ async function load(env: Record<string, string> = {}, opts: { context?: string }
   let cwd = dir;
   ctx.define("cwd", () => cwd);
   if (opts.context) ctx.define("query-context:build", () => opts.context);
+  if (opts.jail) {
+    // The host's handlers (src/agent/index.ts), as agent-sh defines them.
+    ctx.define("sandbox:jail-status", () => ({ available: true, web: "pasta" }));
+    ctx.define("sandbox:jail-spawn", (req: any) => jailSpawn(req));
+    ctx.define("sandbox:jail-instructions", (req: any) => jailInstructionsFor(req));
+  }
   bridgeModule.default(ctx);
   await core.activateBackend("fake");
   cleanups.push(() => {
@@ -57,7 +68,7 @@ async function load(env: Record<string, string> = {}, opts: { context?: string }
   // kill() runs when another backend activates; register an empty one for it.
   core.bus.emit("agent:register-backend", { name: "none", kill: () => {} });
   return {
-    core, bus: core.bus, events,
+    dir, core, bus: core.bus, events,
     received: () => fs.existsSync(logFile)
       ? fs.readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
       : [],
@@ -87,7 +98,8 @@ test("connects on activation: identity, models for the picker, the ACP handshake
   assert.deepEqual(b.core.handlers.call("backend:models", "fake"), [
     { id: "devstral-small", provider: "fake" }, { id: "devstral-medium", provider: "fake" },
   ]);
-  assert.deepEqual(b.core.handlers.call("backend:capabilities", "fake"), {}, "enforces nothing: restricted modes are refused");
+  assert.deepEqual(b.core.handlers.call("backend:capabilities", "fake"), { jail: false },
+    "enforces nothing (restricted modes are refused), and no jail on a host that cannot build one");
   const [init, session] = b.received();
   assert.equal(init.method, "initialize");
   assert.equal(init.params.protocolVersion, 1);
@@ -226,4 +238,47 @@ test("--backend vibe without the bridge points at acp-bridge", async () => {
   const { suggestBridgeFor } = await import("../../src/cli/install.js");
   assert.equal(suggestBridgeFor("vibe"), "acp-bridge");
   assert.equal(suggestBridgeFor("pi"), "pi-bridge");
+});
+
+const noJail = getJailTools() === null ? "no usable bubblewrap here" : false;
+
+test("j: the agent's process runs in the jail, is told so once, and keeps its session across a restart", { skip: noJail }, async () => {
+  const b = await load({ FAKE_ACP_LOAD: "1" }, { jail: true });
+  assert.deepEqual(b.core.handlers.call("backend:capabilities", "fake"), { jail: true });
+  await ask(b, "echo");
+  assert.equal(b.of("agent:response-done").at(-1).response, "echo", "plain: no jail note");
+
+  // Jailed: a restart in the jail, the session loaded there, the jail described once.
+  const probe = `/tmp/acp-jail-probe-${process.pid}`;
+  b.bus.emit("agent:submit", { query: "echo", jail: { web: false } } as never);
+  await waitFor(() => b.of("agent:processing-done").length >= 2);
+  const said = b.of("agent:response-done").at(-1).response as string;
+  assert.match(said, /^<agent-sh>\n# Jailed mode\n/);
+  assert.match(said, /There is no network/);
+  assert.match(said, /give the user the command to run/, "no suggest_command over ACP");
+  assert.ok(b.of("ui:info").some((i) => /fake: restarting in a jail/.test(i.message)));
+  const methods = b.received().map((m) => m.method).filter(Boolean);
+  assert.deepEqual(methods.filter((m) => m === "initialize" || m.startsWith("session/") && m !== "session/prompt"),
+    ["initialize", "session/new", "initialize", "session/load"]);
+  assert.equal(b.received().find((m) => m.method === "session/load").params.sessionId, "s1");
+  assert.equal(b.of("agent:response-chunk").filter((c) => c.blocks[0].text === "(replayed)").length, 0,
+    "the replay of the loaded session is not shown again");
+
+  const before = b.of("agent:processing-done").length;
+  b.bus.emit("agent:submit", { query: `shell: echo in > here.txt; echo out > ${probe}; grep -c : /proc/net/dev; ls -A "$HOME"`, jail: { web: false } } as never);
+  await waitFor(() => b.of("agent:processing-done").length > before);
+  const out = b.of("agent:response-done").at(-1).response as string;
+  assert.doesNotMatch(out, /<agent-sh>/, "told once per session");
+  assert.match(out, /^1$/m, "web off: loopback only");
+  assert.equal(fs.existsSync(probe), false, "its /tmp is the jail's own");
+  assert.equal(fs.readFileSync(path.join(b.dir, "here.txt"), "utf8"), "in\n", "the project is writable");
+  assert.doesNotMatch(out, /received\.jsonl\n[\s\S]*\.agent-sh/, "an empty home");
+  assert.equal(b.of("agent:error").length, 0);
+
+  // Out of the jail again: restarted plain, and told the jail is gone.
+  const n = b.of("agent:processing-done").length;
+  b.bus.emit("agent:submit", { query: "echo" });
+  await waitFor(() => b.of("agent:processing-done").length > n);
+  assert.match(b.of("agent:response-done").at(-1).response, /^<agent-sh>\nYou no longer run in a jail/);
+  assert.ok(b.of("ui:info").some((i) => /fake: restarting outside the jail/.test(i.message)));
 });

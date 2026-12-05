@@ -43,7 +43,8 @@ declare module "../core/event-bus.js" {
       readOnly?: boolean;
       terminalOnly?: boolean;
       /** Change files only in the project around the shell's cwd (backends with
-       *  capabilities.jail); options say what else the jail reaches (web, kvm, nix, rw, ro). */
+       *  capabilities.jail); options say what else the jail reaches (web, kvm, nix, rw, ro,
+       *  egress). Backends other than ash run whole in it (see jail-harness.ts). */
       jail?: boolean | import("./jail.js").JailOptions;
       systemPrompt?: { text: string; mode: "append" | "replace" };
     };

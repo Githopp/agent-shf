@@ -4,9 +4,19 @@
  * a generated client; events stream over a single global SSE channel.
  *
  * Requires opencode authenticated locally (`opencode auth login`).
+ *
+ * Jail (`j`): the server (`opencode serve`) starts in agent-sh's jail around
+ * the session's project instead, reached through a socket the jail hands
+ * out. A change of jail restarts it; the session goes on (opencode keeps it
+ * on disk). Its data stays shared; its config and the programs it keeps in
+ * ~/.local/share/opencode/bin stay read-only, and the packages it installs
+ * are the jail's own.
  */
+import { spawn, type ChildProcess } from "node:child_process";
+import * as net from "node:net";
 import {
   createOpencode,
+  createOpencodeClient,
   type OpencodeClient,
   type Event,
   type Part,
@@ -60,6 +70,56 @@ function parseUnifiedDiff(patch: string): DiffResult | null {
   return { hunks, added, removed, isIdentical: added + removed === 0, isNewFile: false };
 }
 
+/** What the host's `sandbox:jail-spawn` gives back (see agent-sh's jail-harness.ts). */
+interface JailSpawn {
+  file: string;
+  args: string[];
+  env: Record<string, string>;
+  ingress?: () => Promise<{ url: string; close(): void }>;
+  check(): { note: string };
+  done(): { note: string };
+}
+
+interface SubmitEvent {
+  query: string;
+  jail?: boolean | object;
+}
+
+/** A free TCP port on this machine's loopback (a jail without its own
+ *  network shares it). */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address() as net.AddressInfo;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+/** Until `proc` prints that its server listens (or fails, or `ms` pass). */
+function serverUp(proc: ChildProcess, ms: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let output = "";
+    const timer = setTimeout(() => fail(`no server after ${Math.round(ms / 1000)}s`), ms);
+    const fail = (why: string) => {
+      clearTimeout(timer);
+      reject(new Error(`${why}${output.trim() ? `\n${output.trim().split("\n").slice(-6).join("\n")}` : ""}`));
+    };
+    proc.stdout!.on("data", (chunk: Buffer) => {
+      output += chunk.toString();
+      if (/opencode server listening/.test(output)) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    proc.stderr!.on("data", (chunk: Buffer) => { output = (output + chunk.toString()).slice(-4000); });
+    proc.once("error", (err) => fail(`cannot start opencode: ${err.message}`));
+    proc.once("exit", (code) => fail(`opencode exited (${code})`));
+  });
+}
+
 export default function activate(ctx: ExtensionContext): void {
   const { bus, call } = ctx;
   const compositor = ctx.shell?.compositor;
@@ -69,7 +129,21 @@ export default function activate(ctx: ExtensionContext): void {
     return typeof v === "string" && v ? v : process.cwd();
   };
 
+  /** Whether the host can build a jail here (older hosts cannot). */
+  const jailAvailable = (): boolean => {
+    try {
+      return (call("sandbox:jail-status") as { available?: boolean } | null)?.available === true;
+    } catch {
+      return false;
+    }
+  };
+
   let runtime: { client: OpencodeClient; server: { url: string; close(): void } } | null = null;
+  /** How the server runs ("plain", or its jail's options), and its jail. */
+  let runtimeKey = "plain";
+  let runtimeJail: JailSpawn | null = null;
+  /** What the session was last told about a jail. */
+  let told: "jail" | "plain" = "plain";
   let sessionId: string | null = null;
   // opencode treats `directory` as the project ID and routes its SSE event
   // stream per-project. If we let prompts use the user's PTY cwd freely,
@@ -409,6 +483,73 @@ export default function activate(ctx: ExtensionContext): void {
     }
   }
 
+  /** opencode's server: through the SDK, or in the host's jail around `dir`. */
+  async function startRuntime(jail: SubmitEvent["jail"], dir: string): Promise<void> {
+    serverAbort = new AbortController();
+    if (!jail) {
+      // port: 0 dodges collision with SDK default 4096 (override via OPENCODE_SDK_PORT).
+      const port = process.env.OPENCODE_SDK_PORT ? Number(process.env.OPENCODE_SDK_PORT) : 0;
+      runtime = await createOpencode({ signal: serverAbort.signal, port });
+      runtimeKey = "plain";
+      runtimeJail = null;
+    } else {
+      const port = await freePort();
+      const made = call("sandbox:jail-spawn", {
+        argv: ["opencode", "serve", "--hostname=127.0.0.1", `--port=${port}`],
+        cwd: dir, env: process.env, harness: "opencode", jail, ingressPort: port,
+      }) as JailSpawn | { error: string } | null | undefined;
+      if (!made || "error" in made || !made.ingress) {
+        throw new Error(`no jail: ${made && "error" in made ? made.error : "this agent-sh cannot build one"}`);
+      }
+      const proc = spawn(made.file, made.args, { cwd: dir, env: made.env, stdio: ["ignore", "pipe", "pipe"] });
+      // agent-sh leaving takes the server along.
+      const stopWithUs = () => { if (proc.exitCode === null) proc.kill(); };
+      process.once("exit", stopWithUs);
+      proc.once("close", () => {
+        process.off("exit", stopWithUs);
+        const note = made.done().note;
+        if (note) bus.emit("ui:info", { message: note });
+      });
+      try {
+        await serverUp(proc, 30_000);
+      } catch (err) {
+        stopWithUs();
+        throw err;
+      }
+      const ingress = await made.ingress();
+      runtime = {
+        client: createOpencodeClient({ baseUrl: ingress.url }),
+        server: { url: ingress.url, close: () => { ingress.close(); stopWithUs(); } },
+      };
+      runtimeKey = JSON.stringify(jail);
+      runtimeJail = made;
+    }
+    streamAbort = new AbortController();
+    // Subscribe before creating the session so we don't miss early events.
+    void consumeEvents(runtime.client, streamAbort.signal);
+  }
+
+  function stopRuntime(): void {
+    streamAbort?.abort();
+    serverAbort?.abort();
+    runtime?.server.close();
+    runtime = null;
+    runtimeKey = "plain";
+    runtimeJail = null;
+  }
+
+  /** What the agent is told about its jail, at the start of a prompt. */
+  const jailNote = (jail: SubmitEvent["jail"]): string => {
+    try {
+      const info = call("sandbox:jail-instructions", {
+        cwd: sessionDirectory ?? cwd(), jail, harness: "opencode", shell: "Bash", suggest: "",
+      }) as { text?: unknown } | null;
+      return typeof info?.text === "string" ? info.text : "";
+    } catch {
+      return "";
+    }
+  };
+
   async function consumeEvents(client: OpencodeClient, signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       try {
@@ -425,7 +566,8 @@ export default function activate(ctx: ExtensionContext): void {
   }
 
   const wireListeners = () => {
-    const onSubmit = async ({ query: userQuery }: { query: string }) => {
+    const onSubmit = async (e: SubmitEvent) => {
+      const userQuery = e.query;
       if (!runtime || !sessionId) {
         bus.emit("agent:error", {
           message: booting ? "opencode is still starting up..." : "opencode session not initialized",
@@ -436,6 +578,22 @@ export default function activate(ctx: ExtensionContext): void {
 
       bus.emit("agent:query", { query: userQuery });
       bus.emit("agent:processing-start", {});
+
+      // A jail is fixed when the server starts: another one (j or w flipped)
+      // restarts it. The session goes on: opencode keeps it on disk.
+      const jailed = e.jail !== undefined && e.jail !== false;
+      if ((jailed ? JSON.stringify(e.jail) : "plain") !== runtimeKey) {
+        bus.emit("ui:info", { message: `(opencode: restarting ${jailed ? "in a jail" : "outside the jail"})` });
+        stopRuntime();
+        try {
+          await startRuntime(jailed ? e.jail : undefined, sessionDirectory ?? cwd());
+        } catch (err) {
+          bus.emit("agent:error", { message: `opencode: ${err instanceof Error ? err.message : String(err)}` });
+          bus.emit("agent:processing-done", {});
+          return;
+        }
+      }
+      const client = runtime!.client;
       turnText = "";
       cancelledTurn = false;
       turnIdleSeen = false;
@@ -447,10 +605,15 @@ export default function activate(ctx: ExtensionContext): void {
       });
 
       const ctxText = String(call("query-context:build") ?? "").trim();
-      const finalPrompt = ctxText ? `${ctxText}\n\n${userQuery}` : userQuery;
+      // What the session was told about a jail, when that changed.
+      let jailText = "";
+      if (jailed && told !== "jail") jailText = jailNote(e.jail);
+      else if (!jailed && told === "jail") jailText = "You no longer run in a jail: what was said about one before no longer applies.";
+      if (jailText) told = jailed ? "jail" : "plain";
+      const finalPrompt = [jailText && `<agent-sh>\n${jailText}\n</agent-sh>`, ctxText, userQuery].filter(Boolean).join("\n\n");
 
       try {
-        const res = await runtime.client.session.prompt({
+        const res = await client.session.prompt({
           sessionID: sessionId,
           directory: sessionDirectory ?? undefined,
           parts: [{ type: "text", text: finalPrompt }],
@@ -486,6 +649,9 @@ export default function activate(ctx: ExtensionContext): void {
         }
       } finally {
         pendingTurnEnd = null;
+        // Protected paths the turn made are moved away, refused hosts named.
+        const note = runtimeJail?.check().note;
+        if (note) bus.emit("ui:info", { message: note });
         bus.emit("agent:processing-done", {});
       }
     };
@@ -506,6 +672,7 @@ export default function activate(ctx: ExtensionContext): void {
       sessionDirectory = cwd();
       const res = await runtime.client.session.create({ directory: sessionDirectory });
       sessionId = res.data?.id ?? null;
+      told = "plain";
     };
 
     bus.on("agent:submit", onSubmit);
@@ -525,19 +692,15 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.emit("agent:register-backend", {
     name: "opencode",
+    // Its own tools decide what runs; a jail holds the whole server.
+    capabilities: {
+      get jail() { return jailAvailable(); },
+    },
     start: async () => {
       try {
-        serverAbort = new AbortController();
-        // port: 0 dodges collision with SDK default 4096 (override via OPENCODE_SDK_PORT).
-        const port = process.env.OPENCODE_SDK_PORT ? Number(process.env.OPENCODE_SDK_PORT) : 0;
-        runtime = await createOpencode({ signal: serverAbort.signal, port });
-
-        streamAbort = new AbortController();
-        // Subscribe before creating the session so we don't miss early events.
-        void consumeEvents(runtime.client, streamAbort.signal);
-
+        await startRuntime(undefined, cwd());
         sessionDirectory = cwd();
-        const res = await runtime.client.session.create({ directory: sessionDirectory });
+        const res = await runtime!.client.session.create({ directory: sessionDirectory });
         sessionId = res.data?.id ?? null;
         if (!sessionId) throw new Error("session.create returned no id");
 
@@ -553,10 +716,7 @@ export default function activate(ctx: ExtensionContext): void {
     },
     kill: () => {
       unwireListeners();
-      streamAbort?.abort();
-      serverAbort?.abort();
-      runtime?.server.close();
-      runtime = null;
+      stopRuntime();
       sessionId = null;
       sessionDirectory = null;
       announcedTools.clear();

@@ -54,6 +54,14 @@ export interface JailSettings {
   rw?: string[];
   /** More readable folders, e.g. a sibling project. */
   ro?: string[];
+  /**
+   * With web off, a backend that runs whole in the jail (claude-code, pi,
+   * opencode, an ACP agent) still reaches its own API through agent-sh's
+   * proxy: these hosts are added to the ones it knows (`host` is port 443,
+   * `host:port` another, `*.example.com` any below). ash needs none: it asks
+   * its API from outside the jail.
+   */
+  egress?: string[];
 }
 
 /** A jail's web when nothing says otherwise. */
@@ -61,11 +69,11 @@ export const JAIL_WEB_DEFAULT = true;
 
 /**
  * A key's jail options on top of the `jail` section: web, kvm and nix are
- * replaced, rw and ro added to.
+ * replaced, rw, ro and egress added to.
  */
 export function mergeJailSettings(base: JailSettings | undefined, own: JailSettings | undefined): JailSettings {
   const out: JailSettings = { ...base, ...own };
-  for (const list of ["rw", "ro"] as const) {
+  for (const list of ["rw", "ro", "egress"] as const) {
     const all = [...new Set([...(base?.[list] ?? []), ...(own?.[list] ?? [])])];
     if (all.length > 0) out[list] = all;
     else delete out[list];

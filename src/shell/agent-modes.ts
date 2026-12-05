@@ -720,8 +720,10 @@ export function registerAgentModes(
       }
     };
 
-    /** The mode card's lines for a jail: its web, and what else it reaches. */
-    const jailRows = (): Array<[string, string]> => {
+    /** The mode card's lines for a jail: its web, and what else it reaches.
+     *  A backend other than ash runs whole in the jail, so with web off it
+     *  reaches its own API through agent-sh's proxy (ash asks from outside). */
+    const jailRows = (backend: string | undefined): Array<[string, string]> => {
       const status = call?.("sandbox:jail-status") as { available: boolean; web: "pasta" | "host" } | null | undefined;
       const o = mode.jailOptions;
       const nix = o.nix !== false;
@@ -735,6 +737,7 @@ export function registerAgentModes(
             ? "on — shares this machine's network (pasta is not installed): its services are reachable"
             : "on — the internet; nothing on this machine is reachable",
       ]];
+      if (!state.web && backend && backend !== "ash") rows.push(["api", `${backend} still reaches its own API, through a proxy`]);
       const missing = (p: string) => !fs.existsSync(path.resolve(p.replace(/^~(?=$|\/)/, os.homedir())));
       const list = (paths: string[] | undefined) =>
         (paths ?? []).map((p) => (missing(p) ? `${p} (missing, left out)` : p)).join(", ");
@@ -770,7 +773,7 @@ export function registerAgentModes(
         ["backend", shownBackend],
         ["model", model ?? "the backend's current model"],
         ["access", access],
-        ...(jailedNow() ? jailRows() : []),
+        ...(jailedNow() ? jailRows(backend) : []),
         ["history", state.history
           ? "on — your recent commands and output reach the agent"
           : "off — folder agent, no terminal history"],

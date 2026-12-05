@@ -282,8 +282,55 @@ test("claude-code declares the restrictions it enforces", async () => {
   const active = core.handlers.call("backend:active") as { name: string; capabilities: Record<string, boolean> };
   assert.deepEqual(active, {
     name: "claude-code",
-    capabilities: { readOnly: true, terminalOnly: true, systemPrompt: true },
+    capabilities: { readOnly: true, terminalOnly: true, systemPrompt: true, jail: false },
+  }, "no jail on a host that cannot build one");
+  core.handlers.define("sandbox:jail-status", () => ({ available: true, web: "pasta" }));
+  assert.equal((core.handlers.call("backend:capabilities", "claude-code") as { jail: boolean }).jail, true);
+});
+
+test("j: Claude Code's process starts in the host's jail, asks nothing there, and says what the jail did after the answer", async () => {
+  const { core, bus } = await loadBridge();
+  const spawns: Array<Record<string, unknown>> = [];
+  core.handlers.define("sandbox:jail-instructions", (req: { jail: { web?: boolean } }) =>
+    ({ text: "# Jailed mode\n(the jail)", web: req.jail.web !== false }));
+  core.handlers.define("sandbox:jail-spawn", (req: Record<string, unknown>) => {
+    spawns.push(req);
+    return {
+      file: "/bin/sh", args: ["-c", "cat >/dev/null"], env: { PATH: process.env.PATH ?? "" },
+      done: () => ({ moved: [".mcp.json"], denied: [], note: "[jail: .mcp.json moved]" }),
+    };
   });
+  const infos = collect<{ message: string }>(bus, "ui:info");
+  const order: string[] = [];
+  bus.on("ui:info", () => order.push("info"));
+  bus.on("agent:processing-done", () => order.push("done"));
+
+  bus.emit("agent:submit", { query: "build it", jail: { web: false } } as never);
+  await flush();
+  const opts = stubModule.__queryCalls().at(-1)!.options as Record<string, any>;
+  assert.equal(opts.permissionMode, "bypassPermissions");
+  assert.equal(opts.allowDangerouslySkipPermissions, true);
+  assert.deepEqual(opts.disallowedTools, ["WebSearch", "WebFetch"], "web off: no web tools (WebSearch runs on Anthropic's side)");
+  assert.match(opts.systemPrompt.append, /# Jailed mode\n\(the jail\)/);
+
+  const child = opts.spawnClaudeCodeProcess({
+    command: "/x/claude", args: ["--output-format", "stream-json"], cwd: "/", env: { CLAUDE_X: "1" }, signal: new AbortController().signal,
+  });
+  assert.deepEqual(spawns, [{
+    argv: ["/x/claude", "--output-format", "stream-json"], cwd: "/", env: { CLAUDE_X: "1" }, harness: "claude-code", jail: { web: false },
+  }]);
+  child.stdin.end();
+  await new Promise((r) => child.on("exit", r));
+  stubModule.__endQuery();
+  await flush(20);
+  assert.deepEqual(infos.map((i) => i.message), ["[jail: .mcp.json moved]"]);
+  assert.deepEqual(order, ["info", "done"], "the note comes after the answer, before the prompt returns");
+
+  const webOn = await submitAndGetOptions(bus, { query: "q", jail: { web: true } });
+  assert.equal((webOn as any).disallowedTools, undefined);
+  const plain = await submitAndGetOptions(bus, { query: "q" });
+  assert.equal(plain.permissionMode, "acceptEdits", "outside the jail: as before");
+  assert.equal((plain as any).spawnClaudeCodeProcess, undefined);
 });
 
 test("a read-only run keeps only read tools and runs Bash through the host's sandbox argv", async () => {

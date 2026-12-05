@@ -110,3 +110,8 @@ const server = {
 export async function createOpencode() {
   return { client, server };
 }
+
+/** The client for a server started elsewhere (the bridge's jailed one). */
+export function createOpencodeClient() {
+  return client;
+}

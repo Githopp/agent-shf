@@ -5,13 +5,16 @@
 //   FAKE_ACP_CRASH  = 1                        print a traceback and exit 1 at once
 //   FAKE_ACP_AUTH   = 1                        session/new fails: authentication required
 //   FAKE_ACP_LOG    = <file>                   append every message it receives
+//   FAKE_ACP_LOAD   = 1                        offers loadSession (session/load)
 //
 // session/prompt answers by the prompt's last line:
 //   "tools"  a tool call that asks for permission, then completes
 //   "slow"   streams, then waits for session/cancel
 //   "die"    exits mid-turn
 //   "echo"   answers with the whole prompt it got
+//   "shell: <command>"  runs it with sh where the agent runs; answers its output
 //   other    a thought and "Hello world"
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 
 if (process.env.FAKE_ACP_CRASH === "1") {
@@ -52,6 +55,11 @@ async function prompt(id, params) {
   if (last === "die") {
     process.stderr.write("boom\n");
     process.exit(3);
+  }
+  if (last.startsWith("shell: ")) {
+    const run = spawnSync("sh", ["-c", last.slice(7)], { encoding: "utf8" });
+    update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: run.stdout + run.stderr } });
+    return send({ id, result: { stopReason: "end_turn" } });
   }
   if (last === "echo") {
     update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
@@ -115,7 +123,7 @@ process.stdin.on("data", (chunk) => {
         process.stdout.write("vibe: some log line that is not JSON\n");
         send({ id, result: {
           protocolVersion: 1,
-          agentCapabilities: { loadSession: false, promptCapabilities: { image: false } },
+          agentCapabilities: { loadSession: process.env.FAKE_ACP_LOAD === "1", promptCapabilities: { image: false } },
           agentInfo: { name: "fake", version: "9.9" },
           authMethods: [],
         } });
@@ -134,6 +142,11 @@ process.stdin.on("data", (chunk) => {
           } } : {}),
           ...(modelsMode === "config" ? { configOptions: configOptions() } : {}),
         } });
+        break;
+      case "session/load":
+        // Replays the session first, as ACP agents do.
+        update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "(replayed)" } });
+        send({ id, result: {} });
         break;
       case "session/set_model":
         model = params.modelId;

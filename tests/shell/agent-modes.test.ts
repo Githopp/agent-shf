@@ -607,6 +607,7 @@ test("w turns the jail's web off and on for the session; the card says what each
   picker.cycle(1);
   assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "j", "[w:off]"]);
   assert.match(picker.card!(80).map(strip).join("\n"), /web\s+off — loopback only \(nix still downloads through its daemon\)/);
+  assert.doesNotMatch(picker.card!(80).map(strip).join("\n"), /\bapi\b/, "ash asks its API from outside the jail");
   agent!.onSubmit("q", h.bus);
   await flush();
   assert.deepEqual(h.submits.at(-1)!.jail, { rw: ["~/.cache/shared"], nix: true, ro: ["/srv/docs"], web: false });
@@ -617,6 +618,17 @@ test("w turns the jail's web off and on for the session; the card says what each
   again.cycle(1);
   again.cancel();
   assert.deepEqual(segmentTexts(agent!.picker!()!), ["f:direct", "h:on", "j", "w:off"], "Esc undoes it");
+});
+
+test("a backend that runs whole in the jail: with web off the card says it still reaches its API", () => {
+  const h = withBackends({
+    active: "claude-code", models: MODEL_LISTS, caps: { "claude-code": { ...FULL, jail: true } },
+    jailStatus: { available: true, web: "pasta" },
+  });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({ agentModes: { ">": { jail: { web: false } } } }), { presets: [], call: h.call });
+  const card = agent!.picker!()!.card!(80).map(strip).join("\n");
+  assert.match(card, /access\s+jailed — files change only in this project/);
+  assert.match(card, /api\s+claude-code still reaches its own API, through a proxy/);
 });
 
 test("a jail on a backend that cannot hold one is marked and the query refused", async () => {

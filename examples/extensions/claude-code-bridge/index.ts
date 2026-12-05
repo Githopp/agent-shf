@@ -7,6 +7,10 @@
  *    host's bubblewrap read-only sandbox (no bwrap → no Bash at all)
  *  - terminalOnly: no built-in tools; answers come from <shell_events>
  *  - systemPrompt: appended to (or replacing) Claude Code's system prompt
+ *  - jail: the Claude Code process itself starts in agent-sh's jail (files
+ *    change only in the project; web on or off), through the host's
+ *    `sandbox:jail-spawn`. Each query is a process of its own, so a change
+ *    of jail takes effect on the next one.
  * Restricted runs also load no filesystem settings, plugins or MCP servers,
  * so nothing outside this list can hand the model a write path.
  *
@@ -19,8 +23,9 @@
  *     "executable": "/run/current-system/sw/bin/claude" // default: the SDK's bundled CLI, else `claude` on PATH
  *   }
  */
-import { createSdkMcpServer, query, tool, type Query } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, query, tool, type Query, type SpawnOptions, type SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { spawn } from "node:child_process";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -42,7 +47,16 @@ interface SubmitEvent {
   query: string;
   readOnly?: boolean;
   terminalOnly?: boolean;
+  jail?: boolean | object;
   systemPrompt?: { text: string; mode: "append" | "replace" };
+}
+
+/** What the host's `sandbox:jail-spawn` gives back (see agent-sh's jail-harness.ts). */
+interface JailSpawn {
+  file: string;
+  args: string[];
+  env: Record<string, string>;
+  done(): { moved: string[]; denied: string[]; note: string };
 }
 
 /**
@@ -99,6 +113,69 @@ export default function activate(ctx: ExtensionContext): void {
       return Array.isArray(argv) && argv.length > 0 ? argv as string[] : null;
     } catch {
       return null;
+    }
+  };
+
+  /** Whether the host can build a jail here (older hosts cannot). */
+  const jailAvailable = (): boolean => {
+    try {
+      return (call("sandbox:jail-status") as { available?: boolean } | null)?.available === true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** What the agent is told about its jail, and whether its web is on
+   *  (null: the host cannot build one). */
+  const jailInfo = (e: SubmitEvent): { text: string; web: boolean } | null => {
+    try {
+      const info = call("sandbox:jail-instructions", {
+        cwd: cwd(), jail: e.jail, harness: "claude-code", shell: "Bash", suggest: "suggest_command",
+      }) as { text?: unknown; web?: unknown } | null;
+      return info && typeof info.text === "string" ? { text: info.text, web: info.web === true } : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** One jailed query's process: when it ended, and what the jail said then. */
+  interface JailedRun {
+    ended?: Promise<string>;
+  }
+
+  /**
+   * Claude Code's process, started in the host's jail around the project.
+   * Its stderr is kept for the message when it fails; what the jail moved
+   * away or refused is said after the answer (run.ended).
+   */
+  const spawnJailed = (e: SubmitEvent, run: JailedRun) => (opts: SpawnOptions): SpawnedProcess => {
+    const where = opts.cwd ?? cwd();
+    const jail = call("sandbox:jail-spawn", {
+      argv: [opts.command, ...opts.args], cwd: where, env: opts.env, harness: "claude-code", jail: e.jail,
+    }) as JailSpawn | { error: string } | null | undefined;
+    if (!jail || "error" in jail) {
+      throw new Error(`jail: ${jail && "error" in jail ? jail.error : "this agent-sh cannot build one"}`);
+    }
+    const child = spawn(jail.file, jail.args, { cwd: where, env: jail.env, stdio: ["pipe", "pipe", "pipe"], signal: opts.signal });
+    let stderr = "";
+    child.stderr!.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-4000); });
+    run.ended = new Promise((resolve) => {
+      const end = (failed: string) => resolve([jail.done().note, failed].filter(Boolean).join("\n"));
+      child.once("error", (err) => end(`claude-code (jail): cannot start: ${err.message}`));
+      child.once("exit", (code) => end(code !== 0 && code !== null && stderr.trim() ? `claude-code (jail): ${stderr.trim()}` : ""));
+    });
+    return child as SpawnedProcess;
+  };
+
+  /** After a jailed query: what its jail said, once the process has ended
+   *  (it closes right after the answer; a few seconds at most). */
+  const reportJail = async (run: JailedRun): Promise<void> => {
+    if (!run.ended) return;
+    const said = await Promise.race([run.ended, new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
+    if (said === null) {
+      void run.ended.then((late) => { if (late) bus.emit("ui:info", { message: late }); });
+    } else if (said) {
+      bus.emit("ui:info", { message: said });
     }
   };
 
@@ -193,7 +270,7 @@ export default function activate(ctx: ExtensionContext): void {
   // ── Per-run options ─────────────────────────────────────────────
 
   /** SDK options for one query, from the mode flags agent-sh passed along. */
-  function runOptions(e: SubmitEvent): Record<string, unknown> {
+  function runOptions(e: SubmitEvent, run: JailedRun): Record<string, unknown> {
     const restricted = e.readOnly === true || e.terminalOnly === true;
     const bashSandboxed = e.readOnly === true && e.terminalOnly !== true && readOnlyArgv("true") !== null;
 
@@ -214,13 +291,18 @@ export default function activate(ctx: ExtensionContext): void {
 
     const hostText = "You are running inside agent-sh, a terminal wrapper. Recent shell activity arrives in " +
       "<shell_events>. To hand the user a command to run, call suggest_command.";
+    // agent-sh sends jail only for a run that is not restricted.
+    const jailed = !restricted && e.jail !== undefined && e.jail !== false;
+    const jail = jailed ? jailInfo(e) : null;
+    if (jailed && jail === null) throw new Error("jail: this agent-sh cannot build one here");
+    const jailInstructions = jail?.text ?? null;
 
     const systemPrompt = e.systemPrompt?.mode === "replace"
-      ? [e.systemPrompt.text, modeText].filter(Boolean).join("\n\n")
+      ? [e.systemPrompt.text, modeText, jailInstructions ?? ""].filter(Boolean).join("\n\n")
       : {
           type: "preset" as const,
           preset: "claude_code" as const,
-          append: [hostText, modeText, e.systemPrompt?.text ?? ""].filter((s) => s.trim()).join("\n\n"),
+          append: [hostText, modeText, jailInstructions ?? "", e.systemPrompt?.text ?? ""].filter((s) => s.trim()).join("\n\n"),
         };
 
     const base: Record<string, unknown> = {
@@ -232,7 +314,20 @@ export default function activate(ctx: ExtensionContext): void {
       ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
       ...(sessionId ? { resume: sessionId } : {}),
       ...(sessionId && resumeAt ? { resumeSessionAt: resumeAt, forkSession: true } : {}),
+      ...(jailed ? { spawnClaudeCodeProcess: spawnJailed(e, run) } : {}),
     };
+
+    if (jail) {
+      // The jail is the boundary: nothing in it asks first (there is no one
+      // to ask). With web off the web tools go too; WebSearch would run on
+      // Anthropic's side, out of the jail's reach.
+      return {
+        ...base,
+        permissionMode: "bypassPermissions",
+        allowDangerouslySkipPermissions: true,
+        ...(jail.web ? {} : { disallowedTools: ["WebSearch", "WebFetch"] }),
+      };
+    }
 
     if (!restricted) {
       return {
@@ -305,10 +400,11 @@ export default function activate(ctx: ExtensionContext): void {
       const ctxText = String(call("query-context:build") ?? "").trim();
       const finalPrompt = ctxText ? `${ctxText}\n\n${userQuery}` : userQuery;
 
+      const jailRun: JailedRun = {};
       try {
         activeQuery = query({
           prompt: finalPrompt,
-          options: runOptions(e) as any,
+          options: runOptions(e, jailRun) as any,
         });
         turns.push({ id: `${Date.now().toString(36)}-${turns.length}`, text: userQuery, session: sessionId, before: resumeAt ?? lastEntry });
         resumeAt = null;
@@ -506,6 +602,7 @@ export default function activate(ctx: ExtensionContext): void {
         });
       } finally {
         activeQuery = null;
+        await reportJail(jailRun);
         bus.emit("agent:processing-done", {});
       }
     };
@@ -592,8 +689,12 @@ export default function activate(ctx: ExtensionContext): void {
   // ── Register as backend ───────────────────────────────────────
   bus.emit("agent:register-backend", {
     name: "claude-code",
-    // Enforced by runOptions(): tool allowlist + PreToolUse guard + bwrap.
-    capabilities: { readOnly: true, terminalOnly: true, systemPrompt: true },
+    // Enforced by runOptions(): tool allowlist + PreToolUse guard + bwrap;
+    // jail: the whole process in the host's jail, where one can be built.
+    capabilities: {
+      readOnly: true, terminalOnly: true, systemPrompt: true,
+      get jail() { return jailAvailable(); },
+    },
     // What /model offers, also before claude-code was first activated.
     models: () => models.map((id) => ({ id, provider: "claude-code" })),
     start: async () => {
