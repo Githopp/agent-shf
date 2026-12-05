@@ -241,18 +241,59 @@ test("a mode pinned to a preset has no selector and always uses that preset", as
   assert.deepEqual(h.submits, [{ query: "which flag?", readOnly: true }]);
 });
 
-test("a restricted mode is refused, not run unrestricted, on a backend that cannot enforce it", async () => {
+test("a mode its backend cannot enforce answers on ash instead, never unrestricted; > stays on yours", async () => {
   const h = withBackends({ active: "pi" });
+  const infos: string[] = [];
+  h.bus.on("ui:info", ({ message }) => infos.push(message));
   const modes = registerAgentModes(h.bus, resolveAgentModes({
     agentModes: { "?": { readOnly: true }, "#": { terminalOnly: true }, ",": { systemPrompt: "be terse" } },
   }), { presets: [], call: h.call });
-  for (const trigger of ["?", "#", ","]) modes.find((m) => m.trigger === trigger)!.onSubmit("q", h.bus);
+  const mode = (t: string) => modes.find((m) => m.trigger === t)!;
+  // The prompt names where the query goes: ash, not pi.
+  assert.equal(strip(mode("#").promptInfo!()!), "ash");
+  assert.equal(mode(">").promptInfo!(), undefined);
+  for (const trigger of ["?", "#", ","]) {
+    mode(trigger).onSubmit("q", h.bus);
+    await flush();
+  }
+  assert.deepEqual(h.refusals, []);
+  assert.deepEqual(h.activations, ["ash"]);
+  assert.deepEqual(h.submits, [
+    { query: "q", readOnly: true },
+    { query: "q", terminalOnly: true },
+    { query: "q", systemPrompt: { text: "be terse", mode: "append" } },
+  ]);
+  assert.deepEqual(infos, ["→ ash (pi cannot enforce read-only)"]);
+  mode(">").onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.activations, ["ash", "pi"]);
+});
+
+test("without ash to answer in its place, a mode its backend cannot enforce is refused", async () => {
+  const h = withBackends({ active: "pi", caps: { pi: {}, "claude-code": FULL } });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  modes.find((m) => m.trigger === "?")!.onSubmit("q", h.bus);
   await flush();
   assert.deepEqual(h.submits, []);
-  assert.equal(h.refusals.length, 3);
-  assert.match(h.refusals[0]!, /read-only.*backend "pi" cannot enforce/);
-  assert.match(h.refusals[1]!, /terminal-only/);
-  assert.match(h.refusals[2]!, /a system prompt/);
+  assert.match(h.refusals.at(-1)!, /needs terminal-only, which backend "pi" cannot enforce — not sent/);
+  assert.match(h.refusals.at(-1)!, /ash, which could answer it instead, is not available here; choose another backend for this key in \/backend/);
+});
+
+test("? on pi: the card says ash answers and why; ← ↑↓ steps ash's models, and the pick stays with ash", async () => {
+  const h = withBackends({ active: "pi", models: MODEL_LISTS });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  const explain = modes.find((m) => m.trigger === "?")!;
+  const card = explain.picker!()!.card!(80).map(strip).join("\n");
+  assert.match(card, /backend +ash — pi cannot enforce terminal-only/);
+  assert.match(card, /terminal explainer, added to the backend's own/);
+  const picker = explain.picker!()!;
+  picker.cycle(1);
+  assert.equal(strip(explain.promptInfo!()!), "ash (mistral/deepseek)");
+  explain.onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.activations, ["ash"]);
+  assert.deepEqual(h.switches.map((s) => s.id), ["deepseek"]);
+  assert.deepEqual(h.submits, [{ query: "q", terminalOnly: true }]);
 });
 
 test("terminalOnly and system prompts reach agent:submit; a prompt file is re-read on every query", () => {
@@ -568,17 +609,20 @@ test("jail in settings: ◐ by default; readOnly and terminalOnly win over it", 
   assert.equal(terminal!.jail, false);
 });
 
-test("read-only on a backend that cannot enforce it is marked and the query refused", async () => {
+test("read-only picked on a backend that cannot enforce it answers on ash; rw goes back to that backend", async () => {
   const h = withBackends({ active: "pi", models: MODEL_LISTS });
   const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
   const picker = agent!.picker!()!;
   picker.focus!(-1);
   picker.cycle(1);
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[r]!"]);
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[r]"]);
+  assert.equal(strip(agent!.promptInfo!()!), "ash");
   agent!.onSubmit("q", h.bus);
   await flush();
-  assert.equal(h.submits.length, 0);
-  assert.match(h.refusals.at(-1)!, /read-only/);
+  assert.deepEqual(h.refusals, []);
+  assert.deepEqual(h.submits, [{ query: "q", readOnly: true }]);
+  picker.cycle(-1);
+  assert.equal(strip(agent!.promptInfo!()!), "pi");
 });
 
 test("h:off: a folder agent — no shell history, and a new conversation each time h turns over", async () => {

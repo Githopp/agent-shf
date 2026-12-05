@@ -56,6 +56,78 @@ export const BUILTIN_MODES: Readonly<Record<string, Readonly<AgentModeConfig>>> 
   "?": EXPLAIN_MODE,
 });
 
+/** Answers in place of a backend that cannot enforce what a mode needs:
+ *  agent-sh's own agent enforces every restriction. */
+export const FALLBACK_BACKEND = "ash";
+
+/** What a mode asks its backend to enforce (BackendCapabilities). */
+export type Need = keyof BackendCapabilities;
+
+const NEED_TEXT: Record<Need, string> = {
+  readOnly: "read-only",
+  jail: "a jail",
+  terminalOnly: "terminal-only",
+  systemPrompt: "a system prompt",
+};
+
+/** "terminal-only and a system prompt". */
+export function needList(needs: Need[]): string {
+  return needs.map((need) => NEED_TEXT[need]).join(" and ");
+}
+
+/** What a mode with these options needs enforced. Read-only and
+ *  terminal-only are stricter than a jail and win over it. */
+export function modeNeeds(cfg: Pick<AgentModeConfig,
+  "readOnly" | "jail" | "terminalOnly" | "systemPrompt" | "systemPromptFile">): Need[] {
+  const out: Need[] = [];
+  if (cfg.readOnly) out.push("readOnly");
+  else if (cfg.jail && !cfg.terminalOnly) out.push("jail");
+  if (cfg.terminalOnly) out.push("terminalOnly");
+  if ((typeof cfg.systemPrompt === "string" && cfg.systemPrompt.trim()) || cfg.systemPromptFile) {
+    out.push("systemPrompt");
+  }
+  return out;
+}
+
+/** Where a query goes: `backend`, and `from` when ash answers in place of
+ *  that one. `missing` is what the asked backend cannot enforce; missing
+ *  without `from` means no backend here can, and the query is refused. */
+export interface RouteResult {
+  backend?: string;
+  from?: string;
+  missing: Need[];
+}
+
+/**
+ * Route a query that `needs` restrictions and was meant for `backend`: a
+ * backend that cannot enforce them hands it to ash (pi, opencode and ACP
+ * agents run their tools themselves, so read-only or terminal-only cannot
+ * be held there), never runs it unrestricted. A backend whose capabilities
+ * are unknown (no registry) is taken at its word.
+ */
+export function routeQuery(
+  call: ((name: string, ...args: unknown[]) => unknown) | undefined,
+  backend: string | null | undefined,
+  needs: Need[],
+): RouteResult {
+  const name = backend ?? undefined;
+  if (!name || !call || needs.length === 0) return { backend: name, missing: [] };
+  const missingOn = (candidate: string): Need[] => {
+    const caps = call("backend:capabilities", candidate) as BackendCapabilities | null | undefined;
+    return needs.filter((need) => caps?.[need] !== true);
+  };
+  const missing = missingOn(name);
+  if (missing.length > 0 && name !== FALLBACK_BACKEND && missingOn(FALLBACK_BACKEND).length === 0) {
+    return { backend: FALLBACK_BACKEND, from: name, missing };
+  }
+  return { backend: name, missing };
+}
+
+/** A route and the target the query is sent with (backend and model). */
+interface Route extends RouteResult {
+  target: Target | undefined;
+}
+
 export interface ResolvedAgentMode extends AgentModeConfig {
   trigger: string;
   /** More characters that open this same mode (settings: `"#": ">"`). */
@@ -478,18 +550,35 @@ export function registerAgentModes(
     }
 
     const pinned = pinnedTarget(mode, presets);
-    /** The model picked in this mode's prompt (← then ↑/↓): it answers this
-     *  mode's queries for the rest of the session, settings stay untouched. */
-    let picked: ModelRef | null = null;
-    const withPick = (t: Target): Target =>
-      picked ? { ...t, model: picked.id, provider: picked.provider } : t;
-    const target = (): Target | undefined => {
-      if (pinned) return withPick(pinned);
+    /** This mode's switches, changed with ← in the prompt: they hold for the
+     *  rest of the session, settings stay untouched. */
+    const state = { readOnly: mode.readOnly, jail: mode.jail, history: mode.history, followUp: mode.followUp };
+    /** The model picked in this mode's prompt (← then ↑/↓) and the backend
+     *  it was picked on: it answers this mode's queries there for the rest
+     *  of the session, settings stay untouched. */
+    let picked: (ModelRef & { backend: string }) | null = null;
+    /** Who the mode asks, before the fallback: its pin, the preset picked
+     *  with ↑/↓, or your backend. */
+    const chosenTarget = (): Target | undefined => {
+      if (pinned) return pinned;
       const pick = selector.current();
       if (pick) return pick;
       const backend = call ? homeBackend() : null;
-      return backend ? withPick({ backend }) : undefined;
+      return backend ? { backend } : undefined;
     };
+    /** Where the next query goes: the chosen backend, or ash in its place
+     *  when the chosen one cannot enforce what this mode needs. `missing`
+     *  without `from`: no backend can, and the query is refused. */
+    const route = (): Route => {
+      const chosen = chosenTarget();
+      const r = routeQuery(call, chosen?.backend ?? activeBackend()?.name, modeNeeds({ ...mode, ...state }));
+      let target: Target | undefined = r.from ? { backend: r.backend } : chosen;
+      if (picked && picked.backend === r.backend) {
+        target = { ...target, backend: target?.backend, model: picked.id, provider: picked.provider };
+      }
+      return { ...r, target };
+    };
+    const target = (): Target | undefined => route().target;
     if (!pinned) {
       // A mode that follows your backend drops its pick when you choose a
       // backend or model by hand (/backend, /model persist; modes do not).
@@ -498,16 +587,16 @@ export function registerAgentModes(
       bus.on("config:switch-model", drop);
     }
 
-    /** The backend this mode's queries go to, whose models the picker lists. */
+    /** The models of the backend this mode's queries go to. */
     const modelPicker = (): ModePicker | undefined => {
-      const backend = pinned ? (pinned.backend ?? activeBackend()?.name) : homeBackend();
+      const r = route();
+      const backend = r.backend;
       if (!backend) return undefined;
       const models = listModels(backend);
       if (models.length === 0) return undefined;
       const own = identities.get(backend);
-      const current: Target = picked
-        ? { model: picked.id, provider: picked.provider }
-        : pinned?.model ? { model: pinned.model, provider: pinned.provider }
+      const current: Target = r.target?.model
+        ? { model: r.target.model, provider: r.target.provider }
         : { model: own?.model, provider: own?.provider };
       const start = models.findIndex((m) => modelMatches({ name: backend, model: m.id, provider: m.provider }, current));
       let index = start;
@@ -518,16 +607,13 @@ export function registerAgentModes(
           const next = index === -1 ? (delta > 0 ? 0 : n - 1) : (index + delta + n) % n;
           if (next === index) return false;
           index = next;
-          picked = models[index]!;
+          picked = { ...models[index]!, backend };
           return true;
         },
         cancel() { picked = before; index = start; },
       };
     };
 
-    /** This mode's switches, changed with ← in the prompt: they hold for the
-     *  rest of the session, settings stay untouched. */
-    const state = { readOnly: mode.readOnly, jail: mode.jail, history: mode.history, followUp: mode.followUp };
     /** The instructions a mode without its own gets: the terminal helper,
      *  or the explainer when it is terminal-only; none with history off. */
     const builtinPrompt = (): { name: string; text: string } | undefined => {
@@ -542,19 +628,12 @@ export function registerAgentModes(
     // Follow-up needs your shell history: a folder agent never sees the output.
     interactive.set(modeId(mode.trigger), () => state.history && state.followUp === "interactive");
 
-    /** The backend this mode's next query goes to. */
-    const targetBackend = (): string | undefined =>
-      target()?.backend ?? activeBackend()?.name ?? undefined;
-    /** The target backend enforces `capability` (unknown: assume so). */
-    const canEnforce = (capability: "readOnly" | "jail"): boolean => {
-      const name = targetBackend();
-      if (!name || !call) return true;
-      const caps = call("backend:capabilities", name) as BackendCapabilities | null | undefined;
-      return caps?.[capability] === true;
+    /** The access switch asks for something no backend here can hold, so
+     *  queries are refused (the picker marks it with `!`). */
+    const accessRefused = (): boolean => {
+      const r = route();
+      return !r.from && r.missing.some((need) => need === "readOnly" || need === "jail");
     };
-    /** The access switch's restriction and whether the backend can hold it. */
-    const accessEnforced = (): boolean =>
-      state.readOnly ? canEnforce("readOnly") : state.jail ? canEnforce("jail") : true;
 
     const segmentText = (segment: Segment): string => {
       switch (segment) {
@@ -568,13 +647,14 @@ export function registerAgentModes(
     /** The card names the mode as opened with `key`: an alias shows its own sign. */
     const modeCard = (columns: number, key: string = mode.trigger): string[] => {
       const width = Math.max(40, Math.min(columns, 80));
-      const chosen = target();
-      const backend = targetBackend();
+      const r = route();
+      const chosen = r.target;
+      const backend = r.backend;
       const own = backend ? identities.get(backend) : undefined;
       const model = chosen?.model
         ? modelName(backend, chosen.model, chosen.provider)
         : modelName(backend, own?.model, own?.provider);
-      const refused = accessEnforced() ? "" : ` — ${backend ?? "this backend"} cannot enforce it, queries are refused`;
+      const refused = accessRefused() ? ` — ${backend ?? "this backend"} cannot enforce it, queries are refused` : "";
       const access = mode.terminalOnly
         ? "terminal only: no tools, answers from your terminal"
         : state.readOnly
@@ -582,8 +662,11 @@ export function registerAgentModes(
           : state.jail
             ? `jailed — files change only in this project${refused}`
             : "read-write";
+      const shownBackend = r.from
+        ? `${backend} — ${r.from} cannot enforce ${needList(r.missing)}`
+        : `${backend ?? "none yet"}${chosen?.label ? ` (preset ${chosen.label})` : ""}`;
       const rows: Array<[string, string]> = [
-        ["backend", `${backend ?? "none yet"}${chosen?.label ? ` (preset ${chosen.label})` : ""}`],
+        ["backend", shownBackend],
         ["model", model ?? "the backend's current model"],
         ["access", access],
         ["history", state.history
@@ -659,7 +742,7 @@ export function registerAgentModes(
           .map((segment) => ({
             text: segmentText(segment),
             focused: segment === focus,
-            ...(segment === "rw" && !mode.terminalOnly && !accessEnforced() ? { muted: true } : {}),
+            ...(segment === "rw" && !mode.terminalOnly && accessRefused() ? { muted: true } : {}),
           })),
         focus(delta) {
           const list = order();
@@ -674,11 +757,6 @@ export function registerAgentModes(
 
     const submit = (query: string, b: EventBus, chosen: Target | undefined): void => {
       const active = activeBackend();
-      const needs: string[] = [];
-      if (state.readOnly) needs.push("read-only");
-      else if (state.jail && !mode.terminalOnly) needs.push("a jail");
-      if (mode.terminalOnly) needs.push("terminal-only");
-
       let systemPrompt: { text: string; mode: "append" | "replace" } | undefined;
       try {
         systemPrompt = loadSystemPrompt(mode);
@@ -686,20 +764,18 @@ export function registerAgentModes(
         refuse(b, `${mode.label}: cannot read systemPromptFile: ${err instanceof Error ? err.message : String(err)}`);
         return;
       }
-      if (systemPrompt) needs.push("a system prompt");
+      // An empty prompt file is no system prompt, so not a need either.
+      const needs = modeNeeds({ ...mode, ...state, systemPrompt: systemPrompt?.text, systemPromptFile: undefined });
 
       if (active) {
-        const caps = active.capabilities;
-        const missing = needs.filter((need) =>
-          (need === "read-only" && !caps.readOnly) ||
-          (need === "a jail" && !caps.jail) ||
-          (need === "terminal-only" && !caps.terminalOnly) ||
-          (need === "a system prompt" && !caps.systemPrompt));
+        const missing = needs.filter((need) => active.capabilities[need] !== true);
         if (missing.length > 0) {
+          const ashToo = active.name !== FALLBACK_BACKEND
+            ? ` ${FALLBACK_BACKEND}, which could answer it instead, is not available here;`
+            : "";
           refuse(b,
-            `Mode "${mode.label}" needs ${missing.join(" and ")}, which backend "${active.name}" cannot enforce — ` +
-            `not sent, so it cannot run unrestricted. Pick a preset on ash or claude-code with ↑/↓, ` +
-            `or set "backend" on this mode.`);
+            `Mode "${mode.label}" needs ${needList(missing)}, which backend "${active.name}" cannot enforce — ` +
+            `not sent, so it cannot run unrestricted.${ashToo} choose another backend for this key in /backend.`);
           return;
         }
       }
@@ -755,11 +831,13 @@ export function registerAgentModes(
       returnToSelf: true,
       shellEscape: true,
       onSubmit(query, b) {
-        const chosen = target();
-        if (chosen?.label && !chosen.backend && !chosen.model) {
-          refuse(b, `${mode.label}: no agentPresets entry is labelled "${chosen.label}".`);
+        const asked = chosenTarget();
+        if (asked?.label && !asked.backend && !asked.model) {
+          refuse(b, `${mode.label}: no agentPresets entry is labelled "${asked.label}".`);
           return;
         }
+        const r = route();
+        const chosen = r.target;
         const active = activeBackend();
         if (!chosen?.backend || !call || active?.name === chosen.backend) {
           submit(query, b, chosen);
@@ -772,7 +850,11 @@ export function registerAgentModes(
             `(available: ${known.join(", ") || "none"}).`);
           return;
         }
-        b.emit("ui:info", { message: `→ ${chosen.label ?? chosen.backend}` });
+        b.emit("ui:info", {
+          message: r.from
+            ? `→ ${chosen.backend} (${r.from} cannot enforce ${needList(r.missing)})`
+            : `→ ${chosen.label ?? chosen.backend}`,
+        });
         void Promise.resolve(call("backend:activate", chosen.backend, { persist: false }))
           .then((ok) => {
             if (ok) submit(query, b, chosen);
@@ -791,28 +873,37 @@ export function registerAgentModes(
     });
     config.picker = segmentPicker;
 
+    /** Answering on ash in place of a backend that cannot enforce the mode:
+     *  the prompt names ash and its model. */
+    const fallbackInfo = (): string | undefined => {
+      const r = route();
+      return r.from ? describe(r.backend, r.target?.model, r.target?.provider) : undefined;
+    };
     if (!pinned && presets.length > 0) {
       config.onArrow = (delta) => selector.cycle(delta);
       config.promptInfo = () => {
         const preset = selector.current();
-        return preset ? `${p.accent}${preset.label}${p.reset}${p.dim} ↕${p.reset}` : undefined;
+        return fallbackInfo() ?? (preset ? `${p.accent}${preset.label}${p.reset}${p.dim} ↕${p.reset}` : undefined);
       };
     } else if (pinned?.label) {
       config.promptInfo = () => {
-        const shown = picked ? modelName(pinned.backend, picked.id, picked.provider) : undefined;
+        const r = route();
+        if (r.from) return fallbackInfo();
+        const shown = r.target?.model && picked ? modelName(r.backend, r.target.model, r.target.provider) : undefined;
         return `${p.dim}${pinned.label}${shown ? ` (${shown})` : ""}${p.reset}`;
       };
     } else if (pinned) {
       // Name where the query goes, not the backend that happens to be active.
-      config.promptInfo = () => picked
-        ? describe(pinned.backend, picked.id, picked.provider)
-        : describe(pinned.backend, pinned.model, pinned.provider);
+      config.promptInfo = () => {
+        const r = route();
+        return describe(r.backend, r.target?.model, r.target?.provider);
+      };
     } else if (call) {
       config.promptInfo = () => {
-        const backend = homeBackend();
-        if (!backend) return undefined;
-        if (picked) return describe(backend, picked.id, picked.provider);
-        return backend !== activeBackend()?.name ? describe(backend) : undefined;
+        const r = route();
+        if (!r.backend) return undefined;
+        if (r.target?.model) return describe(r.backend, r.target.model, r.target.provider);
+        return r.backend !== activeBackend()?.name ? describe(r.backend) : undefined;
       };
     }
 
