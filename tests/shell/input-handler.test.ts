@@ -425,6 +425,43 @@ test("an alias that clashes with a taken trigger is reported, the rest still reg
   assert.deepEqual(h.submitted, ["other:x"]);
 });
 
+test("input-mode:unregister frees the trigger and its aliases", () => {
+  const h = aliasHarness();
+  h.bus.emit("input-mode:unregister", { id: "agent" });
+  h.handler.handleInput(">");
+  h.handler.handleInput("#");
+  assert.deepEqual(h.ptyWrites, [">", "#"], "no mode opened: the keys went to the shell");
+  h.handler.handleInput("\x15");
+  h.handler.handleInput("-");
+  type(h, "x");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["claude:x"], "the other mode is untouched");
+});
+
+test("a command that registers its mode again returns to the new one; one that removes it, to the shell", () => {
+  const h = makeHarness();
+  h.bus.on("command:execute", ({ name }) => {
+    h.bus.emit("input-mode:unregister", { id: "agent" });
+    if (name !== "/again") return;
+    h.bus.emit("input-mode:register", {
+      id: "agent", trigger: ">", label: "agent", promptIcon: "❯", indicator: "○",
+      onSubmit(query, b) { b.emit("agent:submit", { query: `new:${query}` }); }, returnToSelf: true,
+    });
+  });
+  h.handler.handleInput(">");
+  type(h, "/again");
+  h.handler.handleInput("\r");
+  type(h, "hi");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["new:hi"]);
+  h.handler.handleProcessingDone();
+  type(h, "/gone");
+  h.handler.handleInput("\r");
+  const before = h.ptyWrites.length;
+  h.handler.handleInput("x");
+  assert.deepEqual(h.ptyWrites.slice(before), ["x"], "back at the shell: typing reaches it");
+});
+
 test("pasted text starting with a trigger goes to the shell, bracketed or not", () => {
   const h = aliasHarness();
   h.handler.handleInput("'/opt/my app/run' --fast");

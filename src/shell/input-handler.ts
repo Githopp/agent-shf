@@ -87,7 +87,7 @@ export interface InputContext {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export interface InputHandlers {
-  define: (name: string, fn: (...a: any[]) => any) => void;
+  define: (name: string, fn: (...a: any[]) => any) => void | (() => void);
   call: (name: string, ...a: any[]) => any;
 }
 
@@ -114,6 +114,8 @@ export class InputHandler {
   private pendingReturnMode: string | null = null;
   private modes = new Map<string, InputModeConfig>();
   private modesById = new Map<string, InputModeConfig>();
+  /** Per mode id: takes its submit handler back (input-mode:unregister). */
+  private undefineSubmit = new Map<string, () => void>();
   private editor = new LineEditor();
   private autocompleteActive = false;
   private autocompleteIndex = 0;
@@ -155,6 +157,10 @@ export class InputHandler {
       this.registerMode(config);
     });
 
+    this.bus.on("input-mode:unregister", ({ id }) => {
+      this.unregisterMode(id);
+    });
+
     this.bus.on("input-mode:run", ({ id, query }) => {
       this.runInMode(id, query);
     });
@@ -179,7 +185,22 @@ export class InputHandler {
       this.modes.set(alias, config);
     }
     this.modesById.set(config.id, config);
-    this.handlers.define(`input-mode:${config.id}:submit`, config.onSubmit.bind(config));
+    const undefine = this.handlers.define(`input-mode:${config.id}:submit`, config.onSubmit.bind(config));
+    if (typeof undefine === "function") this.undefineSubmit.set(config.id, undefine);
+  }
+
+  /** Take mode `id` back. An open mode is left with Esc's path; a mode
+   *  registered again under the same id is found by id where it returns. */
+  private unregisterMode(id: string): void {
+    const config = this.modesById.get(id);
+    if (!config) return;
+    for (const [key, mode] of this.modes) {
+      if (mode === config) this.modes.delete(key);
+    }
+    this.modesById.delete(id);
+    this.undefineSubmit.get(id)?.();
+    this.undefineSubmit.delete(id);
+    if (this.activeMode === config) this.exitMode();
   }
 
   private loadHistory(): void {
@@ -487,8 +508,11 @@ export class InputHandler {
       const name = spaceIdx === -1 ? query : query.slice(0, spaceIdx);
       const args = spaceIdx === -1 ? "" : query.slice(spaceIdx + 1).trim();
       this.bus.emit("command:execute", { name, args });
-      if (currentMode.returnToSelf) {
-        this.enterMode(currentMode);
+      // The command may have registered the mode again (/backend changing a
+      // key) or taken it away: return to it by id.
+      const again = currentMode.returnToSelf ? this.modesById.get(currentMode.id) : undefined;
+      if (again) {
+        this.enterMode(again);
       } else {
         this.ctx.freshPrompt();
       }

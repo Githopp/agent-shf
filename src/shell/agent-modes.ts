@@ -321,7 +321,27 @@ export interface AgentModeDeps {
   initialIdentity?: Identity | null;
   /** Display names for models (settings `modelLabels`), read on every draw. */
   modelLabels?: () => Record<string, string> | undefined;
+  /** What outlives one registration when the modes are registered again
+   *  (mountAgentModes); a fresh one by default. */
+  memory?: AgentModeMemory;
 }
+
+/** What the modes know that a reload (/backend changing a key) must keep. */
+export interface AgentModeMemory {
+  /** The last agent:info. */
+  identity: Identity | null;
+  /** The last agent:info of each backend, for prompt labels. */
+  identities: Map<string, Identity>;
+  /** Your backend: the one agent-sh started on, or your last /backend.
+   *  Unset until first asked, then the active one. */
+  home: string | null;
+}
+
+/** The registered modes, and how to take them all back. */
+export type AgentModeRegistration = InputModeConfig[] & {
+  /** Unregister the modes and drop every listener they added. */
+  dispose(): void;
+};
 
 /** The pinned target of a mode, if it has one (pinned modes have no selector). */
 function pinnedTarget(mode: ResolvedAgentMode, presets: AgentPreset[]): Target | undefined {
@@ -436,23 +456,30 @@ export function registerAgentModes(
   bus: EventBus,
   modes: ResolvedAgentMode[],
   deps: AgentModeDeps = {},
-): InputModeConfig[] {
+): AgentModeRegistration {
   const presets = deps.presets ?? [];
   const call = deps.call;
   const switchTimeoutMs = deps.modelSwitchTimeoutMs ?? 8000;
   const registered: InputModeConfig[] = [];
 
+  // Every lasting listener goes through `on`, so dispose() can take it back.
+  const offs: Array<() => void> = [];
+  const on: EventBus["on"] = (event, fn) => {
+    bus.on(event, fn);
+    offs.push(() => bus.off(event, fn));
+  };
+
   /** Per mode id: does a finished command bring the agent back (f:interactive)? */
   const interactive = new Map<string, () => boolean>();
   const followUps = watchFollowUps(bus, (id) => interactive.get(id)?.() ?? false);
 
-  let identity: Identity | null = deps.initialIdentity ?? null;
-  /** The last agent:info of each backend, for prompt labels. */
-  const identities = new Map<string, Identity>();
-  if (identity) identities.set(identity.name, identity);
-  bus.on("agent:info", (info) => {
-    identity = { name: info.name, model: info.model, provider: info.provider };
-    identities.set(info.name, identity);
+  const memory: AgentModeMemory = deps.memory ?? { identity: null, identities: new Map(), home: null };
+  if (deps.initialIdentity && !memory.identity) memory.identity = deps.initialIdentity;
+  const identities = memory.identities;
+  if (memory.identity && !identities.has(memory.identity.name)) identities.set(memory.identity.name, memory.identity);
+  on("agent:info", (info) => {
+    memory.identity = { name: info.name, model: info.model, provider: info.provider };
+    identities.set(info.name, memory.identity);
   });
 
   const activeBackend = (): ActiveBackend | null =>
@@ -462,9 +489,8 @@ export function registerAgentModes(
   // /backend. A pinned mode (`"-": { "backend": "claude-code" }`) switches
   // away for its own queries only; a mode without a pin or preset pick goes
   // back here rather than answering on whatever the last pinned query left.
-  let home: string | null = null;
-  const homeBackend = (): string | null => (home ??= activeBackend()?.name ?? null);
-  bus.on("config:switch-backend", (e) => { if (e.persist !== false) home = e.name; });
+  const homeBackend = (): string | null => (memory.home ??= activeBackend()?.name ?? null);
+  on("config:switch-backend", (e) => { if (e.persist !== false) memory.home = e.name; });
 
   /** A model as the prompt names it (label, `provider/id` or id). */
   const modelName = (backend: string | undefined, model?: string, provider?: string): string | undefined =>
@@ -481,12 +507,12 @@ export function registerAgentModes(
 
   const selector = new PresetSelector(presets, () => ({
     backend: activeBackend()?.name ?? null,
-    identity,
+    identity: memory.identity,
   }));
   // A persisting /backend or /model is the user picking by hand; presets
   // switch with persist:false and leave the selection alone.
-  bus.on("config:switch-backend", (e) => { if (e.persist !== false) selector.rematch(); });
-  bus.on("config:switch-model", (e) => { if (e.persist !== false) selector.rematch(); });
+  on("config:switch-backend", (e) => { if (e.persist !== false) selector.rematch(); });
+  on("config:switch-model", (e) => { if (e.persist !== false) selector.rematch(); });
 
   /** What `backend` can switch to: the live list while it is active, else
    *  what its registration answers (pi: the list from its last boot). */
@@ -504,7 +530,7 @@ export function registerAgentModes(
   /** Ask the backend for a model and wait until it confirms (pi switches asynchronously). */
   const switchModel = (target: Target): Promise<string | null> => {
     if (!target.model) return Promise.resolve(null);
-    if (modelMatches(identity, target)) return Promise.resolve(null);
+    if (modelMatches(memory.identity, target)) return Promise.resolve(null);
 
     // ash's switch needs the provider; pi and claude-code resolve a bare id
     // themselves (and pi's model list is async, so the sync pipe can't ask it).
@@ -583,8 +609,8 @@ export function registerAgentModes(
       // A mode that follows your backend drops its pick when you choose a
       // backend or model by hand (/backend, /model persist; modes do not).
       const drop = (e: { persist?: boolean }) => { if (e.persist !== false) picked = null; };
-      bus.on("config:switch-backend", drop);
-      bus.on("config:switch-model", drop);
+      on("config:switch-backend", drop);
+      on("config:switch-model", drop);
     }
 
     /** The models of the backend this mode's queries go to. */
@@ -911,5 +937,59 @@ export function registerAgentModes(
     registered.push(config);
   }
 
-  return registered;
+  let disposed = false;
+  return Object.assign(registered, {
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const off of offs.splice(0)) off();
+      followUps.dispose();
+      for (const config of registered) bus.emit("input-mode:unregister", { id: config.id });
+    },
+  });
+}
+
+/** The agent modes as settings describe them, registered again on reload(). */
+export interface MountedAgentModes {
+  /** Read the settings again and register the modes they describe now. */
+  reload(): void;
+  /** The modes registered now. */
+  modes(): readonly ResolvedAgentMode[];
+  /** Your backend (see AgentModeMemory.home). */
+  homeBackend(): string | null;
+}
+
+/**
+ * Register the agent modes `read()` describes, so that `/backend` can change
+ * a key and have it take effect at once: reload() takes the modes back and
+ * registers them again. What the modes learnt (the backends' models, your
+ * backend) carries over; the ← picks of the session start afresh.
+ */
+export function mountAgentModes(
+  bus: EventBus,
+  read: () => Pick<Settings, "agentModes" | "agentPresets">,
+  deps: Omit<AgentModeDeps, "presets" | "memory"> = {},
+  /** The settings already resolved (the CLI's banner did), so their
+   *  warnings are not printed twice. */
+  first?: { modes: ResolvedAgentMode[]; presets: AgentPreset[] },
+): MountedAgentModes {
+  const memory: AgentModeMemory = { identity: deps.initialIdentity ?? null, identities: new Map(), home: null };
+  let resolved: ResolvedAgentMode[] = [];
+  let current: AgentModeRegistration | null = null;
+  const mount = (given?: { modes: ResolvedAgentMode[]; presets: AgentPreset[] }) => {
+    const settings = given ? undefined : read();
+    resolved = given?.modes ?? resolveAgentModes(settings);
+    const presets = given?.presets ?? resolveAgentPresets(settings);
+    current = registerAgentModes(bus, resolved, { ...deps, presets, memory });
+  };
+  mount(first);
+  return {
+    reload() {
+      current?.dispose();
+      mount();
+    },
+    modes: () => resolved,
+    homeBackend: () => (memory.home ??=
+      (deps.call?.("backend:active") as ActiveBackend | null | undefined)?.name ?? null),
+  };
 }

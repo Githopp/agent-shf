@@ -13,7 +13,7 @@ import { clearOpost } from "../utils/tty.js";
 import { parseArgs } from "./args.js";
 import { resolveShellPath } from "./shell-detect.js";
 import { captureShellEnvAsync, mergeShellEnv } from "./shell-env.js";
-import { registerAgentModes, resolveAgentModes, resolveAgentPresets, SAFE_TRIGGERS } from "../shell/agent-modes.js";
+import { mountAgentModes, resolveAgentModes, resolveAgentPresets, SAFE_TRIGGERS } from "../shell/agent-modes.js";
 import { triggerColour } from "../shell/mode-style.js";
 import { activateCommandSuggest } from "../extensions/command-suggest.js";
 import { loadAllExtensions, requireBackends } from "./boot.js";
@@ -244,12 +244,12 @@ async function main(): Promise<void> {
   });
   bus.off("ui:error", bootUiError);
 
-  registerAgentModes(bus, agentModes, {
-    presets: agentPresets,
+  // Registered again whenever /backend changes a key, from the settings then.
+  mountAgentModes(bus, getSettings, {
     call: extCtx.call,
     initialIdentity: agentInfo,
     modelLabels: () => getSettings().modelLabels,
-  });
+  }, { modes: agentModes, presets: agentPresets });
 
   // ── Terminal lifecycle ────────────────────────────────────────
   process.on("SIGTERM", cleanup);

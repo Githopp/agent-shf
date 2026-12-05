@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventBus } from "../../src/core/event-bus.js";
-import { registerAgentModes, resolveAgentModes, SAFE_TRIGGERS, TERMINAL_EXPLAINER_PROMPT, TERMINAL_HELPER_PROMPT } from "../../src/shell/agent-modes.js";
+import { mountAgentModes, registerAgentModes, resolveAgentModes, SAFE_TRIGGERS, TERMINAL_EXPLAINER_PROMPT, TERMINAL_HELPER_PROMPT } from "../../src/shell/agent-modes.js";
 import { modePromptIcon, styledIcon, triggerColour } from "../../src/shell/mode-style.js";
 import { palette as p } from "../../src/utils/palette.js";
 import type { InputModeConfig, ModePicker } from "../../src/shell/host-types.js";
@@ -796,4 +796,34 @@ test("the card and the icon name the mode by the key it was opened with: an alia
   assert.equal(modePromptIcon(agent!, ">"), "❯");
   assert.equal(modePromptIcon(agent!, "#"), "#");
   assert.equal(styledIcon("#", "#"), "\x1b[35m\x1b[1m#\x1b[0m");
+});
+
+test("mountAgentModes: reload() registers what the settings say now, takes the old modes and listeners back, keeps what was learnt", async () => {
+  const h = withBackends({ active: "pi", models: MODEL_LISTS });
+  const unregistered: string[] = [];
+  h.bus.on("input-mode:unregister", ({ id }) => unregistered.push(id));
+  /** Listeners on an event, to see that a reload does not leave the old ones behind. */
+  const count = (event: string): number =>
+    ((h.bus as unknown as { listeners: Map<string, unknown[]> }).listeners.get(event) ?? []).length;
+  let settings: Parameters<typeof resolveAgentModes>[0] = { agentModes: { "-": { backend: "claude-code" } } };
+  const mounted = mountAgentModes(h.bus, () => settings, { call: h.call });
+  assert.deepEqual(mounted.modes().map((m) => m.trigger), [">", "-", "?"]);
+  const listening = ["agent:info", "config:switch-backend", "config:switch-model", "shell:command-done"].map(count);
+  h.bus.emit("agent:info", { name: "claude-code", version: "t", model: "opus" });
+  assert.equal(mounted.homeBackend(), "pi");
+
+  settings = { agentModes: { "-": false, "@": { label: "ro", readOnly: true } } };
+  mounted.reload();
+  assert.deepEqual(unregistered, ["agent", "agent-2d", "agent-3f"]);
+  assert.deepEqual(mounted.modes().map((m) => m.trigger), [">", "@", "?"]);
+
+  // What the modes learnt before the reload is still known: claude-code's model.
+  settings = { agentModes: { "-": { backend: "claude-code" } } };
+  mounted.reload();
+  // The same settings as at first: as many listeners as then.
+  assert.deepEqual(["agent:info", "config:switch-backend", "config:switch-model", "shell:command-done"].map(count), listening);
+  const claude = h.modes.at(-2)!;
+  assert.equal(claude.trigger, "-");
+  assert.equal(strip(claude.promptInfo!()!), "claude-code (opus)");
+  assert.equal(mounted.homeBackend(), "pi");
 });

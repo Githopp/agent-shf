@@ -26,6 +26,8 @@ const normalize = (command: string): string => command.replace(/\n/g, " ").trim(
 export interface FollowUps {
   /** An agent turn of mode `id` is starting: a command it stages is the mode's. */
   turn(id: string): void;
+  /** Stop watching (the modes are registered again). */
+  dispose(): void;
 }
 
 export function watchFollowUps(bus: EventBus, interactive: (id: string) => boolean): FollowUps {
@@ -34,14 +36,20 @@ export function watchFollowUps(bus: EventBus, interactive: (id: string) => boole
   let watch: { id: string; command: string; typed: boolean } | null = null;
   let due: { id: string; query: string } | null = null;
 
-  bus.on("agent:processing-done", () => { turnMode = null; });
-  bus.on("shell:queue-command", ({ command }) => {
+  const offs: Array<() => void> = [];
+  const on: EventBus["on"] = (event, fn) => {
+    bus.on(event, fn);
+    offs.push(() => bus.off(event, fn));
+  };
+
+  on("agent:processing-done", () => { turnMode = null; });
+  on("shell:queue-command", ({ command }) => {
     watch = turnMode && command.trim() ? { id: turnMode, command: normalize(command), typed: false } : null;
   });
-  bus.on("input-mode:shell-command", ({ id, command }) => {
+  on("input-mode:shell-command", ({ id, command }) => {
     watch = { id, command: normalize(command), typed: true };
   });
-  bus.on("shell:command-done", ({ command, exitCode }) => {
+  on("shell:command-done", ({ command, exitCode }) => {
     const watched = watch;
     watch = null;
     // A staged command is named as it ran (you may have edited it).
@@ -51,11 +59,14 @@ export function watchFollowUps(bus: EventBus, interactive: (id: string) => boole
   });
   // The prompt marker that ends a command comes before the prompt is drawn;
   // the mode opens once the shell is back at a finished prompt.
-  bus.on("shell:prompt-ready", () => {
+  on("shell:prompt-ready", () => {
     const next = due;
     due = null;
     if (next) setTimeout(() => bus.emit("input-mode:run", next), SETTLE_MS);
   });
 
-  return { turn(id) { turnMode = id; } };
+  return {
+    turn(id) { turnMode = id; },
+    dispose() { for (const off of offs.splice(0)) off(); },
+  };
 }

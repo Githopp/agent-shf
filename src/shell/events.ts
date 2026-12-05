@@ -57,6 +57,9 @@ declare module "../core/event-bus.js" {
     "shell:prompt-ready": Record<string, never>;
 
     "input-mode:register": import("./host-types.js").InputModeConfig;
+    /** Take the mode `id` back: its trigger and aliases open nothing until
+     *  a mode registers them again (agent modes after /backend changed a key). */
+    "input-mode:unregister": { id: string };
     /** `!command` typed in a mode with shellEscape: the command was sent to
      *  the shell prompt (it has not finished yet). */
     "input-mode:shell-command": { id: string; command: string };
