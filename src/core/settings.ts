@@ -521,9 +521,15 @@ export function updateSettings(patch: Record<string, unknown>): boolean {
   }
 }
 
+/** Merge `source` into `target`; a key set to `undefined` in `source` is
+ *  removed (`/backend` unsets a key's backend or deletes a key this way). */
 function deepMerge(target: Record<string, unknown>, source: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...target };
   for (const [key, val] of Object.entries(source)) {
+    if (val === undefined) {
+      delete out[key];
+      continue;
+    }
     const existing = out[key];
     if (
       val !== null && typeof val === "object" && !Array.isArray(val) &&

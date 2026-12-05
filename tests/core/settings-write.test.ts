@@ -30,3 +30,9 @@ for (const [label, raw] of [["invalid JSON", "{ \"apiKey\": \"sk-secret\","], ["
     assert.equal(readFileSync(file, "utf-8"), raw);
   });
 }
+
+test("a key set to undefined is removed, also inside a nested object", () => {
+  writeFileSync(file, JSON.stringify({ agentModes: { "?": { label: "explain", backend: "pi" }, "@": ">" } }));
+  assert.equal(updateSettings({ agentModes: { "?": { backend: undefined }, "@": undefined } }), true);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf-8")), { agentModes: { "?": { label: "explain" } } });
+});
