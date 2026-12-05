@@ -189,9 +189,6 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     rows.push({ value: "label", description: `${labelOf(key, cfg)} — type a new one`, edit: true });
     if (state.kind === "alias") rows.push({ value: "remove", description: `${key} stops opening ${state.target}` });
     else if (state.kind === "own" && key !== ">") rows.push({ value: "remove", description: `take ${key} away` });
-    if (state.kind === "free") {
-      for (const row of rows) row.description = `${row.description} (new key)`;
-    }
     return rows;
   };
 
@@ -350,8 +347,8 @@ export function registerKeySetup(deps: KeySetupDeps): void {
       label: () => labelOf(key, after),
       remove: () => "",
     };
-    const fresh = stateOf(key).kind !== "own" ? " (new key)" : "";
-    save({ [key]: cfg as AgentModeSetting }, `${key} ${labelOf(key, after)}${fresh}: ${field} ${shown[field as Field]()}`);
+    const who = stateOf(key).kind === "own" ? `${key} ${labelOf(key, after)}` : `${key} (new key)`;
+    save({ [key]: cfg as AgentModeSetting }, `${who}: ${field} ${shown[field as Field]()}`);
   };
 
   const removeKey = (key: string): void => {

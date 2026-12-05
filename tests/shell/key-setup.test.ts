@@ -128,7 +128,7 @@ test("a free key becomes a key; remove takes it away; a built-in key turns off; 
   const s = await setup();
   s.run("@ access r");
   assert.deepEqual(s.keys()["@"], { readOnly: true });
-  assert.equal(s.infos.at(-1), "@ agent @ (new key): access read-only (saved)");
+  assert.equal(s.infos.at(-1), "@ (new key): access read-only (saved)");
   assert.ok(s.live.has("@"));
   s.run("@ remove");
   assert.equal("@" in s.keys(), false);
@@ -183,4 +183,14 @@ test("wrong values are refused with what is allowed, and nothing is saved", asyn
     "/backend ?: set one of backend, model, access, history, follow-up, label, remove",
   ]);
   assert.equal("?" in s.keys(), false);
+});
+
+test("typing /backend @ completes the key, not files: a command with a menu owns its words", async () => {
+  const { default: activateFileAutocomplete } = await import("../../src/extensions/file-autocomplete.js");
+  const s = await setup();
+  activateFileAutocomplete(s.core.extensionContext({ quit: () => {} }));
+  assert.deepEqual(s.menu("@").map((i) => i.name), ["@"]);
+  // Elsewhere @ still completes files (the tests run in the repo).
+  const elsewhere = s.core.bus.emitPipe("autocomplete:request", { buffer: "look at @pack", command: null, commandArgs: null, items: [] });
+  assert.ok(elsewhere.items.some((i) => i.name.startsWith("package")));
 });

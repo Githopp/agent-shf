@@ -11,6 +11,8 @@ import type { ExtensionContext } from "../shell/host-types.js";
 
 export default function activate(ctx: ExtensionContext): void {
   ctx.bus.onPipe("autocomplete:request", (payload) => {
+    // A command with a menu completes its own words (/backend @ is a key).
+    if (payload.command && ctx.list().includes(`command-menu:${payload.command}`)) return payload;
     const atPos = payload.buffer.lastIndexOf("@");
     if (atPos < 0 || (atPos > 0 && payload.buffer[atPos - 1] !== " ")) {
       return payload;
