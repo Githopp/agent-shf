@@ -906,6 +906,25 @@ export function registerAgentModes(
     });
     config.picker = segmentPicker;
 
+    /** Esc on an empty prompt: the earlier prompts of the conversation this
+     *  mode's queries go to — only while that backend is the active one,
+     *  since only it holds a conversation. */
+    const ownConversation = (): boolean => {
+      const backend = route().backend;
+      const active = activeBackend()?.name;
+      return !backend || !active || backend === active;
+    };
+    config.rewindPoints = () => {
+      if (!ownConversation()) return [];
+      const { prompts } = bus.emitPipe("agent:get-prompts", { prompts: [] });
+      return Array.isArray(prompts) ? prompts : [];
+    };
+    config.rewind = (id) => {
+      if (!ownConversation()) return false;
+      bus.emit("agent:rewind", { id });
+      return true;
+    };
+
     /** Answering on ash in place of a backend that cannot enforce the mode:
      *  the prompt names ash and its model. */
     const fallbackInfo = (): string | undefined => {

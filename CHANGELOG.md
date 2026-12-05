@@ -10,6 +10,13 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- Esc in an agent prompt goes back to an earlier prompt, as Esc Esc does in
+  pi: on an empty prompt it lists your prompts of this conversation (newest
+  first); Enter goes back to just before the one picked and puts its text in
+  the input to change and send again. Works on ash, pi (its session tree)
+  and claude-code (a fork of the session at that point). Esc steps back one
+  level each time: clear the text, the list, then out of the mode. For
+  backends: `agent:get-prompts` (pipe) and `agent:rewind`.
 - `?` is built in: `explain`, a terminal-only mode that explains what your
   terminal shows. It sees only the terminal's text (your commands and their
   output), has no tools but `suggest_command`, and its instructions say so:
@@ -173,6 +180,10 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Fixed
 
+- In fish, Esc at the shell prompt no longer turns the agent keys off: `>`
+  was typed into the shell until the next Enter, so agent-sh looked gone
+  (and starting it again said it was already running). In bash and zsh only
+  the Alt key that Esc starts counts, and only one that can fill the line.
 - bash: Enter on an empty line reported a phantom command (the first
   `PROMPT_COMMAND` function, e.g. starship's hook) to `<shell_events>`: the
   DEBUG trap took it for the user's command. The trap now ignores the prompt

@@ -38,7 +38,7 @@ When the answer is a command, the agent does not run it: it puts it at your shel
 
 ![git push fails; asked why, the agent explains and stages git remote add at the prompt](assets/tour/ask.svg)
 
-**Esc** leaves the agent prompt, **Ctrl-C** stops an answer, and `exit` leaves agent-sh.
+**Esc** steps back one level at a time: it clears what you typed, then lists your earlier prompts (**Enter** goes back to the one you pick, with its text in the input to change and send again; the answers after it are forgotten), then leaves the agent prompt. **Ctrl-C** stops an answer, and `exit` leaves agent-sh.
 
 ### 3. ← picks the model, and the mode's switches
 

@@ -521,6 +521,27 @@ the picker and the title of the query box:
 "modelLabels": { "strata/swift-1.5": "swift", "deepseek-v4-1-flash-1017": "ds-flash" }
 ```
 
+#### Esc: go back to an earlier prompt
+
+In an agent prompt, Esc steps back one level each time you press it:
+
+1. With text typed: the text is cleared.
+2. On an empty prompt: your earlier prompts in this conversation are listed,
+   newest first. ↑/↓ choose one, Enter goes back to just before it: that
+   prompt and every answer after it are forgotten, and its text is put in the
+   input to change and send again. Typing closes the list.
+3. In that list (or with nothing to go back to): you are back at the shell.
+
+It works on ash, pi (pi's own session tree, as Esc Esc in pi) and
+claude-code (the next query resumes a fork of the session at that point, so
+the old transcript stays as it was). The list holds the prompts of the backend
+this key asks; prompts that compaction folded away are not in it.
+
+At the shell prompt a lone Esc does nothing to agent-sh's keys in fish. In
+bash and zsh, Esc makes the next key an Alt key (Esc . is Alt-.), which goes
+to the shell; a key that can fill the line (Alt-., Alt-<, a completion) keeps
+the agent keys off until you press Enter, Ctrl-C or Ctrl-U.
+
 #### Presets: ↑/↓ picks the backend and model
 
 With `agentPresets` set, ↑/↓ in an agent prompt cycles the list and the prompt

@@ -18,6 +18,7 @@ const stubModule = await import(
   __followUpCalls(): string[];
   __abortCalls(): number[];
   __setModelCalls(): Array<{ id: string; provider: string }>;
+  __navigateCalls(): string[];
   __loadExtensions(): Promise<{
     handlers: Array<(event: any) => any>;
     tools: Array<{ name: string; execute(id: string, params: any): Promise<any> }>;
@@ -271,4 +272,19 @@ test("pi gets suggest_command: it stages the command at the shell prompt", async
   const result = await suggest!.execute("call-1", { command: "git status\n--short" });
   assert.deepEqual(queued, [{ command: "git status --short" }]);
   assert.match(result.content[0].text, /git status --short/);
+});
+
+test("pi lists the prompts you typed (without the shell context) and goes back with navigateTree", async () => {
+  const { core, bus } = await loadBridge();
+  core.handlers.define("query-context:build", () => "<shell_events>\n$ ls\n</shell_events>");
+  for (const query of ["first", "second"]) {
+    bus.emit("agent:submit", { query });
+    await new Promise((r) => setImmediate(r));
+  }
+  const prompts = bus.emitPipe("agent:get-prompts", { prompts: [] }).prompts;
+  assert.deepEqual(prompts.map((p) => p.text), ["first", "second"]);
+  bus.emit("agent:rewind", { id: prompts[1]!.id });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(stubModule.__navigateCalls(), ["e2"]);
+  assert.deepEqual(bus.emitPipe("agent:get-prompts", { prompts: [] }).prompts.map((p) => p.text), ["first"]);
 });

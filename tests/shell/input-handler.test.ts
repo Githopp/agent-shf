@@ -23,7 +23,7 @@ interface Harness {
   screen: string[];
 }
 
-function makeHarness(opts: { aliases?: string[]; mode?: Partial<InputModeConfig>; agentActive?: () => boolean } = {}): Harness {
+function makeHarness(opts: { aliases?: string[]; mode?: Partial<InputModeConfig>; agentActive?: () => boolean; escapeIsPrefix?: boolean } = {}): Harness {
   const bus = new EventBus();
   const handlerMap = new Map<string, (...a: unknown[]) => unknown>();
   const ptyWrites: string[] = [];
@@ -44,6 +44,7 @@ function makeHarness(opts: { aliases?: string[]; mode?: Partial<InputModeConfig>
       onCommandEntered: () => {},
       redrawPrompt: () => {},
       freshPrompt: () => {},
+      ...(opts.escapeIsPrefix === undefined ? {} : { escapeIsPrefix: () => opts.escapeIsPrefix! }),
     },
     bus,
     handlers: {
@@ -843,10 +844,11 @@ test("kitty keyboard protocol: Ctrl-C still cancels a running agent", () => {
   assert.equal(cancels.length, 2);
 });
 
-test("kitty keyboard protocol: Esc (\\x1b[27u) leaves the mode, and backs out of the model picker", () => {
-  const h = makeHarness();
+test("kitty keyboard protocol: Esc (\\x1b[27u) clears the text, then leaves the mode, and backs out of the model picker", () => {
+  const h = makeHarness({ escapeIsPrefix: false });
   h.handler.handleInput(">");
   type(h, "half a question");
+  h.handler.handleInput("\x1b[27u");
   h.handler.handleInput("\x1b[27u");
   h.handler.handleInput("x");
   assert.equal(h.ptyWrites.at(-1), "x", "back at the shell");
@@ -914,4 +916,88 @@ test("input-mode:run opens the mode and submits; never over typing, a running ag
   busy.bus.emit("input-mode:run", { id: "agent", query: "over an open mode" });
   busy.bus.emit("input-mode:run", { id: "nope", query: "unknown mode" });
   assert.deepEqual(busy.submitted, []);
+});
+
+test("fish: a lone Esc at the shell prompt leaves the line empty, so a trigger still opens its mode", () => {
+  for (const esc of ["\x1b", "\x1b[27u"]) {
+    const h = makeHarness({ escapeIsPrefix: false });
+    h.handler.handleInput(esc);
+    h.handler.handleInput(esc);
+    h.handler.handleInput(">");
+    type(h, "hi");
+    h.handler.handleInput("\r");
+    assert.deepEqual(h.submitted, ["hi"], `after ${JSON.stringify(esc)} twice`);
+  }
+});
+
+test("bash/zsh: the key after a lone Esc is an Alt key for the shell; one that may fill the line keeps triggers off", () => {
+  const h = makeHarness({ escapeIsPrefix: true });
+  h.handler.handleInput("\x1b");
+  h.handler.handleInput(">");          // M-> (end of history): the shell's, not a trigger
+  assert.deepEqual(h.ptyWrites, ["\x1b", ">"]);
+  h.handler.handleInput(">");          // the line is still empty: this one opens the mode
+  type(h, "q");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["q"]);
+
+  const k = makeHarness({ escapeIsPrefix: true });
+  k.handler.handleInput("\x1b");
+  k.handler.handleInput(".");          // M-. inserts the last argument
+  k.handler.handleInput(">");
+  assert.ok(k.ptyWrites.includes(">"), "the trigger is typed text on a filled line");
+  k.handler.handleInput("\x15");       // Ctrl-U: empty again
+  k.handler.handleInput(">");
+  type(k, "q");
+  k.handler.handleInput("\r");
+  assert.deepEqual(k.submitted, ["q"]);
+});
+
+/** A lone Esc in a mode is read once no sequence follows it (50 ms). */
+async function esc(h: Harness): Promise<void> {
+  h.handler.handleInput("\x1b");
+  await new Promise((r) => setTimeout(r, 80));
+}
+
+test("Esc on an empty agent prompt lists the earlier prompts; Enter goes back to one and puts it in the input", async () => {
+  const rewound: string[] = [];
+  const points = [{ id: "a", text: "first question" }, { id: "b", text: "second\nquestion" }];
+  const h = makeHarness({
+    escapeIsPrefix: false,
+    mode: { rewindPoints: () => points, rewind: (id: string) => { rewound.push(id); return true; } },
+  });
+  h.handler.handleInput(">");
+  h.screen.length = 0;
+  await esc(h);
+  const shown = h.screen.join("").replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[78]/g, "");
+  assert.match(shown, /second\s+your last prompt/, "newest first, its first line");
+  assert.match(shown, /first question\s+2 prompts back/);
+  assert.match(shown, /go back to this prompt/);
+  h.handler.handleInput("\x1b[B");     // ↓ to "first question"
+  h.handler.handleInput("\r");
+  assert.deepEqual(rewound, ["a"]);
+  assert.deepEqual(h.submitted, [], "going back sends nothing");
+  type(h, " again");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["first question again"]);
+});
+
+test("Esc steps back: typed text, then the list of earlier prompts, then out of the mode", async () => {
+  const h = makeHarness({ escapeIsPrefix: false, mode: { rewindPoints: () => [{ id: "a", text: "q" }], rewind: () => true } });
+  h.handler.handleInput(">");
+  type(h, "draft");
+  await esc(h);                        // clears "draft", still in the mode
+  type(h, "x");
+  h.handler.handleInput("\x7f");
+  await esc(h);                        // opens the list
+  await esc(h);                        // leaves the mode
+  h.handler.handleInput("y");
+  assert.equal(h.ptyWrites.at(-1), "y", "back at the shell");
+  assert.deepEqual(h.submitted, []);
+
+  // Nothing to go back to: Esc on the empty prompt leaves at once.
+  const k = makeHarness({ escapeIsPrefix: false, mode: { rewindPoints: () => [] } });
+  k.handler.handleInput(">");
+  await esc(k);
+  k.handler.handleInput("z");
+  assert.equal(k.ptyWrites.at(-1), "z");
 });

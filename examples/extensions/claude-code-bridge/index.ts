@@ -104,6 +104,14 @@ export default function activate(ctx: ExtensionContext): void {
 
   let activeQuery: Query | null = null;
   let sessionId: string | null = null;
+  /** Your prompts in this session, and where the conversation stood before
+   *  each: the session then, and its last chain entry (null: a fresh session).
+   *  Going back forks, so an older turn's entry stays in its own session. */
+  let turns: Array<{ id: string; text: string; session: string | null; before: string | null }> = [];
+  /** The last chain entry seen (an assistant message or a tool result). */
+  let lastEntry: string | null = null;
+  /** Set by going back: the next query resumes the session up to here, as a fork. */
+  let resumeAt: string | null = null;
   const listeners: Array<{ event: string; fn: Function; pipe?: boolean }> = [];
 
   const emitIdentity = () => {
@@ -223,6 +231,7 @@ export default function activate(ctx: ExtensionContext): void {
       ...(model ? { model } : {}),
       ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
       ...(sessionId ? { resume: sessionId } : {}),
+      ...(sessionId && resumeAt ? { resumeSessionAt: resumeAt, forkSession: true } : {}),
     };
 
     if (!restricted) {
@@ -301,8 +310,12 @@ export default function activate(ctx: ExtensionContext): void {
           prompt: finalPrompt,
           options: runOptions(e) as any,
         });
+        turns.push({ id: `${Date.now().toString(36)}-${turns.length}`, text: userQuery, session: sessionId, before: resumeAt ?? lastEntry });
+        resumeAt = null;
 
         for await (const message of activeQuery) {
+          const uuid = (message as any).uuid;
+          if ((message.type === "assistant" || message.type === "user") && typeof uuid === "string") lastEntry = uuid;
           switch (message.type) {
             case "stream_event": {
               streamed = true;
@@ -498,7 +511,34 @@ export default function activate(ctx: ExtensionContext): void {
     };
 
     const onCancel = () => { activeQuery?.interrupt(); };
-    const onReset = () => { sessionId = null; };
+    const onReset = () => {
+      sessionId = null;
+      turns = [];
+      lastEntry = null;
+      resumeAt = null;
+    };
+
+    // Esc on an empty agent prompt: your prompts, and going back to just
+    // before one — the next query resumes a fork of the session there.
+    const onGetPrompts = (acc: { prompts: Array<{ id: string; text: string }> }) =>
+      activeQuery ? acc : { ...acc, prompts: turns.map(({ id, text }) => ({ id, text })) };
+    const onRewind = ({ id }: { id: string }) => {
+      if (activeQuery) {
+        bus.emit("ui:error", { message: "claude-code: cannot go back while it is answering." });
+        return;
+      }
+      const at = turns.findIndex((turn) => turn.id === id);
+      if (at < 0) return;
+      const { session, before } = turns[at]!;
+      if (!session || !before) {
+        onReset();
+        return;
+      }
+      turns = turns.slice(0, at);
+      sessionId = session;
+      lastEntry = before;
+      resumeAt = before;
+    };
 
     // Claude Code takes aliases (opus, sonnet, haiku) and full model ids, so
     // any id is accepted; the CLI reports an unknown one on the next query.
@@ -526,12 +566,16 @@ export default function activate(ctx: ExtensionContext): void {
     bus.on("agent:submit", onSubmit as any);
     bus.on("agent:cancel-request", onCancel);
     bus.on("agent:reset-session", onReset);
+    bus.on("agent:rewind" as any, onRewind as any);
     bus.on("config:switch-model" as any, onSwitchModel as any);
     bus.onPipe("config:get-models" as any, onListModels as any);
+    bus.onPipe("agent:get-prompts" as any, onGetPrompts as any);
     listeners.push(
       { event: "agent:submit", fn: onSubmit },
       { event: "agent:cancel-request", fn: onCancel },
       { event: "agent:reset-session", fn: onReset },
+      { event: "agent:rewind", fn: onRewind },
+      { event: "agent:get-prompts", fn: onGetPrompts, pipe: true },
       { event: "config:switch-model", fn: onSwitchModel },
       { event: "config:get-models", fn: onListModels, pipe: true },
     );

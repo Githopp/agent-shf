@@ -381,6 +381,30 @@ export class AgentLoop implements AgentBackend {
       this.conversation = new LiveView(this.handlers, this.instanceId);
       this.lastProjectSkillNames.clear();
     });
+    // Esc on an empty agent prompt: the prompts still in the conversation
+    // (compaction may have folded older ones away), and going back to one.
+    onPipe("agent:get-prompts", (acc) => {
+      if (this.activeRun) return acc;
+      const prompts = this.conversation.get().flatMap((message) => {
+        const meta = message.meta as { promptId?: string; prompt?: string } | undefined;
+        return meta?.promptId && typeof meta.prompt === "string" ? [{ id: meta.promptId, text: meta.prompt }] : [];
+      });
+      return { ...acc, prompts };
+    });
+    on("agent:rewind", ({ id }) => {
+      if (this.activeRun) {
+        this.bus.emit("ui:error", { message: "Cannot go back while the agent is answering." });
+        return;
+      }
+      const messages = this.conversation.get();
+      const at = messages.findIndex((message) => (message.meta as { promptId?: string } | undefined)?.promptId === id);
+      if (at < 0) {
+        this.bus.emit("ui:error", { message: "That prompt is no longer in the conversation." });
+        return;
+      }
+      this.conversation.replace(messages.slice(0, at));
+      this.fileReadCache.clear();
+    });
     on("agent:compact-request", async () => {
       // Force compaction. Strategy lives behind `conversation:compact`.
       const stats = await this.compactWithHooks(0, 0, true);
@@ -1315,6 +1339,9 @@ export class AgentLoop implements AgentBackend {
       }
 
       this.conversation.addUserMessage(userContent, userImages);
+      // The typed prompt, to go back to it later (agent:get-prompts).
+      const added = this.conversation.get().at(-1);
+      if (added) added.meta = { ...added.meta, promptId: randomUUID(), prompt: query };
       options.onMessage?.({ role: "user", content: query });
       this.bus.emit("conversation:message-appended", { role: "user", content: query });
 

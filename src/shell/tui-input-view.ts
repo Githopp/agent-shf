@@ -26,6 +26,8 @@ export interface AutocompleteVM {
   selected: number;
   /** Left off every shown name — "/model " while picking a model's argument. */
   stripPrefix?: string;
+  /** A dim line under the rows: what Enter and Esc do here. */
+  footer?: string;
 }
 
 /** Rows a dropdown shows at once; longer lists scroll with the selection. */
@@ -237,8 +239,9 @@ export class TuiInputView {
         const above = first;
         const below = total - first - rows;
         const parts = [above ? `↑ ${above} more` : "", below ? `↓ ${below} more` : ""].filter(Boolean);
-        lines.push(`   ${p.dim}${parts.join(" · ")} · type to filter${p.reset}`);
+        lines.push(`   ${p.dim}${parts.join(" · ")}${vm.footer ? "" : " · type to filter"}${p.reset}`);
       }
+      if (vm.footer) lines.push(`   ${p.dim}${truncateToWidth(vm.footer, Math.max(1, termW - 4))}${p.reset}`);
 
       this.emit("\n" + lines.join("\n"));
       this.autocompleteLines = lines.length;

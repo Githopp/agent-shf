@@ -70,7 +70,8 @@ Inside the shell:
   ↑ / ↓               In an agent mode: pick a model preset (settings agentPresets);
                       without presets, browse query history
   Ctrl-P / Ctrl-N     In an agent mode: browse query history
-  Esc                 Leave the agent mode
+  Esc                 In an agent mode, one step back each time: clear the input,
+                      list your earlier prompts (Enter goes back to one), leave
   Ctrl-C              Cancel agent response (or signal shell as usual)
   exit, Ctrl-D        Leave agent-sh (also: agent-sh exit, > /exit)
 

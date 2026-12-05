@@ -45,6 +45,13 @@ const SUGGESTION_SEQ = /^\x1b(?:\[[0-9;]*[CF]|O[CF]|\[[48]~)$/;
 const SUGGESTION_CONTROLS = new Set(["\x05", "\x06"]);
 
 /**
+ * After a lone Esc in bash or zsh, the next key is an Alt key. These leave an
+ * empty line empty (move or kill a word, change case, M-> back to the line
+ * being edited); any other may fill it (M-. M-_ M-< M-p M-r, completions).
+ */
+const META_LINE_KEEPING = new Set(["f", "b", "d", "c", "u", "l", "t", ">", "\x7f", "\b"]);
+
+/**
  * fish 4 turns on the kitty keyboard protocol in terminals that have it
  * (Ghostty, kitty, WezTerm, foot). Ctrl and Alt keys and Esc then arrive as
  * CSI <key code>[:alternates] ; <1 + modifier bits> u, not as legacy bytes.
@@ -83,6 +90,10 @@ export interface InputContext {
   onLineCancelled?(): void;
   redrawPrompt(): void;
   freshPrompt(): void;
+  /** The shell reads a lone Esc as a prefix for the next key (bash and zsh:
+   *  Esc . is Alt-.). fish does not: Esc there leaves the line alone.
+   *  Undefined counts as a prefix. */
+  escapeIsPrefix?(): boolean;
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -100,6 +111,9 @@ export class InputHandler {
   private lineUnknown = false;
   /** Inside a bracketed paste (ESC[200~ … ESC[201~): pasted text never triggers. */
   private inPaste = false;
+  /** A lone Esc reached a shell that reads it as a prefix: the next key is
+   *  an Alt key and goes to the shell (see META_LINE_KEEPING). */
+  private metaPending = false;
   /** Mode editor text before the current keystroke was applied. */
   private modeTextBefore = "";
   /** Set while ← has focused the prompt info (the model) for ↑/↓. */
@@ -122,6 +136,9 @@ export class InputHandler {
   private autocompleteItems: { name: string; description: string; active?: boolean; menu?: boolean; edit?: boolean }[] = [];
   /** Set while a bare command's choices are open as a menu (see openCommandMenu). */
   private commandMenu = false;
+  /** The earlier prompts listed by Esc on an empty agent prompt, newest
+   *  first, while that list is open (see openRewindMenu). */
+  private rewindMenu: Array<{ id: string; text: string }> | null = null;
   private history: string[] = [];
   private historyIndex = -1;
   private savedBuffer = "";
@@ -385,6 +402,11 @@ export class InputHandler {
         else if (seq === "\x1b[201~") this.inPaste = false;
         else this.trackSequence(seq);
         this.ctx.writeToPty(seq);
+      } else if (this.metaPending) {
+        // The key after a lone Esc: the shell reads both as one Alt key.
+        this.metaPending = false;
+        if (!META_LINE_KEEPING.has(ch)) this.lineUnknown = true;
+        this.ctx.writeToPty(ch);
       } else {
         const mode = this.modes.get(ch);
         // Only a lone keystroke triggers: never pasted text (bracketed or a
@@ -402,6 +424,12 @@ export class InputHandler {
 
   /** Mirror what one legacy key does to the shell's line (lineBuffer, lineUnknown). */
   private trackKey(ch: string): void {
+    if (ch === "\x1b") {
+      // A lone Esc changes nothing by itself; in bash and zsh it makes the
+      // next key an Alt key.
+      if (this.ctx.escapeIsPrefix?.() ?? true) this.metaPending = true;
+      return;
+    }
     if (ch === "\r" || ch === "\n") {
       if (this.lineBuffer.trim()) {
         this.ctx.onCommandEntered(this.lineBuffer.trim(), this.ctx.getCwd());
@@ -430,6 +458,13 @@ export class InputHandler {
 
   /** Mirror what an escape sequence (a key, or a terminal reply) does to the line. */
   private trackSequence(seq: string): void {
+    if (seq === "\x1b") {
+      this.trackKey(seq);
+      return;
+    }
+    // Any other sequence after a lone Esc (Esc ↑): the shell's line is
+    // judged by the sequence itself.
+    this.metaPending = false;
     const key = legacyKey(seq);
     if (key !== undefined) {
       // A kitty-protocol key: a lone legacy key is tracked as that key;
@@ -606,7 +641,57 @@ export class InputHandler {
     const buf = this.editor.text;
     const space = buf.lastIndexOf(" ");
     const stripPrefix = buf.startsWith("/") && space !== -1 ? buf.slice(0, space + 1) : undefined;
-    this.view.drawAutocomplete({ items: this.autocompleteItems, selected: this.autocompleteIndex, stripPrefix });
+    this.view.drawAutocomplete({
+      items: this.autocompleteItems,
+      selected: this.autocompleteIndex,
+      stripPrefix,
+      ...(this.rewindMenu ? { footer: "⏎ go back to this prompt and edit it · Esc leave" } : {}),
+    });
+  }
+
+  /**
+   * Esc on an empty agent prompt: the earlier prompts of the conversation
+   * this mode asks, newest first. Enter takes the conversation back to just
+   * before the one picked and puts its text in the input to edit and send
+   * again; Esc leaves the mode. False when there is nothing to go back to.
+   */
+  private openRewindMenu(): boolean {
+    let points: Array<{ id: string; text: string }> = [];
+    try {
+      points = this.activeMode?.rewindPoints?.() ?? [];
+    } catch { /* a backend that cannot list them has none */ }
+    if (points.length === 0) return false;
+    this.rewindMenu = [...points].reverse();
+    this.autocompleteItems = this.rewindMenu.map((point, i) => ({
+      name: point.text.split("\n").find((line) => line.trim())?.trim() ?? point.text,
+      description: i === 0 ? "your last prompt" : `${i + 1} prompts back`,
+    }));
+    this.autocompleteActive = true;
+    this.autocompleteIndex = 0;
+    this.view.beginFrame();
+    try {
+      this.view.clearAutocomplete();
+      this.drawPrompt();
+      this.drawDropdown();
+    } finally {
+      this.view.endFrame();
+    }
+    return true;
+  }
+
+  /** Enter in the rewind list: back to just before the picked prompt. */
+  private applyRewind(): void {
+    const point = this.rewindMenu?.[this.autocompleteIndex];
+    this.rewindMenu = null;
+    this.dismissAutocomplete();
+    let ok = false;
+    try {
+      ok = !!point && this.activeMode?.rewind?.(point.id) !== false;
+    } catch (err) {
+      this.bus.emit("ui:error", { message: `Could not go back: ${err instanceof Error ? err.message : String(err)}` });
+    }
+    if (ok && point) this.editor.setText(point.text);
+    this.renderModeInput();
   }
 
   /**
@@ -683,6 +768,7 @@ export class InputHandler {
   }
 
   private dismissAutocomplete(): void {
+    this.rewindMenu = null;
     this.view.clearAutocomplete();
     this.autocompleteActive = false;
     this.autocompleteItems = [];
@@ -758,6 +844,8 @@ export class InputHandler {
           // down to one character) can be another mode's trigger.
           const firstKey = this.modeTextBefore === "" && text.length === 1;
           this.modeTextBefore = text;
+          // Typing closes the list of earlier prompts.
+          this.rewindMenu = null;
           const switchMode = firstKey ? this.modes.get(text) : undefined;
           if (switchMode && switchMode !== this.activeMode) {
             this.view.beginFrame();
@@ -778,6 +866,10 @@ export class InputHandler {
         }
 
         case "submit": {
+          if (this.rewindMenu) {
+            this.applyRewind();
+            return;
+          }
           const applied = this.autocompleteActive ? this.applyAutocomplete() : undefined;
           // Use editor.text (not act.buffer) so autocomplete selections take effect.
           const query = this.editor.text.trim();
@@ -803,7 +895,12 @@ export class InputHandler {
         }
 
         case "cancel":
-          if (this.autocompleteActive) {
+          // Esc steps back one level each time: a menu or typed text, then
+          // the list of earlier prompts, then out of the mode.
+          if (this.rewindMenu) {
+            this.dismissAutocomplete();
+            this.exitMode();
+          } else if (this.autocompleteActive) {
             this.view.beginFrame();
             try {
               this.dismissAutocomplete();
@@ -814,7 +911,11 @@ export class InputHandler {
             } finally {
               this.view.endFrame();
             }
-          } else {
+          } else if (this.editor.text !== "") {
+            this.editor.clear();
+            this.historyIndex = -1;
+            this.renderModeInput();
+          } else if (!this.openRewindMenu()) {
             this.exitMode();
           }
           return;
@@ -825,7 +926,7 @@ export class InputHandler {
           return;
 
         case "tab":
-          if (this.autocompleteActive) {
+          if (this.autocompleteActive && !this.rewindMenu) {
             this.applyAutocomplete();
           }
           break;

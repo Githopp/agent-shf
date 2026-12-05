@@ -280,6 +280,10 @@ export class Shell implements InputContext {
    * Routed through shell:redraw-prompt pipe so extensions (e.g. overlay)
    * can suppress it by setting `handled: true`.
    */
+  escapeIsPrefix(): boolean {
+    return this.strategy.name !== "fish";
+  }
+
   freshPrompt(): boolean {
     const result = this.bus.emitPipe("shell:redraw-prompt", {
       cwd: this.outputParser.getCwd(),

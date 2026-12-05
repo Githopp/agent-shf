@@ -16,8 +16,15 @@ const promptCalls = [];
 const followUpCalls = [];
 const abortCalls = [];
 const setModelCalls = [];
+const navigateCalls = [];
+
+/** The user messages pi's fork selector lists: one per prompt() so far. */
+export function __navigateCalls() {
+  return navigateCalls.slice();
+}
 
 export function __reset() {
+  navigateCalls.length = 0;
   capturedSubscriber = null;
   queuedEvents = [];
   promptCalls.length = 0;
@@ -80,6 +87,16 @@ const fakeSession = {
   },
   getContextUsage() {
     return { tokens: 0, contextWindow: 100_000 };
+  },
+  getUserMessagesForForking() {
+    return promptCalls.map((text, i) => ({ entryId: `e${i + 1}`, text }));
+  },
+  async navigateTree(targetId) {
+    navigateCalls.push(targetId);
+    const at = Number(targetId.slice(1)) - 1;
+    const text = promptCalls[at];
+    promptCalls.length = Math.max(0, at);
+    return { cancelled: false, editorText: text };
   },
   model: { ...MODELS[0] },
   thinkingLevel: "off",

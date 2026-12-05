@@ -67,6 +67,12 @@ export interface InputModeConfig {
    *  Undefined when there is nothing to pick. `key` is the key the mode was
    *  opened with: its trigger, or an alias of it. */
   picker?(key?: string): ModePicker | undefined;
+  /** The earlier prompts of the conversation this mode's queries go to,
+   *  oldest first. Esc on an empty prompt lists them to go back to. */
+  rewindPoints?(): Array<{ id: string; text: string }>;
+  /** Take the conversation back to just before prompt `id` (it and all
+   *  after it are forgotten). False when that could not be done. */
+  rewind?(id: string): boolean;
 }
 
 export interface ModePicker {

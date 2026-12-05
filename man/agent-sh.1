@@ -62,7 +62,10 @@ Browse the query history.
 Accept a completion (slash commands, \fB@\fRfile).
 .TP
 .B Esc
-Leave the agent prompt.
+One step back each time: clear the input; on an empty prompt, list the
+earlier prompts of the conversation (newest first; Enter goes back to just
+before the one picked and puts its text in the input, the answers after it
+are forgotten); in that list, leave the agent prompt.
 .TP
 .B Ctrl-C
 Cancel a running answer.

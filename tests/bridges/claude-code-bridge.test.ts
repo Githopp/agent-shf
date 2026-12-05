@@ -358,3 +358,42 @@ test("backend:models lists claude-code's models before it was ever activated", a
   assert.ok(listed.every((m) => m.provider === "claude-code"));
   assert.deepEqual(core.handlers.call("backend:models", "nope"), []);
 });
+
+test("going back to a prompt resumes a fork of the session just before it; the first prompt starts afresh", async () => {
+  const { bus } = await loadBridge();
+  const turn = async (query: string, uuid: string) => {
+    bus.emit("agent:submit", { query });
+    await flush();
+    stubModule.__pushMessage({ type: "assistant", uuid, session_id: "s1", message: { content: [{ type: "text", text: "ok" }] } });
+    stubModule.__pushMessage({ type: "result", session_id: "s1" });
+    stubModule.__endQuery();
+    await flush();
+  };
+  await turn("first", "u1");
+  await turn("second", "u2");
+  await turn("third", "u3");
+
+  const prompts = () => bus.emitPipe("agent:get-prompts", { prompts: [] }).prompts;
+  assert.deepEqual(prompts().map((p) => p.text), ["first", "second", "third"]);
+
+  bus.emit("agent:rewind", { id: prompts()[2]!.id });
+  assert.deepEqual(prompts().map((p) => p.text), ["first", "second"]);
+  bus.emit("agent:submit", { query: "third, again" });
+  await flush();
+  const options = stubModule.__queryCalls().at(-1)!.options;
+  assert.equal(options.resume, "s1");
+  assert.equal(options.resumeSessionAt, "u2", "the last entry of the turn kept");
+  assert.equal(options.forkSession, true, "the old transcript stays as it was");
+  stubModule.__endQuery();
+  await flush();
+
+  bus.emit("agent:rewind", { id: prompts()[0]!.id });
+  assert.deepEqual(prompts(), []);
+  bus.emit("agent:submit", { query: "first, again" });
+  await flush();
+  const fresh = stubModule.__queryCalls().at(-1)!.options;
+  assert.equal(fresh.resume, undefined, "a fresh session");
+  assert.equal(fresh.resumeSessionAt, undefined);
+  stubModule.__endQuery();
+  await flush();
+});

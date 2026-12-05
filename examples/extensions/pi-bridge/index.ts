@@ -408,6 +408,12 @@ export default function activate(ctx: ExtensionContext): void {
     | { kind: "pipe"; event: string; fn: Function };
   const listeners: ListenerEntry[] = [];
 
+  /** What was sent to pi → what you typed, to list your prompts without the
+   *  context agent-sh put before them. */
+  const typed = new Map<string, string>();
+  const typedText = (sent: string): string =>
+    typed.get(sent) ?? (sent.replace(/^(?:\s*<([A-Za-z_][\w-]*)\b[^>]*>[\s\S]*?<\/\1>)+\s*/, "").trim() || sent);
+
   const wireListeners = () => {
     const onSubmit = async ({ query, systemPrompt }: any) => {
       runPrompt = systemPrompt?.text ? systemPrompt : undefined;
@@ -424,6 +430,7 @@ export default function activate(ctx: ExtensionContext): void {
       // Inline producers raw — outputs already self-tag (<shell_events>...).
       const ctxText = String(call("query-context:build") ?? "").trim();
       const final = ctxText ? `${ctxText}\n\n${query}` : query;
+      typed.set(final, query);
 
       try {
         if (busy) {
@@ -445,6 +452,27 @@ export default function activate(ctx: ExtensionContext): void {
     const onReset = async () => {
       await runtime?.newSession();
       await bindSession();
+    };
+
+    // Esc on an empty agent prompt: your prompts in pi's session tree, and
+    // going back to just before one (pi's own Esc Esc does the same).
+    const onGetPrompts = (acc: { prompts: Array<{ id: string; text: string }> }) => {
+      if (!session || busy || typeof session.getUserMessagesForForking !== "function") return acc;
+      const prompts = (session.getUserMessagesForForking() as Array<{ entryId: string; text: string }>)
+        .map((m) => ({ id: m.entryId, text: typedText(m.text) }));
+      return { ...acc, prompts };
+    };
+    const onRewind = async ({ id }: { id: string }) => {
+      if (!session || busy) {
+        bus.emit("ui:error", { message: "pi: cannot go back while it is answering." });
+        return;
+      }
+      try {
+        const result = await session.navigateTree(id);
+        if (result?.cancelled) bus.emit("ui:error", { message: "pi: going back was cancelled." });
+      } catch (err) {
+        bus.emit("ui:error", { message: `pi: could not go back: ${err instanceof Error ? err.message : String(err)}` });
+      }
     };
 
     // config:get-models is a sync pipe (an async listener there is rejected),
@@ -513,14 +541,18 @@ export default function activate(ctx: ExtensionContext): void {
     bus.on("agent:submit", onSubmit);
     bus.on("agent:cancel-request", onCancel);
     bus.on("agent:reset-session", onReset);
+    bus.on("agent:rewind" as any, onRewind as any);
     bus.on("config:switch-model", onSwitchModel as any);
     bus.on("config:set-thinking", onSetThinking as any);
     bus.onPipe("config:get-models", onListModels as any);
     bus.onPipe("config:get-thinking", onGetThinking as any);
+    bus.onPipe("agent:get-prompts" as any, onGetPrompts as any);
     listeners.push(
       { kind: "on", event: "agent:submit", fn: onSubmit },
       { kind: "on", event: "agent:cancel-request", fn: onCancel },
       { kind: "on", event: "agent:reset-session", fn: onReset },
+      { kind: "on", event: "agent:rewind", fn: onRewind },
+      { kind: "pipe", event: "agent:get-prompts", fn: onGetPrompts },
       { kind: "on", event: "config:switch-model", fn: onSwitchModel },
       { kind: "on", event: "config:set-thinking", fn: onSetThinking },
       { kind: "pipe", event: "config:get-models", fn: onListModels },

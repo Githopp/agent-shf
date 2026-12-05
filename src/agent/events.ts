@@ -47,6 +47,12 @@ declare module "../core/event-bus.js" {
       systemPrompt?: { text: string; mode: "append" | "replace" };
     };
     "agent:cancel-request": { silent?: boolean };
+    /** Pipe: the prompts of the active backend's conversation, oldest first,
+     *  that it can go back to (Esc on an empty agent prompt lists them). */
+    "agent:get-prompts": { prompts: Array<{ id: string; text: string }> };
+    /** Take the conversation back to just before prompt `id` (from
+     *  agent:get-prompts): it and everything after it are forgotten. */
+    "agent:rewind": { id: string };
     "agent:append-user-message": { text: string };
     // Optional id: re-steer with a pending id edits it; cancel by id removes it.
     "agent:steer": { text: string; images?: ImageContent[]; id?: string };
