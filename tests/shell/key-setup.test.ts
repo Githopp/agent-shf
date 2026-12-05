@@ -1,0 +1,186 @@
+/** /backend sets up the agent-mode keys: menus, saved changes, live reload. */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.AGENT_SH_HOME = mkdtempSync(join(tmpdir(), "agent-sh-key-setup-"));
+
+const { createCore, createSettingsService } = await import("../../src/core/index.js");
+const { default: activateSlashCommands } = await import("../../src/extensions/slash-commands/index.js");
+const { mountAgentModes } = await import("../../src/shell/agent-modes.js");
+const { registerKeySetup } = await import("../../src/shell/key-setup.js");
+type AppConfig = import("../../src/core/types.js").AppConfig;
+type InputModeConfig = import("../../src/shell/host-types.js").InputModeConfig;
+
+const strip = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, "");
+
+const MODELS: Record<string, Array<{ id: string; provider: string }>> = {
+  ash: [{ id: "deepseek", provider: "mistral" }, { id: "qwen", provider: "strata" }],
+  "claude-code": [{ id: "opus", provider: "claude-code" }, { id: "sonnet", provider: "claude-code" }],
+  pi: [{ id: "large", provider: "mistral" }],
+};
+
+async function setup(agentModes: Record<string, unknown> = {}) {
+  const settings = createSettingsService({ agentModes, defaultBackend: "pi" });
+  const core = createCore({ settingsService: settings } as AppConfig);
+  const ctx = core.extensionContext({ quit: () => {} });
+  activateSlashCommands(ctx);
+  const caps = {
+    ash: { readOnly: true, terminalOnly: true, systemPrompt: true, jail: true },
+    "claude-code": { readOnly: true, terminalOnly: true, systemPrompt: true },
+    pi: { systemPrompt: true },
+  };
+  for (const [name, capabilities] of Object.entries(caps)) {
+    core.bus.emit("agent:register-backend", { name, capabilities, kill: () => {}, models: () => MODELS[name]! });
+  }
+  await core.activateBackend();
+  /** The modes registered now, by key. */
+  const live = new Map<string, InputModeConfig>();
+  core.bus.on("input-mode:register", (mode) => live.set(mode.trigger, mode));
+  core.bus.on("input-mode:unregister", ({ id }) => {
+    for (const [key, mode] of live) if (mode.id === id) live.delete(key);
+  });
+  const infos: string[] = [];
+  const errors: string[] = [];
+  core.bus.on("ui:info", ({ message }) => infos.push(message));
+  core.bus.on("ui:error", ({ message }) => errors.push(message));
+  const modes = mountAgentModes(core.bus, () => settings.get(), { call: ctx.call });
+  registerKeySetup({ bus: core.bus, call: ctx.call, advise: ctx.advise, settings, modes });
+  const menu = (args: string) => core.bus.emitPipe("autocomplete:request", {
+    buffer: `/backend ${args}`, command: "/backend", commandArgs: args, items: [],
+  }).items.map((item) => ({ ...item, name: item.name.slice("/backend ".length) }));
+  const run = (args: string) => core.bus.emit("command:execute", { name: "/backend", args });
+  const keys = () => settings.get().agentModes as Record<string, unknown>;
+  return { core, settings, live, infos, errors, menu, run, keys };
+}
+
+test("/backend lists your backend, then every key: its own ones, aliases, free ones", async () => {
+  const s = await setup({ "#": ">", "-": { label: "claude", backend: "claude-code" } });
+  const items = s.menu("");
+  assert.deepEqual(items.map((i) => i.name), ["default", ">", "-", "?", "#", "<", "+", ",", "'", "\"", "=", "@"]);
+  const about = Object.fromEntries(items.map((i) => [i.name, i.description]));
+  assert.equal(about.default, "pi — your backend: keys without their own ask it");
+  assert.equal(about[">"], "agent · pi (default) · read-write · also #");
+  assert.equal(about["-"], "claude · claude-code · read-write");
+  assert.equal(about["?"], "explain · pi (default) → ash · terminal only");
+  assert.equal(about["#"], "opens > (agent)");
+  assert.equal(about["@"], "free — set it up");
+  assert.ok(items.every((i) => i.menu), "each opens its next menu");
+});
+
+test("a key's menu lists its fields; a field's menu its values, with what each backend can enforce", async () => {
+  const s = await setup();
+  assert.deepEqual(s.menu("? ").map((i) => [i.name, !!i.edit]), [
+    ["? backend", false], ["? model", false], ["? access", false], ["? history", false],
+    ["? follow-up", false], ["? label", true], ["? remove", false],
+  ]);
+  assert.deepEqual(s.menu("> ").map((i) => i.name).includes("> remove"), false, "> stays");
+  const access = s.menu("? access ");
+  assert.deepEqual(access.map((i) => [i.name, !!i.active]), [["? access rw", false], ["? access r", false], ["? access j", false], ["? access t", true]]);
+  assert.match(access[1]!.description, /^read-only.* — pi cannot enforce read-only: answers on ash/);
+  const backends = s.menu("? backend ");
+  assert.deepEqual(backends.map((i) => i.name), ["? backend default", "? backend ash", "? backend claude-code", "? backend pi"]);
+  assert.equal(backends[0]!.description, "pi: follows /backend default; cannot enforce terminal-only: answers on ash (active)");
+  assert.equal(backends[2]!.description, "");
+  assert.equal(s.menu("? backend c").length, 1, "typing filters the level");
+});
+
+test("setting a field saves it and registers the keys again at once", async () => {
+  const s = await setup();
+  s.run("? backend claude-code");
+  assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true, backend: "claude-code" });
+  assert.equal(s.infos.at(-1), "? explain: backend claude-code (saved)");
+  assert.equal(strip(s.live.get("?")!.promptInfo!()!), "claude-code");
+
+  s.run("? access r");
+  assert.deepEqual(s.keys()["?"], { label: "explain", readOnly: true, backend: "claude-code" });
+  assert.equal(s.live.get("?")!.indicator, "○");
+  s.run("? history off");
+  s.run("? label why");
+  assert.deepEqual(s.keys()["?"], { label: "why", readOnly: true, backend: "claude-code", history: false });
+  assert.equal(s.live.get("?")!.label, "why");
+  s.run("? history on");
+  s.run("? follow-up interactive");
+  assert.deepEqual(s.keys()["?"], { label: "why", readOnly: true, backend: "claude-code", followUp: "interactive" });
+  s.run("? backend default");
+  assert.deepEqual(s.keys()["?"], { label: "why", readOnly: true, followUp: "interactive" });
+  assert.deepEqual(s.errors, []);
+});
+
+test("model: the answering backend's models; a pick pins backend and model, default unpins the model", async () => {
+  const s = await setup({ "-": { backend: "claude-code" } });
+  assert.deepEqual(s.menu("- model ").map((i) => i.name), ["- model default", "- model opus", "- model sonnet"]);
+  s.run("- model opus");
+  assert.deepEqual(s.keys()["-"], { backend: "claude-code", model: "opus" });
+  assert.equal(strip(s.live.get("-")!.promptInfo!()!), "claude-code (opus)");
+  s.run("- model default");
+  assert.deepEqual(s.keys()["-"], { backend: "claude-code" });
+
+  // ? asks pi, which cannot hold terminal-only: ash answers, so ash's models.
+  assert.deepEqual(s.menu("? model ").map((i) => i.name), ["? model default", "? model deepseek@mistral", "? model qwen@strata"]);
+  s.run("? model qwen@strata");
+  assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true, backend: "ash", model: "qwen", provider: "strata" });
+});
+
+test("a free key becomes a key; remove takes it away; a built-in key turns off; > stays", async () => {
+  const s = await setup();
+  s.run("@ access r");
+  assert.deepEqual(s.keys()["@"], { readOnly: true });
+  assert.equal(s.infos.at(-1), "@ agent @ (new key): access read-only (saved)");
+  assert.ok(s.live.has("@"));
+  s.run("@ remove");
+  assert.equal("@" in s.keys(), false);
+  assert.equal(s.live.has("@"), false);
+
+  s.run("? remove");
+  assert.equal(s.keys()["?"], false);
+  assert.equal(s.live.has("?"), false);
+  assert.equal(s.menu("").find((i) => i.name === "?")!.description, "free — set it up");
+  s.run("? access t");
+  assert.deepEqual(s.keys()["?"], { terminalOnly: true });
+
+  s.run("> remove");
+  assert.match(s.errors.at(-1)!, /> stays/);
+  assert.ok(s.live.has(">"));
+});
+
+test("an alias set up becomes a key of its own, a copy of the mode it opened; removing a key removes its aliases", async () => {
+  const s = await setup({ "#": "-", "=": "-", "-": { label: "claude", backend: "claude-code", indicator: "◆" } });
+  assert.match(s.menu("# ").find((i) => i.name === "# remove")!.description, /# stops opening -/);
+  s.run("# access r");
+  assert.deepEqual(s.keys()["#"], { backend: "claude-code", readOnly: true });
+  assert.deepEqual(s.live.get("-")!.aliases, ["="]);
+  s.run("- remove");
+  assert.equal("-" in s.keys(), false);
+  assert.equal("=" in s.keys(), false);
+  assert.match(s.infos.at(-1)!, /- removed, and its aliases =/);
+});
+
+test("/backend <backend> and /backend default <backend> still switch your backend; bare /backend sums the keys up", async () => {
+  const s = await setup();
+  s.run("default claude-code");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(s.settings.get().defaultBackend, "claude-code");
+  assert.equal(s.menu("")[0]!.description, "claude-code — your backend: keys without their own ask it");
+  s.run("ash");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(s.settings.get().defaultBackend, "ash");
+  s.run("");
+  const summary = strip(s.infos.at(-1)!);
+  assert.match(summary, /^Your backend: ash \(backends: ash, claude-code, pi\)\nKeys:\n {2}> {2}agent · ash \(default\) · read-write\n {2}\? {2}explain · ash \(default\) · terminal only\nFree: /);
+});
+
+test("wrong values are refused with what is allowed, and nothing is saved", async () => {
+  const s = await setup();
+  s.run("? access x");
+  s.run("? backend nope");
+  s.run("? colour red");
+  assert.deepEqual(s.errors, [
+    "/backend ? access: one of rw, r, j, t",
+    "No backend \"nope\" (available: ash, claude-code, pi)",
+    "/backend ?: set one of backend, model, access, history, follow-up, label, remove",
+  ]);
+  assert.equal("?" in s.keys(), false);
+});

@@ -11,7 +11,7 @@ import { modePromptIcon, styledIcon } from "./mode-style.js";
 import { watchFollowUps } from "./follow-up.js";
 
 /** One entry of a backend's model list. */
-interface ModelRef {
+export interface ModelRef {
   id: string;
   provider: string;
 }
@@ -121,6 +121,24 @@ export function routeQuery(
     return { backend: FALLBACK_BACKEND, from: name, missing };
   }
   return { backend: name, missing };
+}
+
+/** What `backend` can switch to: the live list while it is active, else
+ *  what its registration answers (pi: the list from its last boot). */
+export function listBackendModels(
+  bus: EventBus,
+  call: ((name: string, ...args: unknown[]) => unknown) | undefined,
+  backend: string,
+): ModelRef[] {
+  const active = (call?.("backend:active") as ActiveBackend | null | undefined)?.name;
+  if (backend === active) {
+    const live = bus.emitPipe("config:get-models", { models: [], active: null });
+    if (Array.isArray(live?.models) && live.models.length > 0) {
+      return live.models.map(({ id, provider }) => ({ id, provider }));
+    }
+  }
+  const listed = call?.("backend:models", backend);
+  return Array.isArray(listed) ? (listed as ModelRef[]) : [];
 }
 
 /** A route and the target the query is sent with (backend and model). */
@@ -514,18 +532,7 @@ export function registerAgentModes(
   on("config:switch-backend", (e) => { if (e.persist !== false) selector.rematch(); });
   on("config:switch-model", (e) => { if (e.persist !== false) selector.rematch(); });
 
-  /** What `backend` can switch to: the live list while it is active, else
-   *  what its registration answers (pi: the list from its last boot). */
-  const listModels = (backend: string): ModelRef[] => {
-    if (backend === activeBackend()?.name) {
-      const live = bus.emitPipe("config:get-models", { models: [], active: null });
-      if (Array.isArray(live?.models) && live.models.length > 0) {
-        return live.models.map(({ id, provider }) => ({ id, provider }));
-      }
-    }
-    const listed = call?.("backend:models", backend);
-    return Array.isArray(listed) ? (listed as ModelRef[]) : [];
-  };
+  const listModels = (backend: string): ModelRef[] => listBackendModels(bus, call, backend);
 
   /** Ask the backend for a model and wait until it confirms (pi switches asynchronously). */
   const switchModel = (target: Target): Promise<string | null> => {

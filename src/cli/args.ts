@@ -62,6 +62,8 @@ Examples:
 Inside the shell:
   Type normally        Commands run in your real shell
   > <query>           Ask the AI agent (it decides how to help)
+  ? <question>        Explain what the terminal shows (it sees only its text)
+  > /backend          Set up the keys: each one's backend, model, access …
   > /help             Show available slash commands
   > !<command>        Run the command in your shell (f:interactive: the agent
                       then explains the result and suggests the next one)

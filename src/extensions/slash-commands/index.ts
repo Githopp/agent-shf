@@ -136,8 +136,10 @@ export default function activate(ctx: ExtensionContext): void {
 
   register({
     name: "/backend",
-    description: "Pick or switch agent backend",
-    options: () => {
+    description: "Switch your backend; in the shell, set up each key's backend, model and access",
+    // A menu, so a frontend can add levels to it (the shell: its keys).
+    menu: (words) => {
+      if (words.length > 0) return [];
       const { names, active } = bus.emitPipe("config:get-backends", { names: [], active: null });
       return names.map((n) => ({ value: n, active: n === active }));
     },

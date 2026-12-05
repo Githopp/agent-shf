@@ -536,6 +536,9 @@ function deepMerge(target: Record<string, unknown>, source: Record<string, unkno
       existing !== null && typeof existing === "object" && !Array.isArray(existing)
     ) {
       out[key] = deepMerge(existing as Record<string, unknown>, val as Record<string, unknown>);
+    } else if (val !== null && typeof val === "object" && !Array.isArray(val)) {
+      // A new object: merged into nothing, so its undefined keys go too.
+      out[key] = deepMerge({}, val as Record<string, unknown>);
     } else {
       out[key] = val;
     }

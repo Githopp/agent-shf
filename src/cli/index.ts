@@ -4,9 +4,7 @@ import { activateAgent } from "../agent/index.js";
 import { createCore } from "../core/index.js";
 import { palette as p } from "../utils/palette.js";
 import { modelDisplayName } from "../utils/model-label.js";
-import * as os from "node:os";
-import * as path from "node:path";
-import { CONFIG_DIR, getSettings } from "../core/settings.js";
+import { getSettings } from "../core/settings.js";
 import { dispatchSubcommand } from "./subcommands.js";
 import { anyProviderConfigured, KNOWN_PROVIDERS } from "./auth/keys.js";
 import { clearOpost } from "../utils/tty.js";
@@ -14,6 +12,7 @@ import { parseArgs } from "./args.js";
 import { resolveShellPath } from "./shell-detect.js";
 import { captureShellEnvAsync, mergeShellEnv } from "./shell-env.js";
 import { mountAgentModes, resolveAgentModes, resolveAgentPresets, SAFE_TRIGGERS } from "../shell/agent-modes.js";
+import { registerKeySetup } from "../shell/key-setup.js";
 import { triggerColour } from "../shell/mode-style.js";
 import { activateCommandSuggest } from "../extensions/command-suggest.js";
 import { loadAllExtensions, requireBackends } from "./boot.js";
@@ -207,8 +206,7 @@ async function main(): Promise<void> {
     // the others are refused).
     const free = SAFE_TRIGGERS.filter((key) => !used.includes(key));
     if (free.length > 0) {
-      const settingsFile = path.join(CONFIG_DIR, "settings.json").replace(os.homedir(), "~");
-      hints.push(`${p.muted}Configurable keys: ${keys(free)}${p.muted} (agentModes in ${settingsFile})${p.reset}`);
+      hints.push(`${p.muted}Free keys: ${keys(free)}${p.muted} · ${p.warning}>/backend${p.muted} sets up every key${p.reset}`);
     }
     const borderLine = `${p.muted}${"─".repeat(bannerW)}${p.reset}`;
 
@@ -245,11 +243,21 @@ async function main(): Promise<void> {
   bus.off("ui:error", bootUiError);
 
   // Registered again whenever /backend changes a key, from the settings then.
-  mountAgentModes(bus, getSettings, {
+  const modeSettings = () => core.settings.get();
+  const mountedModes = mountAgentModes(bus, modeSettings, {
     call: extCtx.call,
     initialIdentity: agentInfo,
-    modelLabels: () => getSettings().modelLabels,
+    modelLabels: () => modeSettings().modelLabels,
   }, { modes: agentModes, presets: agentPresets });
+  // /backend sets up those keys: backend, model, access … saved and live.
+  registerKeySetup({
+    bus,
+    call: extCtx.call,
+    advise: extCtx.advise,
+    settings: core.settings,
+    modes: mountedModes,
+    modelLabels: () => modeSettings().modelLabels,
+  });
 
   // ── Terminal lifecycle ────────────────────────────────────────
   process.on("SIGTERM", cleanup);

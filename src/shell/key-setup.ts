@@ -1,0 +1,407 @@
+/**
+ * /backend sets up the keys that open agent modes, without editing
+ * settings.json: which backend and model each key asks, what it may do
+ * (read-write, read-only, jailed, terminal only), history, follow-up, its
+ * label; new keys from the free ones, and removing keys. Every change is
+ * saved to settings.json (agentModes) and the modes are registered again at
+ * once, so it applies to the next query.
+ *
+ *   /backend                      menu: your backend, then every key
+ *   /backend default <backend>    switch your backend (as /backend <backend>)
+ *   /backend <key>                menu: the key's fields
+ *   /backend <key> <field>        menu: the field's values
+ *   /backend <key> <field> <v>    set it
+ *   /backend <key> remove         take the key away
+ *
+ * The menus are levels of the /backend command's menu (command-menu:/backend),
+ * so they also complete as you type.
+ */
+import type { EventBus } from "../core/event-bus.js";
+import type { AgentModeConfig, AgentModeSetting, Settings } from "../core/settings.js";
+import type { CommandOption } from "../extensions/slash-commands/events.js";
+import { palette as p } from "../utils/palette.js";
+import { modelDisplayName } from "../utils/model-label.js";
+import {
+  BUILTIN_MODES,
+  listBackendModels,
+  modeNeeds,
+  needList,
+  routeQuery,
+  SAFE_TRIGGERS,
+  type MountedAgentModes,
+} from "./agent-modes.js";
+
+/** The fields of a key, in the order its menu lists them. */
+const FIELDS = ["backend", "model", "access", "history", "follow-up", "label", "remove"] as const;
+type Field = (typeof FIELDS)[number];
+
+const ACCESS = {
+  rw: "read-write",
+  r: "read-only: no file writes, a read-only sandbox for commands",
+  j: "jailed: files change only in this project",
+  t: "terminal only: no tools, answers from your terminal's text",
+} as const;
+type Access = keyof typeof ACCESS;
+
+export interface KeySetupDeps {
+  bus: EventBus;
+  /** Handler registry: backend:names, backend:capabilities, backend:models. */
+  call: (name: string, ...args: unknown[]) => unknown;
+  /** Wrap a handler (command:/backend, command-menu:/backend). */
+  advise: (name: string, wrapper: (next: (...args: any[]) => any, ...args: any[]) => any) => unknown;
+  /** Where agentModes is read from and saved to. */
+  settings: { get(): Settings; update(patch: Record<string, unknown>): boolean | void };
+  /** The registered modes: reload() after a change. */
+  modes: MountedAgentModes;
+  /** Display names for models (settings `modelLabels`). */
+  modelLabels?: () => Record<string, string> | undefined;
+}
+
+/** What a key is now: its own mode, another key's alias, or free. */
+type KeyState =
+  | { kind: "own"; config: AgentModeConfig }
+  | { kind: "alias"; target: string }
+  | { kind: "free" };
+
+const accessOf = (cfg: AgentModeConfig): Access =>
+  cfg.terminalOnly ? "t" : cfg.readOnly ? "r" : cfg.jail ? "j" : "rw";
+
+export function registerKeySetup(deps: KeySetupDeps): void {
+  const { bus, call, settings, modes } = deps;
+
+  const raw = (): Record<string, AgentModeSetting> =>
+    (settings.get().agentModes ?? {}) as Record<string, AgentModeSetting>;
+
+  const stateOf = (key: string): KeyState => {
+    const value = raw()[key];
+    if (value && typeof value === "object") return { kind: "own", config: value };
+    if (typeof value === "string") return { kind: "alias", target: value };
+    if (value === undefined && BUILTIN_MODES[key]) return { kind: "own", config: { ...BUILTIN_MODES[key] } };
+    return { kind: "free" };
+  };
+
+  /** The config a change starts from: the key's own, a copy of the mode an
+   *  alias opens (without its cosmetics), or a fresh one for a free key. */
+  const editable = (key: string): AgentModeConfig => {
+    const state = stateOf(key);
+    if (state.kind === "own") return { ...state.config };
+    if (state.kind === "alias") {
+      const target = stateOf(state.target);
+      if (target.kind !== "own") return {};
+      const { label: _label, promptIcon: _icon, indicator: _indicator, ...rest } = target.config;
+      return rest;
+    }
+    return {};
+  };
+
+  const backendNames = (): string[] => {
+    const names = call("backend:names");
+    return Array.isArray(names) ? names.map(String) : [];
+  };
+  const home = (): string | undefined => modes.homeBackend() ?? undefined;
+
+  /** Where a key with this config asks, and who answers. */
+  const routeOf = (cfg: AgentModeConfig) => {
+    const asked = cfg.backend ?? home();
+    return { asked, ...routeQuery(call, asked, modeNeeds(cfg)) };
+  };
+
+  const modelText = (backend: string | undefined, model?: string, provider?: string): string =>
+    modelDisplayName(model, provider, backend, deps.modelLabels?.()) ?? model ?? "";
+
+  const backendText = (cfg: AgentModeConfig): string => {
+    if (cfg.preset && !cfg.backend && !cfg.model) return `preset ${cfg.preset}`;
+    const r = routeOf(cfg);
+    const asked = cfg.backend
+      ? `${cfg.backend}${cfg.model ? ` (${modelText(cfg.backend, cfg.model, cfg.provider)})` : ""}`
+      : `${r.asked ?? "your backend"} (default)`;
+    if (r.from) return `${asked} → ${r.backend}`;
+    if (r.missing.length > 0) return `${asked} — cannot enforce ${needList(r.missing)}`;
+    return asked;
+  };
+
+  const labelOf = (key: string, cfg: AgentModeConfig): string =>
+    cfg.label ?? (key === ">" ? "agent" : `agent ${key}`);
+
+  const aliasesOf = (key: string): string[] =>
+    Object.entries(raw()).filter(([, value]) => value === key).map(([alias]) => alias);
+
+  /** One line about a key, for the first menu and the summary. */
+  const keyLine = (key: string): string => {
+    const state = stateOf(key);
+    if (state.kind === "free") return "free — set it up";
+    if (state.kind === "alias") {
+      const target = stateOf(state.target);
+      return `opens ${state.target}${target.kind === "own" ? ` (${labelOf(state.target, target.config)})` : ""}`;
+    }
+    const cfg = state.config;
+    const parts = [labelOf(key, cfg), backendText(cfg), ACCESS[accessOf(cfg)].split(":")[0]!];
+    if (cfg.history === false) parts.push("history off");
+    else if (cfg.followUp === "interactive") parts.push("follow-up interactive");
+    const aliases = aliasesOf(key);
+    if (aliases.length > 0) parts.push(`also ${aliases.join(" ")}`);
+    return parts.join(" · ");
+  };
+
+  /** Own keys first (as registered), then aliases, then free keys. */
+  const orderedKeys = (): string[] => {
+    const own = modes.modes().map((mode) => mode.trigger);
+    const rest = SAFE_TRIGGERS.filter((key) => !own.includes(key));
+    const aliases = rest.filter((key) => stateOf(key).kind === "alias");
+    const free = rest.filter((key) => stateOf(key).kind === "free");
+    return [...own, ...aliases, ...free];
+  };
+
+  // ── Menus ──────────────────────────────────────────────────────
+
+  const topMenu = (): CommandOption[] => [
+    {
+      value: "default",
+      description: `${home() ?? "none yet"} — your backend: keys without their own ask it`,
+    },
+    ...orderedKeys().map((key) => ({ value: key, description: keyLine(key) })),
+  ];
+
+  const keyMenu = (key: string): CommandOption[] => {
+    const state = stateOf(key);
+    const cfg = editable(key);
+    const r = routeOf(cfg);
+    const access = accessOf(cfg);
+    const rows: CommandOption[] = [
+      { value: "backend", description: backendText(cfg) },
+      {
+        value: "model",
+        description: cfg.model
+          ? modelText(cfg.backend ?? r.backend, cfg.model, cfg.provider)
+          : `${r.backend ?? "the backend"}'s current model`,
+      },
+      { value: "access", description: ACCESS[access].split(":")[0]! },
+      { value: "history", description: cfg.history === false ? "off — a folder agent, no terminal history" : "on — your recent commands reach the agent" },
+    ];
+    if (cfg.history !== false) {
+      rows.push({
+        value: "follow-up",
+        description: cfg.followUp === "interactive"
+          ? "interactive — the agent comes back after a command runs"
+          : "direct — a command runs and you stay at the shell",
+      });
+    }
+    rows.push({ value: "label", description: `${labelOf(key, cfg)} — type a new one`, edit: true });
+    if (state.kind === "alias") rows.push({ value: "remove", description: `${key} stops opening ${state.target}` });
+    else if (state.kind === "own" && key !== ">") rows.push({ value: "remove", description: `take ${key} away` });
+    if (state.kind === "free") {
+      for (const row of rows) row.description = `${row.description} (new key)`;
+    }
+    return rows;
+  };
+
+  /** A backend's note for this key: what it cannot enforce, and the outcome. */
+  const enforcementNote = (backend: string, cfg: AgentModeConfig): string => {
+    const r = routeQuery(call, backend, modeNeeds(cfg));
+    if (r.from) return `cannot enforce ${needList(r.missing)}: answers on ${r.backend}`;
+    if (r.missing.length > 0) return `cannot enforce ${needList(r.missing)}: refused`;
+    return "";
+  };
+
+  const fieldMenu = (key: string, field: string): CommandOption[] => {
+    const cfg = editable(key);
+    switch (field as Field) {
+      case "backend": {
+        const yours = home();
+        const note = yours ? enforcementNote(yours, cfg) : "";
+        return [
+          {
+            value: "default",
+            description: [`${yours ?? "your backend"}: follows /backend default`, note].filter(Boolean).join("; "),
+            active: !cfg.backend,
+          },
+          ...backendNames().map((name) => ({
+            value: name,
+            description: enforcementNote(name, cfg),
+            active: cfg.backend === name,
+          })),
+        ];
+      }
+      case "model": {
+        const backend = routeOf(cfg).backend;
+        if (!backend) return [];
+        const models = listBackendModels(bus, call, backend);
+        return [
+          { value: "default", description: `${backend}'s current model`, active: !cfg.model },
+          ...models.map((m) => {
+            const value = m.provider && m.provider !== backend ? `${m.id}@${m.provider}` : m.id;
+            const shown = modelText(backend, m.id, m.provider);
+            return {
+              value,
+              description: `${backend}${shown && shown !== value ? ` · ${shown}` : ""}`,
+              active: cfg.model === m.id && (!cfg.provider || cfg.provider === m.provider),
+            };
+          }),
+        ];
+      }
+      case "access":
+        return (Object.keys(ACCESS) as Access[]).map((level) => {
+          const note = level === "rw" ? "" : enforcementNote(routeOf(cfg).asked ?? "", withAccess(cfg, level));
+          return {
+            value: level,
+            description: `${ACCESS[level]}${note ? ` — ${routeOf(cfg).asked} ${note}` : ""}`,
+            active: accessOf(cfg) === level,
+          };
+        });
+      case "history":
+        return [
+          { value: "on", description: "your recent commands and their output reach the agent", active: cfg.history !== false },
+          { value: "off", description: "a folder agent: a fresh coding agent here, no terminal history", active: cfg.history === false },
+        ];
+      case "follow-up":
+        return [
+          { value: "direct", description: "a command runs and you stay at the shell", active: cfg.followUp !== "interactive" },
+          { value: "interactive", description: "the agent comes back to explain the result", active: cfg.followUp === "interactive" },
+        ];
+      default:
+        return [];
+    }
+  };
+
+  deps.advise("command-menu:/backend", (next, words: string[] = []) => {
+    if (words.length === 0) return topMenu();
+    const [first, second] = words;
+    if (first === "default") return words.length === 1 ? next([]) : [];
+    if (!SAFE_TRIGGERS.includes(first!)) return next(words);
+    if (words.length === 1) return keyMenu(first!);
+    if (words.length === 2) return fieldMenu(first!, second!);
+    return [];
+  });
+
+  // ── Changes ────────────────────────────────────────────────────
+
+  const info = (message: string) => bus.emit("ui:info", { message });
+  const error = (message: string) => bus.emit("ui:error", { message });
+
+  /** Save `agentModes` entries (undefined removes one) and register the modes again. */
+  const save = (entries: Record<string, AgentModeSetting | undefined>, said: string): void => {
+    if (settings.update({ agentModes: entries }) === false) {
+      error(`${said} — not saved: settings.json could not be written, nothing changed`);
+      return;
+    }
+    modes.reload();
+    info(`${said} (saved)`);
+  };
+
+  const setField = (key: string, field: string, value: string): void => {
+    const before = editable(key);
+    const cfg: Record<string, unknown> = { ...before };
+    switch (field as Field) {
+      case "backend": {
+        if (!value) return error(`/backend ${key} backend: name one: default, ${backendNames().join(", ")}`);
+        if (value === "default") {
+          Object.assign(cfg, { backend: undefined, provider: undefined, model: undefined, preset: undefined });
+        } else {
+          const names = backendNames();
+          if (names.length > 0 && !names.includes(value)) {
+            return error(`No backend "${value}" (available: ${names.join(", ")})`);
+          }
+          if (before.backend !== value) Object.assign(cfg, { provider: undefined, model: undefined });
+          Object.assign(cfg, { backend: value, preset: undefined });
+        }
+        break;
+      }
+      case "model": {
+        if (!value) return error(`/backend ${key} model: name one, or default`);
+        if (value === "default") {
+          Object.assign(cfg, { provider: undefined, model: undefined });
+        } else {
+          // A model belongs to a backend: the key now asks the one that answers.
+          const backend = routeOf(before).backend;
+          if (!backend) return error("No backend to pick a model on yet");
+          const at = value.lastIndexOf("@");
+          const id = at > 0 ? value.slice(0, at) : value;
+          const provider = at > 0 ? value.slice(at + 1) : undefined;
+          Object.assign(cfg, { backend, model: id, provider, preset: undefined });
+        }
+        break;
+      }
+      case "access": {
+        if (!(value in ACCESS)) return error(`/backend ${key} access: one of rw, r, j, t`);
+        Object.assign(cfg, withAccess({}, value as Access, true));
+        break;
+      }
+      case "history":
+        if (value !== "on" && value !== "off") return error(`/backend ${key} history: on or off`);
+        cfg.history = value === "off" ? false : undefined;
+        break;
+      case "follow-up":
+        if (value !== "direct" && value !== "interactive") return error(`/backend ${key} follow-up: direct or interactive`);
+        cfg.followUp = value === "interactive" ? "interactive" : undefined;
+        break;
+      case "label":
+        cfg.label = value || undefined;
+        break;
+      default:
+        return error(`/backend ${key}: set one of ${FIELDS.join(", ")}`);
+    }
+    const after = cfg as AgentModeConfig;
+    const shown: Record<Field, () => string> = {
+      backend: () => backendText(after),
+      model: () => after.model ? modelText(after.backend, after.model, after.provider) : "the backend's current model",
+      access: () => ACCESS[accessOf(after)].split(":")[0]!,
+      history: () => (after.history === false ? "off" : "on"),
+      "follow-up": () => after.followUp ?? "direct",
+      label: () => labelOf(key, after),
+      remove: () => "",
+    };
+    const fresh = stateOf(key).kind !== "own" ? " (new key)" : "";
+    save({ [key]: cfg as AgentModeSetting }, `${key} ${labelOf(key, after)}${fresh}: ${field} ${shown[field as Field]()}`);
+  };
+
+  const removeKey = (key: string): void => {
+    const state = stateOf(key);
+    if (key === ">") return error("> stays: it is the main key. Change what it asks instead (/backend >).");
+    if (state.kind === "free") return info(`${key} is free already`);
+    // A built-in key turns off with false; any other key's entry goes away,
+    // and so do the aliases that would open nothing now.
+    const entries: Record<string, AgentModeSetting | undefined> = { [key]: BUILTIN_MODES[key] ? false : undefined };
+    if (state.kind === "own") for (const alias of aliasesOf(key)) entries[alias] = undefined;
+    const freed = Object.keys(entries).filter((k) => k !== key);
+    save(entries, `${key} removed${freed.length > 0 ? `, and its aliases ${freed.join(" ")}` : ""}`);
+  };
+
+  const summary = (): void => {
+    const lines = orderedKeys()
+      .filter((key) => stateOf(key).kind !== "free")
+      .map((key) => `  ${p.accent}${key}${p.reset}  ${keyLine(key)}`);
+    const free = orderedKeys().filter((key) => stateOf(key).kind === "free");
+    info([
+      `Your backend: ${home() ?? "none yet"} (backends: ${backendNames().join(", ") || "none"})`,
+      "Keys:",
+      ...lines,
+      ...(free.length > 0 ? [`Free: ${free.join(" ")} — /backend <key> sets one up`] : []),
+    ].join("\n"));
+  };
+
+  deps.advise("command:/backend", (next, args: string = "") => {
+    const words = args.split(/\s+/).filter(Boolean);
+    if (words.length === 0) return summary();
+    const [first, field, ...rest] = words;
+    if (first === "default") {
+      if (!field) return info(`Your backend: ${home() ?? "none yet"}. Switch with /backend default <backend>.`);
+      return next(field);
+    }
+    if (!SAFE_TRIGGERS.includes(first!)) return next(args);
+    if (!field) return info(`${first}: ${keyLine(first!)}\nSet it with /backend ${first} <${FIELDS.join("|")}> …`);
+    if (field === "remove") return removeKey(first!);
+    return setField(first!, field, rest.join(" "));
+  });
+}
+
+/** `cfg` with access `level`; `explicit` writes undefined for the flags
+ *  that are off, so saving removes them. */
+function withAccess(cfg: AgentModeConfig, level: Access, explicit = false): AgentModeConfig {
+  const off = explicit ? undefined : false;
+  return {
+    ...cfg,
+    readOnly: level === "r" ? true : off,
+    jail: level === "j" ? true : off,
+    terminalOnly: level === "t" ? true : off,
+  } as AgentModeConfig;
+}
