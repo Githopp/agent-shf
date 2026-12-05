@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventBus } from "../../src/core/event-bus.js";
-import { registerAgentModes, resolveAgentModes, SAFE_TRIGGERS, TERMINAL_HELPER_PROMPT } from "../../src/shell/agent-modes.js";
+import { registerAgentModes, resolveAgentModes, SAFE_TRIGGERS, TERMINAL_EXPLAINER_PROMPT, TERMINAL_HELPER_PROMPT } from "../../src/shell/agent-modes.js";
 import { modePromptIcon, styledIcon, triggerColour } from "../../src/shell/mode-style.js";
 import { palette as p } from "../../src/utils/palette.js";
 import type { InputModeConfig, ModePicker } from "../../src/shell/host-types.js";
@@ -13,27 +13,53 @@ function captureModes() {
   const modes: InputModeConfig[] = [];
   const switches: Array<{ id: string; provider: string; persist?: boolean }> = [];
   const submits: Array<{ query: string; readOnly?: boolean }> = [];
-  /** Queries sent with the built-in terminal-helper prompt; `submits` leaves
-   *  that prompt out so the other tests compare only what they are about. */
+  /** Queries sent with the built-in terminal-helper (or, terminal-only, the
+   *  explainer) prompt; `submits` leaves that prompt out so the other tests
+   *  compare only what they are about. */
   const helped: string[] = [];
+  const explained: string[] = [];
   bus.on("input-mode:register", (mode) => modes.push(mode));
   bus.on("config:switch-model", (event) => switches.push(event));
   bus.on("agent:submit", (event) => {
-    if (event.systemPrompt?.text === TERMINAL_HELPER_PROMPT) {
-      helped.push(event.query);
+    const builtin = event.systemPrompt?.text;
+    if (builtin === TERMINAL_HELPER_PROMPT || builtin === TERMINAL_EXPLAINER_PROMPT) {
+      (builtin === TERMINAL_HELPER_PROMPT ? helped : explained).push(event.query);
       const { systemPrompt: _helper, ...rest } = event;
       submits.push(rest);
     } else {
       submits.push(event);
     }
   });
-  return { bus, modes, switches, submits, helped };
+  return { bus, modes, switches, submits, helped, explained };
 }
 
-test("no agentModes setting keeps the historical single > mode", () => {
+test("no agentModes setting: > and the built-in ? that explains the terminal", () => {
   const modes = resolveAgentModes({});
-  assert.deepEqual(modes.map((mode) => mode.trigger), [">"]);
+  assert.deepEqual(modes.map((mode) => mode.trigger), [">", "?"]);
   assert.equal(modes[0]!.promptIcon, "❯");
+  const explain = modes[1]!;
+  assert.equal(explain.label, "explain");
+  assert.equal(explain.terminalOnly, true);
+  assert.equal(explain.history, true);
+  assert.equal(explain.indicator, "○");
+});
+
+test("the built-in ? gives way to your own ? and turns off with false; an empty entry is no entry", () => {
+  const own = resolveAgentModes({ agentModes: { "?": { label: "man", readOnly: true } } });
+  assert.deepEqual(own.map((mode) => [mode.trigger, mode.label, mode.terminalOnly]), [[">", "agent", false], ["?", "man", false]]);
+  assert.deepEqual(resolveAgentModes({ agentModes: { "?": false } }).map((mode) => mode.trigger), [">"]);
+  assert.deepEqual(resolveAgentModes({ agentModes: { "?": ">" } }).map((mode) => [mode.trigger, mode.aliases]), [[">", ["?"]]]);
+  assert.deepEqual(resolveAgentModes({ agentModes: { "@": undefined as never } }).map((mode) => mode.trigger), [">", "?"]);
+});
+
+test("? on ash: terminal-only with the explainer's instructions, which say it sees only terminal text", () => {
+  const h = withBackends({ active: "ash" });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  modes.find((m) => m.trigger === "?")!.onSubmit("what does this error mean", h.bus);
+  assert.deepEqual(h.submits, [{ query: "what does this error mean", terminalOnly: true }]);
+  assert.deepEqual(h.explained, ["what does this error mean"]);
+  assert.match(TERMINAL_EXPLAINER_PROMPT, /All you see is the text of the user's terminal/);
+  assert.match(TERMINAL_EXPLAINER_PROMPT, /no access to files, folders or a shell/);
 });
 
 test("extra triggers are added while > stays available unless explicitly disabled", () => {
@@ -43,7 +69,7 @@ test("extra triggers are added while > stays available unless explicitly disable
       "'": { provider: "deepseek", model: "deepseek-chat" },
     },
   });
-  assert.deepEqual(modes.map((mode) => mode.trigger), [">", '"', "'"]);
+  assert.deepEqual(modes.map((mode) => mode.trigger), [">", '"', "'", "?"]);
   assert.equal(modes.find((mode) => mode.trigger === '"')!.promptIcon, '"');
 
   const disabled = resolveAgentModes({ agentModes: { ">": false, "?": { readOnly: true } } });
@@ -306,18 +332,18 @@ test("a string value makes a character an alias of that mode", () => {
         "#": ">", "<": ">", ",": ">", "'": ">",
         "-": { backend: "claude-code" },
         '"': { backend: "ash", readOnly: true },
-        "+": "?",        // no such mode
+        "+": "?",        // the built-in explain key
         "=": "#",        // an alias of an alias
         "@": ">>",       // not a trigger at all
       },
     });
-    assert.deepEqual(modes.map((m) => m.trigger), [">", "-", '"']);
+    assert.deepEqual(modes.map((m) => m.trigger), [">", "-", '"', "?"]);
     assert.deepEqual(modes[0]!.aliases, ["#", "<", ",", "'"]);
     assert.deepEqual(modes[1]!.aliases, []);
-    assert.equal(warnings.length, 3);
-    assert.match(warnings[0]!, /alias "\+": "\?" is not a mode/);
-    assert.match(warnings[1]!, /alias "=": "#" is disabled or itself an alias/);
-    assert.match(warnings[2]!, /alias "@": ">>" is not a mode/);
+    assert.deepEqual(modes[3]!.aliases, ["+"]);
+    assert.equal(warnings.length, 2);
+    assert.match(warnings[0]!, /alias "=": "#" is disabled or itself an alias/);
+    assert.match(warnings[1]!, /alias "@": ">>" is not a mode/);
   } finally {
     console.warn = warn;
   }
@@ -627,7 +653,7 @@ test("only the safe keys can open a mode; paths, shell syntax and non-ASCII keys
     const modes = resolveAgentModes({
       agentModes: Object.fromEntries([...refused.map((k) => [k, ">"]), ["@", { readOnly: true }]]),
     });
-    assert.deepEqual(modes.map((m) => m.trigger), [">", "@"]);
+    assert.deepEqual(modes.map((m) => m.trigger), [">", "@", "?"]);
     assert.deepEqual(modes[0]!.aliases, []);
     assert.equal(warnings.length, refused.length);
     // (Integer-like keys such as "1" come first in a JS object, so look it up.)

@@ -34,6 +34,28 @@ export const TERMINAL_HELPER_PROMPT = [
   "- When they ask you to do the work yourself, or it needs many steps, use your tools as usual.",
 ].join("\n");
 
+/**
+ * What a terminal-only mode with history on (the built-in `?`) adds instead
+ * of the helper: it explains the terminal and nothing else. It has no tools
+ * besides staging a command, so it must not claim to have looked anywhere.
+ */
+export const TERMINAL_EXPLAINER_PROMPT = [
+  "You are a terminal explainer. All you see is the text of the user's terminal: the commands they ran and their output, in <shell_events>. You have no access to files, folders or a shell, so never claim to have opened, listed or run anything.",
+  "- Explain what the terminal shows: what a command did, what its output or error means, and why. Quote the lines that matter.",
+  "- When the terminal does not show enough to tell, say what is missing and stage the command that would show it with suggest_command.",
+  "- Keep it short and plain.",
+].join("\n");
+
+/** The built-in `?` key: explains what the terminal shows, from its text only. */
+export const EXPLAIN_MODE: Readonly<AgentModeConfig> = Object.freeze({ label: "explain", terminalOnly: true });
+
+/** The keys agent-sh has without any settings, and what they are. A key in
+ *  `agentModes` replaces its built-in entry; `false` turns it off. */
+export const BUILTIN_MODES: Readonly<Record<string, Readonly<AgentModeConfig>>> = Object.freeze({
+  ">": Object.freeze({}),
+  "?": EXPLAIN_MODE,
+});
+
 export interface ResolvedAgentMode extends AgentModeConfig {
   trigger: string;
   /** More characters that open this same mode (settings: `"#": ">"`). */
@@ -96,19 +118,26 @@ function resolveOne(trigger: string, raw: AgentModeConfig | boolean): ResolvedAg
 /**
  * Resolve `settings.agentModes` into the triggers the shell will register.
  *
- * An absent/empty map means the historical single `>` mode. When a map is
- * present, `>` stays available unless explicitly disabled with `false`, so
- * users can add `'`/`"` without re-declaring the default. A string value
- * makes that character an alias: `"#": ">"` opens the `>` mode with `#`.
+ * The built-in keys (BUILTIN_MODES: `>`, and `?` that explains the terminal)
+ * stay available unless a map entry replaces them or turns them off with
+ * `false`, so users can add `'`/`"` without re-declaring them. A string
+ * value makes that character an alias: `"#": ">"` opens the `>` mode with `#`.
  */
 export function resolveAgentModes(
   settings: Pick<Settings, "agentModes"> = {},
 ): ResolvedAgentMode[] {
-  const raw = settings.agentModes;
-  if (!raw || Object.keys(raw).length === 0) return [defaultMode(">")];
+  // An entry set to undefined (a key /backend removed) is no entry at all.
+  const raw = Object.fromEntries(Object.entries(settings.agentModes ?? {})
+    .filter(([, value]) => value !== undefined)) as Record<string, AgentModeSetting>;
 
-  const entries = Object.entries(raw);
-  if (!Object.prototype.hasOwnProperty.call(raw, ">")) entries.unshift([">", {}]);
+  // `>` comes first, the other built-in keys after yours.
+  const missing = (trigger: string) => !Object.prototype.hasOwnProperty.call(raw, trigger);
+  const builtin = (trigger: string): [string, AgentModeSetting] => [trigger, { ...BUILTIN_MODES[trigger] }];
+  const entries: Array<[string, AgentModeSetting]> = [
+    ...(missing(">") ? [builtin(">")] : []),
+    ...Object.entries(raw),
+    ...Object.keys(BUILTIN_MODES).filter((trigger) => trigger !== ">" && missing(trigger)).map(builtin),
+  ];
 
   const out: ResolvedAgentMode[] = [];
   const aliases: Array<[string, string]> = [];
@@ -499,6 +528,14 @@ export function registerAgentModes(
     /** This mode's switches, changed with ← in the prompt: they hold for the
      *  rest of the session, settings stay untouched. */
     const state = { readOnly: mode.readOnly, jail: mode.jail, history: mode.history, followUp: mode.followUp };
+    /** The instructions a mode without its own gets: the terminal helper,
+     *  or the explainer when it is terminal-only; none with history off. */
+    const builtinPrompt = (): { name: string; text: string } | undefined => {
+      if (!state.history) return undefined;
+      return mode.terminalOnly
+        ? { name: "terminal explainer", text: TERMINAL_EXPLAINER_PROMPT }
+        : { name: "terminal helper", text: TERMINAL_HELPER_PROMPT };
+    };
     /** The history switch of this mode's last query: turning it over starts
      *  a new conversation (a folder agent should not carry terminal chatter). */
     let sentHistory: boolean | null = null;
@@ -563,10 +600,11 @@ export function registerAgentModes(
       let instructions: string[];
       try {
         const own = loadSystemPrompt(mode);
+        const builtin = builtinPrompt();
         instructions = own
           ? [`${own.mode === "replace" ? "replaces" : "adds to"} the backend's own:`, ...own.text.trim().split("\n")]
-          : state.history
-            ? ["terminal helper, added to the backend's own:", ...TERMINAL_HELPER_PROMPT.split("\n")]
+          : builtin
+            ? [`${builtin.name}, added to the backend's own:`, ...builtin.text.split("\n")]
             : ["the backend's own (CLAUDE.md, AGENTS.md, skills)"];
       } catch (err) {
         instructions = [`cannot read systemPromptFile: ${err instanceof Error ? err.message : String(err)}`];
@@ -666,10 +704,12 @@ export function registerAgentModes(
         }
       }
 
-      // History on and no instructions of its own: the terminal helper, where
-      // the backend takes a system prompt (a nicety, never a reason to refuse).
-      if (!systemPrompt && state.history && active?.capabilities.systemPrompt) {
-        systemPrompt = { text: TERMINAL_HELPER_PROMPT, mode: "append" };
+      // History on and no instructions of its own: the terminal helper (the
+      // explainer when terminal-only), where the backend takes a system
+      // prompt (a nicety, never a reason to refuse).
+      const builtin = builtinPrompt();
+      if (!systemPrompt && builtin && active?.capabilities.systemPrompt) {
+        systemPrompt = { text: builtin.text, mode: "append" };
       }
 
       const run = () => {
