@@ -103,7 +103,32 @@ test("web off: the hosts a harness reaches, and how they match", () => {
   assert.ok(!egressAllowed(hosts, "example.com", 443));
   assert.deepEqual(egressHosts("some-acp-agent", {}), [], "an agent it does not know: none but what you add");
   assert.equal(deniedNote(["http-intake.logs.us5.datadoghq.com"]), "", "telemetry is refused without a word");
+  assert.equal(deniedNote(["pi.dev"]), "", "and so is pi's update check");
   assert.match(deniedNote(["example.com", "x.sentry.io"]), /example\.com was refused/);
+});
+
+test("web off: pi reaches the https providers its own models.json sets up", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-home-"));
+  const saved = process.env.PI_CODING_AGENT_DIR;
+  delete process.env.PI_CODING_AGENT_DIR;
+  try {
+    fs.mkdirSync(path.join(home, ".pi", "agent"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".pi", "agent", "models.json"), JSON.stringify({
+      providers: {
+        gw: { baseUrl: "https://llm.example.org:9443/v1" },
+        local: { baseUrl: "http://127.0.0.1:8080/v1" },
+        broken: { baseUrl: "not a url" },
+      },
+    }));
+    const hosts = egressHosts("pi", {}, [], home);
+    assert.ok(hosts.includes("llm.example.org:9443"));
+    assert.ok(hosts.includes("api.mistral.ai"), "and the providers pi knows");
+    assert.ok(!hosts.some((h) => h.startsWith("127.0.0.1")), "plain http on loopback is not the proxy's to pass");
+    assert.ok(!egressHosts("vibe", {}, [], home).includes("llm.example.org:9443"), "pi's settings are pi's");
+  } finally {
+    if (saved !== undefined) process.env.PI_CODING_AGENT_DIR = saved;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("the egress proxy tunnels to allowed hosts only, and lists the rest", async () => {

@@ -19,7 +19,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { JAIL_WEB_DEFAULT, mergeJailSettings, type JailSettings } from "../core/settings.js";
 import {
-  getJailTools, jailCommand, jailDir, jailInstructionsText, jailProfile, jailRoot, jailTooBroad,
+  getJailTools, jailCommand, jailDir, jailInstructionsText, jailProfile, jailRoot, jailTooBroad, linkTarget,
   restoreProtected, restoredNote, type HarnessMounts, type JailNetwork, type JailProfile,
 } from "./jail.js";
 import { jailedNodeProgram } from "./jail-worker.js";
@@ -35,19 +35,27 @@ const exists = (p: string): boolean => {
 
 const within = (p: string, base: string): boolean => p === base || p.startsWith(base.endsWith(path.sep) ? base : base + path.sep);
 
+/**
+ * Hold `p` as it is: read-only when it exists, moved away after a turn that
+ * made it when it does not. A symlink in a writable folder (home-manager's)
+ * cannot be held by a mount: a changed one is put back after the turn.
+ */
+function guard(p: string, into: HarnessMounts): void {
+  const target = linkTarget(p);
+  if (target !== null && into.rw.some((dir) => within(p, dir))) into.links.push({ path: p, target });
+  else if (exists(p)) into.protect.push(p);
+  else into.absent.push(p);
+}
+
 /** Protect `dirs` and `files` in `dir`: a missing folder is made empty (so
  *  it can be held read-only), a missing file is checked after each turn. */
 function protectIn(dir: string, dirs: string[], files: string[], into: HarnessMounts): void {
   for (const name of dirs) {
     const p = path.join(dir, name);
-    try { fs.mkdirSync(p, { recursive: true }); } catch { /* cannot: skipped */ }
-    if (exists(p)) into.protect.push(p);
+    try { fs.mkdirSync(p, { recursive: true }); } catch { /* exists (or a link), or cannot */ }
+    if (exists(p)) guard(p, into);
   }
-  for (const name of files) {
-    const p = path.join(dir, name);
-    if (exists(p)) into.protect.push(p);
-    else into.absent.push(p);
-  }
+  for (const name of files) guard(path.join(dir, name), into);
 }
 
 const xdg = (name: "XDG_CONFIG_HOME" | "XDG_DATA_HOME" | "XDG_STATE_HOME" | "XDG_CACHE_HOME", home: string, fallback: string) =>
@@ -87,7 +95,7 @@ function claudeScripts(dir: string, home: string): string[] {
 /** What harness `name` keeps in a jail (undefined: nothing of its own is known). */
 export function harnessMounts(name: string | undefined, home: string = os.homedir()): HarnessMounts | undefined {
   const own = (sub: string) => path.join(jailDir(), "harness", name ?? "other", sub);
-  const m = (n: string): HarnessMounts => ({ name: n, rw: [], protect: [], absent: [], private: [] });
+  const m = (n: string): HarnessMounts => ({ name: n, rw: [], protect: [], absent: [], links: [], private: [] });
   switch (name) {
     case "claude-code": {
       const dir = path.join(home, ".claude");
@@ -97,7 +105,7 @@ export function harnessMounts(name: string | undefined, home: string = os.homedi
       protectIn(dir,
         ["plugins", "skills", "agents", "commands", "output-styles"],
         ["settings.json", "settings.local.json", "CLAUDE.md"], out);
-      for (const script of claudeScripts(dir, home)) (exists(script) ? out.protect : out.absent).push(script);
+      for (const script of claudeScripts(dir, home)) guard(script, out);
       // Its own: shell snapshots (sourced before every command), the daemon's
       // state and the registry of running sessions (nothing to hand work to
       // a claude outside the jail).
@@ -208,18 +216,40 @@ const HARNESS_EGRESS: Record<string, string[]> = {
   opencode: [...PROVIDERS, "models.dev", "opencode.ai", "*.opencode.ai", "registry.npmjs.org"],
 };
 
+/** `url`'s host for the proxy (https only: plain http does not go through it). */
+function httpsHost(url: unknown): string | null {
+  try {
+    const u = new URL(String(url));
+    return u.protocol === "https:" ? (u.port ? `${u.hostname}:${u.port}` : u.hostname) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The endpoints of the providers pi's own models.json sets up. */
+function piProviderHosts(home: string): string[] {
+  const dir = process.env.PI_CODING_AGENT_DIR && path.isAbsolute(process.env.PI_CODING_AGENT_DIR)
+    ? process.env.PI_CODING_AGENT_DIR
+    : path.join(home, ".pi", "agent");
+  try {
+    const models = JSON.parse(fs.readFileSync(path.join(dir, "models.json"), "utf8"));
+    return Object.values(models?.providers ?? {}).map((p: any) => httpsHost(p?.baseUrl)).filter((h): h is string => h !== null);
+  } catch {
+    return [];
+  }
+}
+
 /** The hosts harness `name` reaches with web off: its API (and the ones its
- *  `*_BASE_URL` variables name), and the `egress` settings add. */
-export function egressHosts(name: string | undefined, env: Record<string, string>, extra: string[] = []): string[] {
+ *  `*_BASE_URL` variables and its own provider settings name), and the
+ *  `egress` settings add. */
+export function egressHosts(name: string | undefined, env: Record<string, string>, extra: string[] = [], home: string = os.homedir()): string[] {
   const hosts = new Set([...(name ? HARNESS_EGRESS[name] ?? [] : []), ...extra]);
   if (name === "claude-code" && env.CLAUDE_CODE_USE_BEDROCK) hosts.add("*.amazonaws.com");
   if (name === "claude-code" && env.CLAUDE_CODE_USE_VERTEX) hosts.add("*.googleapis.com");
+  if (name === "pi") for (const h of piProviderHosts(home)) hosts.add(h);
   for (const [key, value] of Object.entries(env)) {
-    if (!key.endsWith("_BASE_URL")) continue;
-    try {
-      const url = new URL(value);
-      if (url.protocol === "https:") hosts.add(url.port ? `${url.hostname}:${url.port}` : url.hostname);
-    } catch { /* not a URL */ }
+    const host = key.endsWith("_BASE_URL") ? httpsHost(value) : null;
+    if (host) hosts.add(host);
   }
   return [...hosts];
 }
@@ -312,6 +342,9 @@ export interface JailSpawnRequest {
   readOnlyProject?: boolean;
   /** More read-only paths it needs (its own install, when under your home). */
   support?: string[];
+  /** Folders of its own it writes in, outside the project (a bridge's private
+   *  session folder), read-write. */
+  own?: string[];
   /** A port it listens on inside, that agent-sh connects to (opencode serve). */
   ingressPort?: number;
 }
@@ -335,8 +368,9 @@ export interface JailSpawn {
   done(): { moved: string[]; denied: string[]; note: string };
 }
 
-/** Telemetry a harness sends on its own: refused with web off, without a word. */
-const TELEMETRY = ["*.datadoghq.com", "*.sentry.io", "*.ingest.sentry.io", "*.posthog.com", "*.segment.io"];
+/** Telemetry and update checks a harness makes on its own: refused with web
+ *  off, without a word. */
+const TELEMETRY = ["*.datadoghq.com", "*.sentry.io", "*.ingest.sentry.io", "*.posthog.com", "*.segment.io", "pi.dev"];
 
 /** One line about hosts the proxy refused with web off (telemetry aside). */
 export function deniedNote(refused: string[]): string {
@@ -423,10 +457,13 @@ export function jailSpawn(req: JailSpawnRequest, settings?: JailSettings): JailS
   }
   const proxy = egressSocket ? startEgressProxy(egressSocket, egress!) : null;
 
+  const harness = harnessMounts(req.harness, home)
+    ?? { name: req.harness ?? "agent", rw: [], protect: [], absent: [], links: [], private: [] };
+  harness.rw.push(...(req.own ?? []));
   const profile = jailProfile(root, {
     ...options,
     readOnlyProject: req.readOnlyProject === true,
-    harness: harnessMounts(req.harness, home),
+    harness,
     support,
     ...(runDir ? { runDir } : {}),
   });

@@ -11,6 +11,12 @@
  *  - agent_end fires per agent run; agent_settled fires once the queue/retries
  *    drain — response text ends at agent_end, the spinner ends at agent_settled
  *
+ * Jail (`j`): pi then runs as a process of its own in agent-sh's jail
+ * (`pi --mode rpc`, the same pi package), the session carried over (a
+ * session file in a private folder), and back in-process outside it. Its
+ * ~/.pi/agent is shared, settings, trust and extensions read-only;
+ * rpc-extension.js gives it suggest_command and the mode prompt there.
+ *
  * Setup:
  *   npm install @earendil-works/pi-agent-core @earendil-works/pi-ai @earendil-works/pi-coding-agent
  *
@@ -22,14 +28,119 @@ import {
   createAgentSessionFromServices,
   createAgentSessionRuntime,
   getAgentDir,
+  parseSessionEntries,
   SessionManager,
   VERSION as PI_VERSION,
   type AgentSessionEvent,
 } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext } from "agent-sh/types";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve as resolvePath } from "node:path";
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve as resolvePath } from "node:path";
+import { fileURLToPath } from "node:url";
 import { diffLines } from "diff";
+
+/** What the host's `sandbox:jail-spawn` gives back (see agent-sh's jail-harness.ts). */
+interface JailSpawn {
+  file: string;
+  args: string[];
+  env: Record<string, string>;
+  check(): { note: string };
+  done(): { note: string };
+}
+
+/**
+ * pi as a process of its own, spoken to in RPC (JSON lines over stdio):
+ * commands get their response by id, session events and extension UI
+ * requests are handed on.
+ */
+export class PiRpc {
+  private nextId = 1;
+  private waiting = new Map<string, { resolve(value: any): void; reject(error: Error): void }>();
+  private buffer = "";
+  private closedWith: Error | null = null;
+
+  constructor(
+    readonly proc: ChildProcess,
+    private readonly onEvent: (record: any) => void,
+    private readonly onUi: (record: any) => void,
+  ) {
+    proc.stdout!.setEncoding("utf8");
+    proc.stdout!.on("data", (chunk: string) => this.feed(chunk));
+    proc.stdin!.on("error", () => { /* reported by its exit */ });
+  }
+
+  /** Records end at LF only (U+2028 may sit inside a JSON string). */
+  private feed(chunk: string): void {
+    this.buffer += chunk;
+    let nl: number;
+    while ((nl = this.buffer.indexOf("\n")) !== -1) {
+      const line = this.buffer.slice(0, nl).replace(/\r$/, "");
+      this.buffer = this.buffer.slice(nl + 1);
+      if (!line.trim()) continue;
+      let record: any;
+      try {
+        record = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (record?.type === "response" && typeof record.id === "string" && this.waiting.has(record.id)) {
+        const waiter = this.waiting.get(record.id)!;
+        this.waiting.delete(record.id);
+        if (record.success === false) waiter.reject(new Error(String(record.error ?? `${record.command} failed`)));
+        else waiter.resolve(record.data);
+      } else if (record?.type === "extension_ui_request") {
+        this.onUi(record);
+      } else if (record?.type !== "response") {
+        this.onEvent(record);
+      }
+    }
+  }
+
+  send(record: Record<string, unknown>): void {
+    if (this.closedWith) return;
+    try {
+      this.proc.stdin!.write(JSON.stringify(record) + "\n");
+    } catch { /* reported by its exit */ }
+  }
+
+  request<T = any>(command: Record<string, unknown>, timeoutMs?: number): Promise<T> {
+    if (this.closedWith) return Promise.reject(this.closedWith);
+    const id = `agent-sh-${this.nextId++}`;
+    return new Promise<T>((resolve, reject) => {
+      const timer = timeoutMs
+        ? setTimeout(() => {
+          this.waiting.delete(id);
+          reject(new Error(`pi: no answer to ${String(command.type)} within ${Math.round(timeoutMs / 1000)}s`));
+        }, timeoutMs)
+        : undefined;
+      this.waiting.set(id, {
+        resolve: (value) => { clearTimeout(timer); resolve(value); },
+        reject: (error) => { clearTimeout(timer); reject(error); },
+      });
+      this.send({ ...command, id });
+    });
+  }
+
+  /** It is gone: every open request fails with `error`. */
+  fail(error: Error): void {
+    this.closedWith = error;
+    for (const waiter of this.waiting.values()) waiter.reject(error);
+    this.waiting.clear();
+  }
+
+  /** An orderly stop (stdin closed), forced after a few seconds. */
+  stop(): Promise<void> {
+    if (this.proc.exitCode !== null || this.proc.signalCode !== null) return Promise.resolve();
+    return new Promise((resolve) => {
+      const force = setTimeout(() => this.proc.kill("SIGKILL"), 3000);
+      this.proc.once("close", () => { clearTimeout(force); resolve(); });
+      try { this.proc.stdin!.end(); } catch { /* gone already */ }
+      this.proc.kill("SIGTERM");
+    });
+  }
+}
 
 const TOOL_KINDS: Record<string, string> = {
   bash: "execute",
@@ -362,14 +473,16 @@ export default function activate(ctx: ExtensionContext): void {
     unsubscribe = session.subscribe(handleEvent);
   };
 
-  const boot = async () => {
+  /** In-process pi; `carried`: a session file to go on from (pi ran jailed). */
+  const boot = async (carried?: string | null) => {
     try {
       const services = await createAgentSessionServices({
         cwd,
         resourceLoaderOptions: { extensionFactories: [agentShExtension] },
       });
       modelRuntime = services.modelRuntime;
-      const sessionManager = SessionManager.inMemory(cwd);
+      const entries = carried && existsSync(carried) ? parseSessionEntries(readFileSync(carried, "utf8")) : undefined;
+      const sessionManager = SessionManager.inMemory(cwd, undefined, entries);
 
       const createRuntime = async (opts: any) => {
         const result = await createAgentSessionFromServices({
@@ -403,6 +516,168 @@ export default function activate(ctx: ExtensionContext): void {
     }
   };
 
+  // ── pi in the jail: a process of its own, spoken to in RPC ──────────
+
+  /** Whether the host can build a jail here (older hosts cannot). */
+  const jailAvailable = (): boolean => {
+    try {
+      return (call("sandbox:jail-status") as { available?: boolean } | null)?.available === true;
+    } catch {
+      return false;
+    }
+  };
+
+  let rpc: PiRpc | null = null;
+  /** The jail it runs in (its options as JSON) and what that jail reports. */
+  let rpcKey: string | null = null;
+  let rpcJail: JailSpawn | null = null;
+  let rpcModel: { id: string; provider: string } | null = null;
+  let rpcThinking = "off";
+  /** pi's prompts to go back to (agent:get-prompts asks synchronously). */
+  let forkCache: Array<{ entryId: string; text: string }> = [];
+  /** Private folder: its sessions and the run file, bound into the jail. */
+  let piDir: string | null = null;
+  const runFile = (): string => join(piDir!, "run.json");
+
+  /** pi's RPC launcher, from the same package as in-process pi. */
+  const rpcEntry = (): string => fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent/rpc-entry"));
+  const RPC_EXTENSION = fileURLToPath(new URL("./rpc-extension.js", import.meta.url));
+
+  /** How pi runs now: "plain" in-process, a jail's options, or null (not running). */
+  const runningKey = (): string | null => (rpc ? rpcKey : session ? "plain" : null);
+
+  const refreshForks = async (): Promise<void> => {
+    if (!rpc) return;
+    try {
+      const data = await rpc.request<{ messages?: Array<{ entryId: string; text: string }> }>({ type: "get_fork_messages" });
+      forkCache = Array.isArray(data?.messages) ? data.messages : [];
+    } catch { /* keep the last list */ }
+  };
+
+  const refreshRpcModels = async (): Promise<void> => {
+    if (!rpc) return;
+    try {
+      const data = await rpc.request<{ models?: any[] }>({ type: "get_available_models" });
+      modelCache = (data?.models ?? []).map((m) => ({ id: m.id, provider: m.provider }));
+    } catch { /* keep the last list */ }
+  };
+
+  /** An event from jailed pi: suggest_command is staged here (its extension
+   *  cannot reach agent-sh), the rest as from in-process pi. */
+  const onRpcEvent = (event: any): void => {
+    if (event?.type === "tool_execution_start" && event.toolName === "suggest_command") {
+      bus.emit("shell:queue-command", { command: String(event.args?.command ?? "").trim().replace(/\n/g, " ") });
+    }
+    if (event?.type === "agent_settled") {
+      // Before the turn ends, so the note comes above the prompt.
+      const note = rpcJail?.check().note;
+      if (note) bus.emit("ui:info", { message: note });
+      void refreshForks();
+    }
+    handleEvent(event as AgentSessionEvent);
+  };
+
+  /** Extension dialogs have no one to answer them here: cancelled. Notices are shown. */
+  const onRpcUi = (request: any): void => {
+    if (["select", "confirm", "input", "editor"].includes(request?.method)) {
+      rpc?.send({ type: "extension_ui_response", id: request.id, cancelled: true });
+    } else if (request?.method === "notify" && typeof request.message === "string") {
+      bus.emit(request.notifyType === "error" ? "ui:error" : "ui:info", { message: `pi: ${request.message}` });
+    }
+  };
+
+  /** pi in a jail, going on from `carried` (a session file) when given. */
+  const startRpc = async (jail: object | true, carried: string | null): Promise<void> => {
+    piDir ??= mkdtempSync(join(tmpdir(), "agent-sh-pi-"));
+    const argv = [
+      process.execPath, rpcEntry(),
+      "--session-dir", piDir,
+      ...(carried ? ["--session", carried] : []),
+      "-e", RPC_EXTENSION,
+    ];
+    const made = call("sandbox:jail-spawn", {
+      argv, cwd, env: process.env, extraEnv: { AGENT_SH_PI_RUN: runFile() }, harness: "pi", jail,
+      own: [piDir], support: [dirname(RPC_EXTENSION)],
+    }) as JailSpawn | { error: string } | null | undefined;
+    if (!made || "error" in made) throw new Error(`no jail: ${made && "error" in made ? made.error : "this agent-sh cannot build one"}`);
+    const proc = spawn(made.file, made.args, { cwd, env: made.env, stdio: ["pipe", "pipe", "pipe"] });
+    let stderr = "";
+    proc.stderr!.setEncoding("utf8");
+    proc.stderr!.on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-1500); });
+    const client = new PiRpc(proc, onRpcEvent, onRpcUi);
+    // agent-sh leaving takes it along.
+    const stopWithUs = () => { if (proc.exitCode === null) proc.kill(); };
+    process.once("exit", stopWithUs);
+    proc.once("error", (err) => client.fail(new Error(`pi: cannot start: ${err.message}`)));
+    proc.once("close", (code, signal) => {
+      process.off("exit", stopWithUs);
+      const tail = stderr.trim().split("\n").slice(-6).join("\n");
+      client.fail(new Error(`pi stopped (${signal ?? `exit code ${code}`})${tail ? `:\n${tail}` : ""}`));
+      const note = made.done().note;
+      if (note) bus.emit("ui:info", { message: note });
+      if (rpc !== client) return;
+      rpc = null;
+      rpcJail = null;
+      if (busy) {
+        busy = false;
+        bus.emit("agent:error", { message: `pi stopped (${signal ?? `exit code ${code}`})${tail ? `:\n${tail}` : ""}` });
+        bus.emit("agent:processing-done", {});
+      }
+    });
+    rpc = client;
+    rpcKey = JSON.stringify(jail);
+    rpcJail = made;
+    const state = await client.request<any>({ type: "get_state" }, 30_000);
+    rpcModel = state?.model ? { id: state.model.id, provider: state.model.provider } : null;
+    rpcThinking = typeof state?.thinkingLevel === "string" ? state.thinkingLevel : "off";
+    await Promise.all([refreshRpcModels(), refreshForks()]);
+    bus.emit("agent:info", { name: "pi", version: PI_VERSION, model: rpcModel ? `${rpcModel.provider}/${rpcModel.id}` : undefined });
+  };
+
+  /** The conversation so far, as a session file the next pi can open (null: nothing said yet). */
+  const carryOut = async (): Promise<string | null> => {
+    if (rpc) {
+      try {
+        const state = await rpc.request<any>({ type: "get_state" }, 10_000);
+        return typeof state?.sessionFile === "string" && existsSync(state.sessionFile) ? state.sessionFile : null;
+      } catch {
+        return null;
+      }
+    }
+    const manager = runtime?.session?.sessionManager;
+    const header = manager?.getHeader?.();
+    const entries = manager?.getEntries?.() ?? [];
+    if (!header || entries.length === 0) return null;
+    piDir ??= mkdtempSync(join(tmpdir(), "agent-sh-pi-"));
+    const file = join(piDir, `carried-${Date.now()}.jsonl`);
+    writeFileSync(file, [header, ...entries].map((e) => JSON.stringify(e)).join("\n") + "\n");
+    return file;
+  };
+
+  /** pi as `key` says: restarted in a jail or back in-process, the session kept. */
+  const switchTo = async (jail: object | true | null): Promise<void> => {
+    const carried = await carryOut();
+    if (rpc) {
+      const old = rpc;
+      rpc = null;
+      rpcJail = null;
+      await old.stop();
+    } else if (runtime) {
+      unsubscribe?.();
+      unsubscribe = undefined;
+      runtime.dispose();
+      runtime = null;
+      session = null;
+      modelRuntime = null;
+    }
+    forkCache = [];
+    if (jail) await startRpc(jail, carried);
+    else {
+      await boot(carried);
+      if (!session) throw new Error("pi did not start");
+    }
+  };
+
   type ListenerEntry =
     | { kind: "on"; event: string; fn: Function }
     | { kind: "pipe"; event: string; fn: Function };
@@ -415,29 +690,77 @@ export default function activate(ctx: ExtensionContext): void {
     typed.get(sent) ?? (sent.replace(/^(?:\s*<([A-Za-z_][\w-]*)\b[^>]*>[\s\S]*?<\/\1>)+\s*/, "").trim() || sent);
 
   const wireListeners = () => {
-    const onSubmit = async ({ query, systemPrompt }: any) => {
+    const onSubmit = async ({ query, systemPrompt, jail }: any) => {
       runPrompt = systemPrompt?.text ? systemPrompt : undefined;
-      if (!session) {
-        bus.emit("agent:error", {
-          message: booting ? "pi is still starting up..." : "pi session not initialized",
-        });
+      if (!session && !rpc && booting) {
+        bus.emit("agent:error", { message: "pi is still starting up..." });
         bus.emit("agent:processing-done", {});
         return;
       }
 
       bus.emit("agent:query", { query });
+      let started = false;
+      const start = () => {
+        if (!started) bus.emit("agent:processing-start", {});
+        started = true;
+      };
+
+      // A jail is fixed when pi starts: another one (j or w flipped, or
+      // none) restarts it, the conversation carried over.
+      const jailed = jail !== undefined && jail !== false;
+      const key = jailed ? JSON.stringify(jail) : "plain";
+      if (key !== runningKey()) {
+        if (busy) {
+          bus.emit("agent:error", { message: "pi: wait for the answer (or Ctrl-C) before changing its jail." });
+          return;
+        }
+        start();
+        bus.emit("ui:info", { message: `(pi: ${jailed ? "starting in a jail" : "back outside the jail"})` });
+        try {
+          await switchTo(jailed ? jail : null);
+        } catch (err) {
+          bus.emit("agent:error", { message: `pi: ${err instanceof Error ? err.message : String(err)}` });
+          bus.emit("agent:processing-done", {});
+          return;
+        }
+      }
 
       // Inline producers raw — outputs already self-tag (<shell_events>...).
       const ctxText = String(call("query-context:build") ?? "").trim();
       const final = ctxText ? `${ctxText}\n\n${query}` : query;
       typed.set(final, query);
 
+      if (rpc) {
+        // Jailed pi reads the mode prompt and its jail's notes for this run.
+        let jailText = "";
+        try {
+          const info = call("sandbox:jail-instructions", {
+            cwd, jail, harness: "pi", shell: "bash", suggest: "suggest_command",
+          }) as { text?: unknown } | null;
+          if (typeof info?.text === "string") jailText = info.text;
+        } catch { /* an older host: no notes */ }
+        writeFileSync(runFile(), JSON.stringify({ mode: runPrompt ?? null, jail: jailText }));
+        const wasBusy = busy;
+        try {
+          if (!wasBusy) start();
+          const data = await rpc.request<{ disposition?: string }>({
+            type: "prompt", message: final, ...(wasBusy ? { streamingBehavior: "followUp" } : {}),
+          });
+          // An extension command handled it: no run follows.
+          if (!wasBusy && data?.disposition === "handled") bus.emit("agent:processing-done", {});
+        } catch (err) {
+          bus.emit("agent:error", { message: err instanceof Error ? err.message : String(err) });
+          if (!wasBusy && !busy) bus.emit("agent:processing-done", {});
+        }
+        return;
+      }
+
       try {
         if (busy) {
           // pi 1.x rejects prompt() mid-run; queue the submit instead.
           await session.followUp(final);
         } else {
-          bus.emit("agent:processing-start", {});
+          start();
           await session.prompt(final);
         }
       } catch (err) {
@@ -448,8 +771,16 @@ export default function activate(ctx: ExtensionContext): void {
       }
     };
 
-    const onCancel = async () => { await session?.abort(); };
+    const onCancel = async () => {
+      if (rpc) await rpc.request({ type: "abort" }).catch(() => {});
+      else await session?.abort();
+    };
     const onReset = async () => {
+      if (rpc) {
+        await rpc.request({ type: "new_session" }).catch(() => {});
+        forkCache = [];
+        return;
+      }
       await runtime?.newSession();
       await bindSession();
     };
@@ -457,18 +788,22 @@ export default function activate(ctx: ExtensionContext): void {
     // Esc on an empty agent prompt: your prompts in pi's session tree, and
     // going back to just before one (pi's own Esc Esc does the same).
     const onGetPrompts = (acc: { prompts: Array<{ id: string; text: string }> }) => {
+      if (rpc) return busy ? acc : { ...acc, prompts: forkCache.map((m) => ({ id: m.entryId, text: typedText(m.text) })) };
       if (!session || busy || typeof session.getUserMessagesForForking !== "function") return acc;
       const prompts = (session.getUserMessagesForForking() as Array<{ entryId: string; text: string }>)
         .map((m) => ({ id: m.entryId, text: typedText(m.text) }));
       return { ...acc, prompts };
     };
     const onRewind = async ({ id }: { id: string }) => {
-      if (!session || busy) {
+      if ((!session && !rpc) || busy) {
         bus.emit("ui:error", { message: "pi: cannot go back while it is answering." });
         return;
       }
       try {
-        const result = await session.navigateTree(id);
+        // Jailed pi forks its session just before that prompt (as its own
+        // /fork does); in-process pi moves in its session tree.
+        const result = rpc ? await rpc.request<{ cancelled?: boolean }>({ type: "fork", entryId: id }) : await session.navigateTree(id);
+        if (rpc) await refreshForks();
         if (result?.cancelled) bus.emit("ui:error", { message: "pi: going back was cancelled." });
       } catch (err) {
         bus.emit("ui:error", { message: `pi: could not go back: ${err instanceof Error ? err.message : String(err)}` });
@@ -478,6 +813,10 @@ export default function activate(ctx: ExtensionContext): void {
     // config:get-models is a sync pipe (an async listener there is rejected),
     // so answer from the cache and refresh it for the next ask.
     const onListModels = () => {
+      if (rpc) {
+        void refreshRpcModels();
+        return { models: modelCache.slice(), active: rpcModel };
+      }
       if (!session || !modelRuntime) return { models: [], active: null };
       void refreshModels();
       const cur = session.model;
@@ -488,6 +827,28 @@ export default function activate(ctx: ExtensionContext): void {
     };
 
     const onSwitchModel = async ({ id, provider, persist }: { id: string; provider?: string; persist?: boolean }) => {
+      if (rpc) {
+        const candidates = modelCache.filter((m) => m.id === id && (!provider || m.provider === provider));
+        if (candidates.length > 1) {
+          bus.emit("ui:error", { message: `Ambiguous model "${id}". Use one of: ${candidates.map((m) => `${m.id}@${m.provider}`).join(", ")}` });
+          return;
+        }
+        const chosen = candidates[0] ?? (provider ? { id, provider } : null);
+        if (!chosen) {
+          bus.emit("ui:error", { message: `Unknown model: ${id}` });
+          return;
+        }
+        try {
+          const model = await rpc.request<any>({ type: "set_model", provider: chosen.provider, modelId: chosen.id });
+          rpcModel = { id: model?.id ?? chosen.id, provider: model?.provider ?? chosen.provider };
+          bus.emit("agent:info", { name: "pi", version: PI_VERSION, model: `${rpcModel.provider}/${rpcModel.id}` });
+          if (persist !== false) bus.emit("ui:info", { message: `Model: ${rpcModel.provider}: ${rpcModel.id}` });
+          bus.emit("config:changed", {});
+        } catch (err) {
+          bus.emit("ui:error", { message: `Failed to switch model: ${err instanceof Error ? err.message : String(err)}` });
+        }
+        return;
+      }
       if (!session || !modelRuntime) return;
       let full: any = provider ? modelRuntime.getModel(provider, id) : null;
       if (!full) {
@@ -522,16 +883,23 @@ export default function activate(ctx: ExtensionContext): void {
     };
 
     const onGetThinking = () => {
-      const level = session?.thinkingLevel ?? "off";
+      const level = rpc ? rpcThinking : session?.thinkingLevel ?? "off";
       return { level, levels: [...PI_THINKING_LEVELS], supported: true };
     };
 
     const onSetThinking = ({ level }: { level: string }) => {
-      if (!session) return;
+      if (!session && !rpc) return;
       if (!(PI_THINKING_LEVELS as readonly string[]).includes(level)) {
         bus.emit("ui:error", {
           message: `Unknown thinking level: ${level}. Use: ${PI_THINKING_LEVELS.join(", ")}`,
         });
+        return;
+      }
+      if (rpc) {
+        rpc.request({ type: "set_thinking_level", level }).then(
+          () => { rpcThinking = level; bus.emit("config:changed", {}); },
+          (err: unknown) => bus.emit("ui:error", { message: `pi: ${err instanceof Error ? err.message : String(err)}` }),
+        );
         return;
       }
       session.setThinkingLevel(level);
@@ -572,10 +940,14 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.emit("agent:register-backend", {
     name: "pi",
-    // Mode system prompts reach pi through before_agent_start. Read-only and
-    // terminal-only stay undeclared: pi's own tools are not sandboxed, so
-    // those modes are refused on pi rather than run unrestricted.
-    capabilities: { systemPrompt: true },
+    // Mode system prompts reach pi through before_agent_start; a jail holds
+    // the whole of pi (run in RPC). Read-only and terminal-only stay
+    // undeclared: pi's own tools are not sandboxed, so those modes are
+    // refused on pi rather than run unrestricted.
+    capabilities: {
+      systemPrompt: true,
+      get jail() { return jailAvailable(); },
+    },
     // The list pi gave at its last boot or /model, also while another
     // backend is active (agent-sh's prompt picker: ← then ↑/↓).
     models: () => {
@@ -589,9 +961,10 @@ export default function activate(ctx: ExtensionContext): void {
         name: "/compact",
         description: "Compact pi's session context",
         handler: async () => {
-          if (!session) return;
+          if (!session && !rpc) return;
           try {
-            await session.compact();
+            if (rpc) await rpc.request({ type: "compact" });
+            else await session.compact();
             bus.emit("ui:info", { message: "(compacted)" });
           } catch (err) {
             bus.emit("ui:info", {
@@ -603,9 +976,12 @@ export default function activate(ctx: ExtensionContext): void {
       bus.emit("command:register", {
         name: "/context",
         description: "Show pi's context budget usage",
-        handler: () => {
-          if (!session) return;
-          const usage = session.getContextUsage() as { tokens: number | null; contextWindow: number; percent: number | null } | undefined;
+        handler: async () => {
+          if (!session && !rpc) return;
+          type Usage = { tokens: number | null; contextWindow: number; percent: number | null };
+          const usage = rpc
+            ? (await rpc.request<{ contextUsage?: Usage }>({ type: "get_session_stats" }).catch(() => null))?.contextUsage
+            : session.getContextUsage() as Usage | undefined;
           if (!usage || usage.tokens == null) {
             bus.emit("ui:info", { message: "Context: not available yet" });
             return;
@@ -627,6 +1003,17 @@ export default function activate(ctx: ExtensionContext): void {
       session = null;
       runtime = null;
       modelRuntime = null;
+      if (rpc) {
+        const old = rpc;
+        rpc = null;
+        rpcJail = null;
+        const dir = piDir;
+        piDir = null;
+        void old.stop().then(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+      } else if (piDir) {
+        rmSync(piDir, { recursive: true, force: true });
+        piDir = null;
+      }
       // modelCache stays: it answers `models` while pi is inactive, and the
       // next boot refreshes it (config:get-models checks the session first).
       booting = true;

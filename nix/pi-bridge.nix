@@ -34,10 +34,11 @@ buildNpmPackage {
   installPhase = ''
     runHook preInstall
     # The tree agent-sh loads: package.json ("type": "module") + index.ts
-    # resolved by tsx at load, node_modules for the pi SDK. Read-only store
-    # modes are fine — the loader never writes inside an extension.
+    # resolved by tsx at load, node_modules for the pi SDK, rpc-extension.js
+    # for pi run in agent-sh's jail. Read-only store modes are fine — the
+    # loader never writes inside an extension.
     mkdir -p $out
-    cp -r package.json package-lock.json index.ts README.md node_modules $out/
+    cp -r package.json package-lock.json index.ts rpc-extension.js README.md node_modules $out/
     runHook postInstall
   '';
 

@@ -117,6 +117,9 @@ export interface HarnessMounts {
   protect: string[];
   /** Protected files that do not exist yet: moved away after the run if it made them. */
   absent: string[];
+  /** Protected symlinks (home-manager's, say): a mount cannot hold a link, so
+   *  one that was changed is put back after the run. */
+  links: ProtectedLink[];
   /** Jail-only copies: `src` (in ~/.agent-sh/jail) bound read-write at `dest`. */
   private: Array<{ src: string; dest: string }>;
 }
@@ -141,8 +144,30 @@ export interface JailProfile {
   harness?: HarnessMounts;
   /** A folder of this jail's own (its sockets), bound read-write where it is. */
   runDir?: string;
-  /** Protected paths: made read-only (present), or restored after each run (absent). */
-  protect: { present: string[]; absent: string[] };
+  /** Protected paths: made read-only (present), restored after each run
+   *  (absent), or put back as the links they were (links). */
+  protect: ProjectProtection;
+}
+
+/** A protected symlink and where it pointed. */
+export interface ProtectedLink {
+  path: string;
+  target: string;
+}
+
+export interface ProjectProtection {
+  present: string[];
+  absent: string[];
+  links: ProtectedLink[];
+}
+
+/** Where `p` points when it is a symlink, else null. */
+export function linkTarget(p: string): string | null {
+  try {
+    return fs.lstatSync(p).isSymbolicLink() ? fs.readlinkSync(p) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Where agent-sh keeps what jailed runs own. */
@@ -186,18 +211,22 @@ export function protectedPath(target: string, root: string): string | null {
   return /^\.git\/modules\/[^/]+\/(config|hooks)(\/|$)/.test(rel) ? rel : null;
 }
 
-/** The protected paths of the project at `root`, split by whether they exist. */
-export function projectProtection(root: string): { present: string[]; absent: string[] } {
+/** The protected paths of the project at `root`, split by whether they exist
+ *  (and are links). */
+export function projectProtection(root: string): ProjectProtection {
   const present: string[] = [];
   const absent: string[] = [];
+  const links: ProtectedLink[] = [];
   const dotGit = path.join(root, ".git");
-  let gitKind: "dir" | "file" | null = null;
+  let gitKind: "dir" | "file" | "link" | null = null;
   try {
     const st = fs.lstatSync(dotGit);
-    gitKind = st.isDirectory() ? "dir" : st.isFile() ? "file" : null;
+    gitKind = st.isDirectory() ? "dir" : st.isFile() ? "file" : st.isSymbolicLink() ? "link" : null;
   } catch { /* no repository */ }
 
-  if (gitKind === "file") {
+  if (gitKind === "link") {
+    links.push({ path: dotGit, target: fs.readlinkSync(dotGit) });
+  } else if (gitKind === "file") {
     // A linked work tree: `.git` names the git dir (outside the project, so
     // not writable); the file itself must not be pointed elsewhere.
     present.push(dotGit);
@@ -213,7 +242,9 @@ export function projectProtection(root: string): { present: string[]; absent: st
       for (const name of fs.readdirSync(path.join(dotGit, "modules"))) {
         for (const leaf of ["config", "hooks"]) {
           const p = path.join(dotGit, "modules", name, leaf);
-          if (fs.existsSync(p)) present.push(p);
+          const target = linkTarget(p);
+          if (target !== null) links.push({ path: p, target });
+          else if (fs.existsSync(p)) present.push(p);
         }
       }
     } catch { /* no submodules */ }
@@ -222,10 +253,12 @@ export function projectProtection(root: string): { present: string[]; absent: st
   for (const rel of PROJECT_PROTECTED) {
     if (rel.startsWith(".git/") && gitKind !== "dir") continue;
     const p = path.join(root, rel);
-    if (exists(p)) present.push(p);
+    const target = linkTarget(p);
+    if (target !== null) links.push({ path: p, target });
+    else if (exists(p)) present.push(p);
     else if (rel !== ".git/config.worktree") absent.push(p);
   }
-  return { present, absent };
+  return { present, absent, links };
 }
 
 function exists(p: string): boolean {
@@ -610,6 +643,17 @@ export function restoreProtected(profile: JailProfile): string[] {
     }
   };
   for (const p of profile.harness?.absent ?? []) if (exists(p)) move(p);
+  // A protected link that was changed: what is there now goes, the link comes back.
+  for (const { path: p, target } of [...profile.protect.links, ...(profile.harness?.links ?? [])]) {
+    if (linkTarget(p) === target) continue;
+    if (exists(p)) move(p);
+    else moved.push(within(p, profile.root) ? path.relative(profile.root, p) : `~/${path.relative(profile.home, p)}`);
+    if (exists(p)) continue;
+    try {
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.symlinkSync(target, p);
+    } catch { /* the link is gone: reported among what moved */ }
+  }
   for (const p of profile.protect.absent) {
     if (!exists(p)) continue;
     if (path.basename(p) !== ".git") {

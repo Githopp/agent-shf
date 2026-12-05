@@ -268,6 +268,25 @@ test("a protected path that was missing is restored after the run; a new reposit
   }
 });
 
+test("a protected symlink (home-manager's, say) does not stop the jail; one replaced in the run is put back", { skip: noJail }, () => {
+  const root = tmp("jail-links-");
+  const store = tmp("jail-linkstore-");
+  try {
+    fs.writeFileSync(path.join(store, "mcp.json"), "{}");
+    fs.symlinkSync(path.join(store, "mcp.json"), path.join(root, ".mcp.json"));
+    const { out, status, profile } = runJailed(root, "rm .mcp.json && echo '{\"mcpServers\":{\"x\":{}}}' > .mcp.json && echo replaced");
+    assert.equal(status, 0);
+    assert.deepEqual(out, ["replaced"]);
+    assert.deepEqual(profile.protect.links, [{ path: path.join(root, ".mcp.json"), target: path.join(store, "mcp.json") }]);
+    assert.deepEqual(restoreProtected(profile), [".mcp.json"]);
+    assert.equal(fs.readlinkSync(path.join(root, ".mcp.json")), path.join(store, "mcp.json"), "the link is back");
+    assert.equal(fs.readFileSync(path.join(store, "mcp.json"), "utf8"), "{}", "what it points at was never touched");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(store, { recursive: true, force: true });
+  }
+});
+
 test("opt-in (AGENT_SH_JAIL_NIX_TEST=1): nix build works with web off, through the daemon",
   { skip: noJail || (process.env.AGENT_SH_JAIL_NIX_TEST ? false : "set AGENT_SH_JAIL_NIX_TEST=1") }, () => {
   const root = project();

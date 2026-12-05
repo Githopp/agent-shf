@@ -259,8 +259,9 @@ test("a mode's system prompt reaches pi's run: appended as a section, or replaci
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(run(), { sections: { other: "kept" }, result: undefined }, "a plain query adds nothing");
 
-  const caps = core.handlers.call("backend:capabilities", "pi");
-  assert.deepEqual(caps, { systemPrompt: true }, "read-only and terminal-only stay refused on pi");
+  const caps = core.handlers.call("backend:capabilities", "pi") as Record<string, boolean>;
+  assert.deepEqual({ ...caps }, { systemPrompt: true, jail: false },
+    "read-only and terminal-only stay refused on pi; no jail on a host that cannot build one");
 });
 
 test("pi gets suggest_command: it stages the command at the shell prompt", async () => {
@@ -287,4 +288,82 @@ test("pi lists the prompts you typed (without the shell context) and goes back w
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(stubModule.__navigateCalls(), ["e2"]);
   assert.deepEqual(bus.emitPipe("agent:get-prompts", { prompts: [] }).prompts.map((p) => p.text), ["first"]);
+});
+
+test("j: pi restarts as a process of its own in the jail and back, the conversation carried both ways", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const stub = stubModule as typeof stubModule & { __opened(): Array<unknown[] | null>; __disposed(): number };
+  const { core, bus } = await loadBridge();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-jail-test-"));
+  const logFile = path.join(dir, "received.jsonl");
+  const spawns: any[] = [];
+  core.handlers.define("sandbox:jail-status", () => ({ available: true, web: "pasta" }));
+  core.handlers.define("sandbox:jail-instructions", () => ({ text: "# Jailed mode (test)\nmore", web: false }));
+  core.handlers.define("sandbox:jail-spawn", (req: any) => {
+    spawns.push(req);
+    // Not a jail: the fake pi, with pi's arguments (after node and the RPC entry).
+    return {
+      file: process.execPath, args: [path.resolve("tests/fixtures/fake-pi-rpc.mjs"), ...req.argv.slice(2)],
+      env: { ...process.env, ...req.extraEnv, FAKE_PI_LOG: logFile },
+      check: () => ({ note: "" }), done: () => ({ note: "" }),
+    };
+  });
+  const received = () => fs.existsSync(logFile)
+    ? fs.readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+  const done = collect(bus, "agent:processing-done");
+  const said = collect<{ response: string }>(bus, "agent:response-done");
+  const infos = collect<{ message: string }>(bus, "ui:info");
+  const queued = collect<{ command: string }>(bus, "shell:queue-command");
+  const waitFor = async (check: () => boolean) => {
+    const end = Date.now() + 5000;
+    while (!check()) {
+      if (Date.now() > end) throw new Error("timed out");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  try {
+    assert.equal((core.handlers.call("backend:capabilities", "pi") as { jail: boolean }).jail, true);
+    bus.emit("agent:submit", { query: "first, in-process" } as never);
+    await waitFor(() => stub.__promptCalls().length === 1);
+
+    // Jailed: in-process pi goes, the RPC pi starts on a session file with what was said.
+    bus.emit("agent:submit", { query: "hi", jail: { web: false }, systemPrompt: { text: "be brief", mode: "append" } } as never);
+    await waitFor(() => said.length === 1);
+    assert.equal(stub.__disposed(), 1);
+    assert.equal(spawns.length, 1);
+    assert.equal(spawns[0].harness, "pi");
+    assert.deepEqual(spawns[0].jail, { web: false });
+    assert.match(spawns[0].argv[1], /rpc-entry\.js$/, "pi's own RPC launcher");
+    const argv = received()[0].argv as string[];
+    const carried = argv[argv.indexOf("--session") + 1]!;
+    assert.match(fs.readFileSync(carried, "utf8"), /first, in-process/, "the conversation so far goes along");
+    assert.ok(spawns[0].own.includes(argv[argv.indexOf("--session-dir") + 1]), "its session folder is writable in the jail");
+    assert.match(argv[argv.indexOf("-e") + 1]!, /rpc-extension\.js$/);
+    assert.equal(said[0]!.response, "jailed: hi [be brief] [# Jailed mode (test)]", "the mode prompt and the jail's notes reach it");
+    assert.ok(infos.some((i) => /pi: starting in a jail/.test(i.message)));
+    assert.deepEqual(received().find((r) => r.type === "extension_ui_response"), { type: "extension_ui_response", id: "ui-1", cancelled: true },
+      "a dialog nobody can answer is cancelled");
+
+    // Its prompts to go back to, suggest_command, a model switch: through RPC.
+    assert.deepEqual(bus.emitPipe("agent:get-prompts" as any, { prompts: [] } as any), { prompts: [{ id: "r1", text: "hi" }] });
+    bus.emit("agent:submit", { query: "please suggest", jail: { web: false } } as never);
+    await waitFor(() => said.length === 2);
+    assert.deepEqual(queued.map((q) => q.command), ["ls -la"]);
+    bus.emit("config:switch-model", { id: "m2" } as never);
+    await waitFor(() => received().some((r) => r.type === "set_model"));
+    assert.deepEqual(received().find((r) => r.type === "set_model"), { type: "set_model", provider: "p", modelId: "m2", id: received().find((r) => r.type === "set_model").id });
+    assert.equal(spawns.length, 1, "the same jail: no restart");
+
+    // Out of the jail: back in-process, opened on the jailed session's entries.
+    const before = done.length;
+    bus.emit("agent:submit", { query: "outside again" } as never);
+    await waitFor(() => stub.__promptCalls().length === 2 && done.length >= before);
+    const reopened = stub.__opened().at(-1) as Array<{ message?: { content: string } }>;
+    assert.deepEqual(reopened.filter((e) => e.message).map((e) => e.message!.content), ["first, in-process", "hi", "please suggest"]);
+    assert.ok(infos.some((i) => /pi: back outside the jail/.test(i.message)));
+  } finally {
+    void core.handlers.call("backend:activate", "none");
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

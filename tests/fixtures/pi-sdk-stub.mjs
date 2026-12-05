@@ -24,6 +24,8 @@ export function __navigateCalls() {
 }
 
 export function __reset() {
+  opened.length = 0;
+  disposed = 0;
   navigateCalls.length = 0;
   capturedSubscriber = null;
   queuedEvents = [];
@@ -102,16 +104,48 @@ const fakeSession = {
   thinkingLevel: "off",
 };
 
+let disposed = 0;
 const fakeRuntime = {
   session: fakeSession,
   async newSession() {},
-  dispose() {},
+  dispose() { disposed++; },
 };
 
+/** In-memory sessions the bridge opened, and the entries each began with. */
+const opened = [];
+
 export class SessionManager {
-  static inMemory() {
-    return new SessionManager();
+  constructor(entries) {
+    this.entries = entries ?? [];
   }
+  static inMemory(_cwd, _options, entries) {
+    opened.push(entries ?? null);
+    const manager = new SessionManager(entries);
+    fakeSession.sessionManager = manager;
+    return manager;
+  }
+  /** A session file's header, then one entry per prompt so far. */
+  getHeader() {
+    return { type: "session", version: 3, id: "stub-session", cwd: "/w" };
+  }
+  getEntries() {
+    return [
+      ...this.entries.filter((e) => e.type !== "session"),
+      ...promptCalls.map((text, i) => ({ type: "message", id: `e${i + 1}`, message: { role: "user", content: text } })),
+    ];
+  }
+}
+
+export function parseSessionEntries(content) {
+  return content.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+}
+
+export function __opened() {
+  return opened;
+}
+
+export function __disposed() {
+  return disposed;
 }
 
 export const VERSION = "0.0.0-stub";
