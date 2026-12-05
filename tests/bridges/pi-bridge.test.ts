@@ -347,8 +347,10 @@ test("j: pi restarts as a process of its own in the jail and back, the conversat
 
     // Its prompts to go back to, suggest_command, a model switch: through RPC.
     assert.deepEqual(bus.emitPipe("agent:get-prompts" as any, { prompts: [] } as any), { prompts: [{ id: "r1", text: "hi" }] });
+    // A turn ends at pi's agent_settled (processing-done), after its text.
+    await waitFor(() => done.length >= 1);
     bus.emit("agent:submit", { query: "please suggest", jail: { web: false } } as never);
-    await waitFor(() => said.length === 2);
+    await waitFor(() => said.length === 2 && done.length >= 2);
     assert.deepEqual(queued.map((q) => q.command), ["ls -la"]);
     bus.emit("config:switch-model", { id: "m2" } as never);
     await waitFor(() => received().some((r) => r.type === "set_model"));
@@ -357,7 +359,7 @@ test("j: pi restarts as a process of its own in the jail and back, the conversat
 
     // Read-only (r): a new jail with the project read-only, the conversation along.
     bus.emit("agent:submit", { query: "look only", readOnly: true, jail: { web: false } } as never);
-    await waitFor(() => said.length === 3);
+    await waitFor(() => said.length === 3 && done.length >= 3);
     assert.equal(spawns.length, 2);
     assert.equal(spawns[1].readOnlyProject, true);
     assert.equal(spawns[0].readOnlyProject, false);
