@@ -381,6 +381,76 @@ test("a bare command without choices still runs at once", () => {
   assert.deepEqual(h.commands, [{ name: "/help", args: "" }]);
 });
 
+/** A /set command with a menu: key → field → value, and a label to type
+ *  (what slash-commands answers for a command with `menu`). */
+function withSetMenu(h: Harness): void {
+  h.bus.onPipe("autocomplete:request", (p) => {
+    if (p.command !== "/set") return p;
+    const args = p.commandArgs ?? "";
+    const cut = args.lastIndexOf(" ");
+    const words = cut === -1 ? [] : args.slice(0, cut).split(/\s+/).filter(Boolean);
+    const partial = args.slice(cut + 1);
+    const level: Array<{ value: string; edit?: boolean }> =
+      words.length === 0 ? [{ value: "?" }, { value: "@" }]
+      : words.length === 1 ? [{ value: "access" }, { value: "label", edit: true }]
+      : words.length === 2 && words[1] === "access" ? [{ value: "rw" }, { value: "t" }]
+      : [];
+    const items = level.filter((o) => o.value.includes(partial)).map((o) => ({
+      name: ["/set", ...words, o.value].join(" "), description: "", menu: true, ...(o.edit ? { edit: true } : {}),
+    }));
+    return { ...p, items: [...p.items, ...items] };
+  });
+}
+
+test("a command menu opens its next level on Enter and runs once the words are complete", () => {
+  const h = makeHarness();
+  withSetMenu(h);
+  h.handler.handleInput(">");
+  type(h, "/set");
+  h.handler.handleInput("\r");                 // menu: ? @
+  h.handler.handleInput("\x1b[B");             // @ (a key, not a file to complete)
+  h.handler.handleInput("\r");                 // menu: access label
+  h.handler.handleInput("\r");                 // access → menu: rw t
+  assert.deepEqual(h.commands, []);
+  h.handler.handleInput("\x1b[B");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [{ name: "/set", args: "@ access t" }]);
+  // The rows show just the word being chosen.
+  const shown = h.screen.join("").replace(/\x1b\[[0-9;?<>]*[a-zA-Z]/g, "");
+  assert.match(shown, /\n {3}rw +\n/);
+  assert.doesNotMatch(shown, /\/set @ access rw/);
+});
+
+test("typed by hand, a menu's words open its next level; complete words run", () => {
+  const h = makeHarness();
+  withSetMenu(h);
+  h.handler.handleInput(">");
+  type(h, "/set ? access");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [], "the values open as a menu");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [{ name: "/set", args: "? access rw" }]);
+  h.handler.handleProcessingDone();
+  type(h, "/set ? access t");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands.at(-1), { name: "/set", args: "? access t" });
+});
+
+test("an edit pick leaves the command in the input to type the rest", () => {
+  const h = makeHarness();
+  withSetMenu(h);
+  h.handler.handleInput(">");
+  type(h, "/set");
+  h.handler.handleInput("\r");                 // menu: ? @
+  h.handler.handleInput("\r");                 // ? → menu: access label
+  h.handler.handleInput("\x1b[B");             // label
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, []);
+  type(h, "why");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [{ name: "/set", args: "? label why" }]);
+});
+
 // ── Alternative triggers ─────────────────────────────────────────
 
 /** > with aliases plus a second mode on "-" whose submits are tagged. */

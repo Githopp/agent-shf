@@ -119,7 +119,7 @@ export class InputHandler {
   private editor = new LineEditor();
   private autocompleteActive = false;
   private autocompleteIndex = 0;
-  private autocompleteItems: { name: string; description: string; active?: boolean }[] = [];
+  private autocompleteItems: { name: string; description: string; active?: boolean; menu?: boolean; edit?: boolean }[] = [];
   /** Set while a bare command's choices are open as a menu (see openCommandMenu). */
   private commandMenu = false;
   private history: string[] = [];
@@ -600,10 +600,11 @@ export class InputHandler {
   }
 
   /** Draw the dropdown; while completing a command's argument, rows show
-   *  just the argument ("swift-1.5", not "/model swift-1.5"). */
+   *  just the word being chosen ("swift-1.5", not "/model swift-1.5";
+   *  "access", not "/backend ? access"). */
   private drawDropdown(): void {
     const buf = this.editor.text;
-    const space = buf.indexOf(" ");
+    const space = buf.lastIndexOf(" ");
     const stripPrefix = buf.startsWith("/") && space !== -1 ? buf.slice(0, space + 1) : undefined;
     this.view.drawAutocomplete({ items: this.autocompleteItems, selected: this.autocompleteIndex, stripPrefix });
   }
@@ -615,14 +616,20 @@ export class InputHandler {
    * enter runs the command with the pick, esc closes the menu.
    */
   private openCommandMenu(query: string): boolean {
-    if (!query.startsWith("/") || /\s/.test(query)) return false;
+    if (!query.startsWith("/") || query.includes("\n")) return false;
+    const space = query.search(/\s/);
+    const command = space === -1 ? query : query.slice(0, space);
+    const args = space === -1 ? "" : query.slice(space + 1).trim();
     const { items } = this.bus.emitPipe("autocomplete:request", {
       buffer: `${query} `,
-      command: query,
-      commandArgs: "",
+      command,
+      commandArgs: args ? `${args} ` : "",
       items: [],
     });
-    if (items.length === 0) return false;
+    // A bare command opens any choices; one with arguments opens only the
+    // next level of its menu (/backend ? → its fields), never completions an
+    // extension offers for whatever follows.
+    if (items.length === 0 || (args && !items.every((it) => it.menu))) return false;
     this.editor.setText(`${query} `);
     this.historyIndex = -1;
     this.autocompleteItems = items;
@@ -640,13 +647,15 @@ export class InputHandler {
     return true;
   }
 
-  private applyAutocomplete(): void {
-    if (!this.autocompleteActive || this.autocompleteItems.length === 0) return;
+  /** Put the selected item in the input; returns it. */
+  private applyAutocomplete(): { name: string; menu?: boolean; edit?: boolean } | undefined {
+    if (!this.autocompleteActive || this.autocompleteItems.length === 0) return undefined;
     const selected = this.autocompleteItems[this.autocompleteIndex];
-    if (!selected) return;
+    if (!selected) return undefined;
 
+    // A menu's @ key (/backend @) is a choice, not a file to complete.
     const atPos = this.editor.text.lastIndexOf("@");
-    const isFileAc =
+    const isFileAc = !selected.menu &&
       atPos >= 0 &&
       (atPos === 0 || this.editor.text[atPos - 1] === " ") &&
       !this.editor.text.slice(atPos + 1).includes(" ");
@@ -670,6 +679,7 @@ export class InputHandler {
     } finally {
       this.view.endFrame();
     }
+    return selected;
   }
 
   private dismissAutocomplete(): void {
@@ -768,11 +778,16 @@ export class InputHandler {
         }
 
         case "submit": {
-          if (this.autocompleteActive) {
-            this.applyAutocomplete();
-          }
+          const applied = this.autocompleteActive ? this.applyAutocomplete() : undefined;
           // Use editor.text (not act.buffer) so autocomplete selections take effect.
           const query = this.editor.text.trim();
+          if (applied?.edit) {
+            // A pick that leaves the rest to type (/backend ? label …).
+            this.commandMenu = false;
+            this.editor.setText(`${query} `);
+            this.renderModeInput();
+            return;
+          }
           if (this.openCommandMenu(query)) return;
           this.commandMenu = false;
           if (query) {

@@ -23,6 +23,13 @@ interface SlashCommand {
   handler: (args: string) => Promise<void> | void;
   /** The argument's choices: a bare run opens a menu over them. */
   options?: () => CommandOption[];
+  /** Choices one word at a time; see command:register. */
+  menu?: (words: string[]) => CommandOption[];
+}
+
+/** The complete words of a command's arguments ("? access r" → three). */
+function argWords(args: string): string[] {
+  return args.split(/\s+/).filter(Boolean);
 }
 
 export default function activate(ctx: ExtensionContext): void {
@@ -36,6 +43,18 @@ export default function activate(ctx: ExtensionContext): void {
     }
     commands.set(name, { ...cmd, name });
     ctx.define(`command:${name}`, cmd.handler);
+    if (cmd.menu) ctx.define(`command-menu:${name}`, cmd.menu);
+  };
+
+  /** The choices for the word after `words`: the command's menu (as
+   *  advised), else its options for the first word. */
+  const choicesFor = (cmd: SlashCommand, words: string[]): { options: CommandOption[]; menu: boolean } => {
+    const menuName = `command-menu:${cmd.name}`;
+    if (ctx.list().includes(menuName)) {
+      const listed = ctx.call(menuName, words);
+      return { options: Array.isArray(listed) ? listed as CommandOption[] : [], menu: true };
+    }
+    return { options: cmd.options && words.length === 0 ? cmd.options() : [], menu: false };
   };
 
   // ── Built-in commands ─────────────────────────────────────────
@@ -222,15 +241,22 @@ export default function activate(ctx: ExtensionContext): void {
   bus.onPipe("autocomplete:request", (payload) => {
     if (!payload.command) return payload;
     const cmd = commands.get(payload.command);
-    if (!cmd?.options) return payload;
-    const partial = (payload.commandArgs ?? "").toLowerCase();
-    const items = cmd.options()
+    if (!cmd || (!cmd.options && !ctx.list().includes(`command-menu:${cmd.name}`))) return payload;
+    // The words before the last space are chosen; the rest filters.
+    const args = payload.commandArgs ?? "";
+    const cut = args.lastIndexOf(" ");
+    const words = cut === -1 ? [] : argWords(args.slice(0, cut));
+    const partial = args.slice(cut + 1).toLowerCase();
+    const { options, menu } = choicesFor(cmd, words);
+    const items = options
       .filter((o) => o.value.toLowerCase().includes(partial) || (o.label ?? "").toLowerCase().includes(partial))
       .slice(0, 200)
       .map((o) => ({
-        name: `${cmd.name} ${o.value}`,
+        name: [cmd.name, ...words, o.value].join(" "),
         description: [o.description, o.active ? "(active)" : ""].filter(Boolean).join(" "),
         active: o.active,
+        ...(menu ? { menu: true } : {}),
+        ...(o.edit ? { edit: true } : {}),
       }));
     if (items.length === 0) return payload;
     return { ...payload, items: [...payload.items, ...items] };
@@ -251,18 +277,27 @@ export default function activate(ctx: ExtensionContext): void {
     }
   };
 
-  const pickAndRun = async (cmd: SlashCommand, options: CommandOption[]): Promise<void> => {
+  /** Pick the words one menu at a time; run once a pick has no choices after it. */
+  const pickAndRun = async (cmd: SlashCommand, given: string[]): Promise<void> => {
     try {
-      const picked = await (ctx.call("ui:select", {
-        title: `${cmd.name} — ${cmd.description} · ↑↓ move · enter: select · esc: cancel`,
-        items: options.map((o) => ({
-          value: o.value,
-          label: o.label ?? o.value,
-          description: [o.description, o.active ? "(active)" : ""].filter(Boolean).join(" ") || undefined,
-        })),
-        selected: options.find((o) => o.active)?.value,
-      }) as Promise<string | undefined>);
-      if (picked !== undefined) runCommand(cmd.name, picked);
+      const words = [...given];
+      for (;;) {
+        // A frontend with only a select cannot type the rest of an edit pick.
+        const options = choicesFor(cmd, words).options.filter((o) => !o.edit);
+        if (options.length === 0) break;
+        const picked = await (ctx.call("ui:select", {
+          title: `${[cmd.name, ...words].join(" ")} — ${cmd.description} · ↑↓ move · enter: select · esc: cancel`,
+          items: options.map((o) => ({
+            value: o.value,
+            label: o.label ?? o.value,
+            description: [o.description, o.active ? "(active)" : ""].filter(Boolean).join(" ") || undefined,
+          })),
+          selected: options.find((o) => o.active)?.value,
+        }) as Promise<string | undefined>);
+        if (picked === undefined) return;
+        words.push(picked);
+      }
+      runCommand(cmd.name, words.join(" "));
     } catch (err) {
       reportError(err);
     }
@@ -277,13 +312,14 @@ export default function activate(ctx: ExtensionContext): void {
 
     const cmd = commands.get(e.name);
     if (cmd) {
-      // Bare, with choices, and a frontend that can show a menu (ashi's
-      // ui:select): pick the argument there. The shell frontend opens its
-      // menu before submitting, so a bare command only reaches here from
-      // frontends without one — then the handler shows the current state.
-      const options = !e.args.trim() && cmd.options && ctx.list().includes("ui:select") ? cmd.options() : [];
-      if (options.length > 0) {
-        void pickAndRun(cmd, options);
+      // With choices still to make (bare, or a menu's words so far) and a
+      // frontend that can show a menu (ashi's ui:select): pick them there.
+      // The shell frontend opens its menus before submitting, so such a
+      // command only reaches here from frontends without one — then the
+      // handler shows the current state.
+      const words = argWords(e.args);
+      if (ctx.list().includes("ui:select") && choicesFor(cmd, words).options.length > 0) {
+        void pickAndRun(cmd, words);
         return;
       }
       runCommand(cmd.name, e.args);
