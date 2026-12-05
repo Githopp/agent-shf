@@ -126,18 +126,45 @@ Releases before this file are recorded in the git tags and GitHub releases.
 - `agent-sh exit`, `/exit` and `/quit` leave the session; `AGENT_SH_PID` is
   exported to the inner shell. A man page, `agent-sh(1)`, ships with the npm
   and Nix packages.
-- Jailed mode (ash): mode option `jail`, or `j` on the ← ← access switch,
-  which now goes `rw` → `r` → `j` (indicator `◐`). The agent changes files
-  only in the project around your directory (its git work tree, else the
-  directory): shell commands run under bubblewrap with the system read-only,
-  the project writable, a private `/tmp`, the network on and the nix daemon
-  reachable, so `nix run nixpkgs#<tool>` gives it any tool without
-  installing anything; file tools are refused outside the project (symlinks
-  followed); delegation and typing into your live shell are hidden. A jail of
-  `/` or your whole home is refused. Backends declare it with
-  `capabilities.jail`; on others jailed queries answer on ash. claude-code and
-  ACP agents can run inside a jail wrapper instead (`executable` /
-  `command`); pi cannot be jailed.
+- Jailed mode: mode option `jail`, or `j` on the ← ← access switch, which
+  now goes `rw` → `r` → `j` (indicator `◐`). The agent changes files only in
+  the project around your directory (its git work tree, else the directory),
+  in a bubblewrap sandbox built from nothing: the system read-only, the
+  project writable, an empty home, a private `/tmp`, the nix daemon (so
+  `nix run nixpkgs#<tool>` gives it any tool without installing anything,
+  also offline) and `/dev/kvm` for VMs (NixOS tests, `build-vm`,
+  microvm.nix; the agent's instructions carry the recipes). Your files,
+  `/run/user` (session bus, agents' sockets) and the host's `/tmp` are not
+  there, nor most environment variables. Files in the project that run code
+  later (`.git/config`, `.git/hooks`, agent settings) stay read-only; one
+  that appears, or a protected symlink that was replaced, is moved to
+  `~/.agent-sh/jail/quarantine` after the turn and put back as it was. nix's
+  cache for jailed runs is the jail's own. A jail of `/` or your whole home
+  is refused.
+- The jail's web: `w:on` / `w:off` right of `j` in the picker (on by
+  default). On: the internet through pasta, nothing on your machine; off:
+  loopback only, nix still downloading through its daemon. Without pasta, web
+  on shares the machine's network, and the mode card says so. A note under
+  the answer names what the jail refused or moved.
+- Every backend runs in the jail: ash's tools in one jail per session
+  (`bash`, `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `ls`);
+  claude-code, pi, opencode and ACP agents (Vibe) whole, with what they run.
+  Each keeps its sessions and credentials; its settings, hooks, plugins,
+  skills and trust lists are read-only, and claude-code gets a fresh copy of
+  `~/.claude.json` at each start. With the web off a whole agent reaches only
+  its own API, through agent-sh's proxy (`jail.egress` adds hosts). Flipping
+  `j`, `r` or `w` restarts it there, the conversation kept. pi runs as a
+  process of its own in the jail (`pi --mode rpc`), back in-process outside.
+- `r` on pi, opencode and ACP agents: the same jail with the project
+  read-only, instead of answering on ash. A read-only jail keeps the `rw`
+  folders read-only too.
+- Jail settings: the `jail` section (`web`, `kvm`, `nix`, `rw`, `ro`,
+  `egress`) and a key's own `"jail": { … }` on top of it; a `web` field in
+  `/backend` for a jailed key; the mode card lists what the jail reaches.
+  For backends: `capabilities.jail`, the `sandbox:jail-status`,
+  `sandbox:jail-spawn` and `sandbox:jail-instructions` handlers, and
+  `agent:submit`'s `jail` (also sent with `readOnly`, for a backend that
+  holds read-only with a jail).
 - Colour themes: the `theme` setting and `/theme`. `/theme` alone switches
   to the next theme (with two, a toggle), `/theme <name>` picks one; the
   choice is saved to settings.json. Ships `default` and `vibe` (dark pinks,
@@ -185,6 +212,8 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Fixed
 
+- pi: a command's output no longer repeats while it runs (pi sends all of it
+  each time; only the new part is shown now).
 - In fish, Esc at the shell prompt no longer turns the agent keys off: `>`
   was typed into the shell until the next Enter, so agent-sh looked gone
   (and starting it again said it was already running). In bash and zsh only

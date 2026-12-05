@@ -365,7 +365,7 @@ current one marked:
 ```
 /backend ?                         /backend ? access
    backend    pi (default) → ash      rw   read-write
-   model      ash's current model     r    read-only … — pi cannot enforce read-only: answers on ash
+   model      ash's current model     r    read-only …
    access     terminal only           j    jailed …
    history    on — …                  t    terminal only … (active)
    follow-up  direct — …
@@ -378,6 +378,7 @@ current one marked:
 | `backend` | `default` (your backend, see below) or one of the installed backends; each is marked with what it cannot enforce for this key and whether ash answers in its place |
 | `model` | `default` (the backend's current model) or one of the models of the backend that answers; a model pins that backend too |
 | `access` | `rw`, `r` (read-only), `j` (jailed), `t` (terminal only) |
+| `web` | only with access `j`: `on`, `off` (the key's own `jail.web`) or `default` (the `jail` section's) |
 | `history` | `on`, `off` (a folder agent) |
 | `follow-up` | `direct`, `interactive` (only with history on) |
 | `label` | Enter leaves `/backend ? label ` in the input: type the name |
@@ -430,6 +431,7 @@ is highlighted, and the mode's switches appear on its left. Every further
 ```
  ←          f:direct  h:on  rw  [ash (strata/swift-1.5)] ↕ ● ❯     ↑↓  model (or preset)
  ← ←        f:direct  h:on  [rw]  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  rw → r → j  read-only, jailed
+ in j: ← ←  f:direct  h:on  j  [w:on]  ash (strata/swift-1.5) ↕ ◐ ❯  ↑↓  w:on ⇄ w:off  the jail's web (← ← ←: access)
  ← ← ←      f:direct  [h:on]  rw  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  h:on ⇄ h:off  terminal history
  ← ← ← ←    [f:direct]  h:on  rw  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  direct ⇄ interactive
 ```
@@ -447,7 +449,8 @@ The switches:
 
 | Switch | Values | Effect |
 |---|---|---|
-| `rw` | `rw` → `r` → `j` | read-write, read-only (as the `readOnly` option) or jailed (as the `jail` option: files change only in the project, see [Jailed mode](#jailed-mode-nix-tools-in-a-sandbox)). The indicator follows: `●` read-write, `○` read-only, `◐` jailed. On a backend that cannot enforce the choice (pi; claude-code for `j`) ash answers instead and the prompt names it; only without ash does the switch show `r!` / `j!`, and then queries are refused, never run unrestricted. A `terminalOnly` mode shows `t` here. |
+| `rw` | `rw` → `r` → `j` | read-write, read-only (as the `readOnly` option) or jailed (as the `jail` option: files change only in the project, see [Jailed mode](#jailed-mode-the-agent-in-a-sandbox)). The indicator follows: `●` read-write, `○` read-only, `◐` jailed. Where no jail can be built (no bubblewrap) pi, opencode and ACP agents cannot hold `r`, so ash answers instead and the prompt names it; the switch shows `r!` / `j!` only when no backend here can, and then queries are refused, never run unrestricted. A `terminalOnly` mode shows `t` here. |
+| `w` | `w:on` ⇄ `w:off` | only with `j`, right of it: the jail's web (as the `jail` option's `web`). On: the internet, nothing on your machine. Off: loopback only; nix still downloads through its daemon, and a whole agent still reaches its own API. |
 | `h` | `h:on` ⇄ `h:off` | terminal history (as the `history` option). On: your recent commands and their output reach the agent, a terminal helper. Off: a **folder agent**, a fresh coding agent in the current directory that sees none of your commands. Turning it over starts a new conversation. |
 | `f` | `f:direct` ⇄ `f:interactive` | only with history on (as the `followUp` option): whether the agent comes back after a command from this mode ran in your terminal (see `!command` below). |
 
@@ -463,6 +466,10 @@ Enter prints the mode at a glance above the prompt:
 │ prompt     the backend's own (CLAUDE.md, AGENTS.md, skills)                  │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
+
+With `j` the card adds what the jail reaches: `web`, `api` (a whole agent
+with the web off), and the `writable` and `readable` folders of your
+settings.
 
 Like the model, the switches hold for the rest of the session and nothing is
 saved; set them for good with the mode options `readOnly`, `jail`, `history` and
@@ -568,9 +575,9 @@ refuses the query rather than answering with the previous model.
 
 | Option | Effect |
 |---|---|
-| `readOnly` | No file writes; shell commands run in a bubblewrap read-only sandbox (details below). |
+| `readOnly` | No file writes. ash and claude-code hide their write tools and run shell commands in a bubblewrap read-only sandbox; pi, opencode and ACP agents run whole in the jail with the project read-only (details below). |
 | `terminalOnly` | No tools at all: the answer comes from your terminal history (`<shell_events>`, recent commands with their output) and the conversation. `suggest_command` stays available. |
-| `jail` | Files change only in the project around your directory; shell commands run in a bubblewrap jail where `nix run nixpkgs#<tool>` works ([Jailed mode](#jailed-mode-nix-tools-in-a-sandbox)). `readOnly` and `terminalOnly` win over it. |
+| `jail` | Files change only in the project around your directory: the agent works in a bubblewrap jail built from nothing, where `nix run nixpkgs#<tool>` works ([Jailed mode](#jailed-mode-the-agent-in-a-sandbox)). `true`, or the jail's options (`{ "web": false }`) on top of the `jail` section. `readOnly` and `terminalOnly` win over it. |
 | `systemPrompt` | Extra instructions for this mode. |
 | `systemPromptFile` | Same, from a file (`~` expands), read again on every query so you can edit it between questions. Used when `systemPrompt` is unset. |
 | `systemPromptMode` | `"append"` (default): added to the backend's system prompt. `"replace"`: only your text (plus the read-only/terminal-only rules, if set). |
@@ -592,16 +599,21 @@ them:
 
 | Backend | readOnly | terminalOnly | jail | systemPrompt |
 |---|---|---|---|---|
-| ash | ✓ | ✓ | ✓ | ✓ |
-| claude-code | ✓ | ✓ | — ([wrapper](#other-backends-in-a-jail)) | ✓ |
-| pi | — | — | — | ✓ |
-| opencode | — | — | — | — |
-| ACP agents (vibe) | — | — | — ([wrapper](#other-backends-in-a-jail)) | — |
+| ash | ✓ | ✓ | ✓ its tools | ✓ |
+| claude-code | ✓ | ✓ | ✓ whole | ✓ |
+| pi | ✓ in a jail | — | ✓ whole | ✓ |
+| opencode | ✓ in a jail | — | ✓ whole | — |
+| ACP agents (vibe) | ✓ in a jail | — | ✓ whole | — |
+
+`jail`, and `readOnly` "in a jail", need bubblewrap ([Jailed
+mode](#jailed-mode-the-agent-in-a-sandbox)); without it those backends do
+not declare them.
 
 **Where a backend cannot enforce it, ash answers.** pi, opencode and ACP
 agents run their tools themselves, so agent-sh cannot hold them to
-read-only or terminal-only, and ACP takes no system prompt; claude-code
-cannot be jailed from outside. A query that needs one of those goes to ash,
+terminal-only, and opencode and ACP take no system prompt; they hold
+read-only by running whole in a jail, so only where a jail can be built. A
+query that needs what its backend cannot hold goes to ash,
 which enforces them all: the prompt names it (`ash (strata/swift-1.5) ○ ?`
 while your backend is pi), the switch says why (`→ ash (pi cannot enforce
 terminal-only)`), the mode card's backend row too, and ← ↑↓ steps ash's
@@ -633,6 +645,11 @@ instructions a mode uses.
   passes a guard that rewrites Bash into the sandbox and denies anything else.
   The run loads no user/project settings, plugins or MCP servers, so nothing
   can add a tool behind that list.
+- **pi, opencode, ACP agents**: the whole agent runs in the jail ([A whole
+  agent in the jail](#a-whole-agent-in-the-jail)) with the project read-only,
+  and the jail's `rw` folders too; only its own sessions stay writable. Its
+  write tools fail with "read-only file system", and it is told so. Moving
+  between `rw`, `r` and `j` restarts it there, the conversation kept.
 - On Linux, shell commands run under **bubblewrap** with the host filesystem
   mounted read-only and a private `/tmp`. The Nix package puts `bubblewrap` on
   PATH; for npm installs, install it yourself (`bubblewrap` / `bwrap`) and make
@@ -642,17 +659,22 @@ instructions a mode uses.
   service, edit a config, install a package), it explains and stages one shell
   command at your prompt. Review it and press Enter to run it yourself.
 
-#### Jailed mode: nix tools in a sandbox
+#### Jailed mode: the agent in a sandbox
 
 `jail: true` (or ← ← ↓ ↓ in the prompt, until the switch shows `j` and the
-indicator `◐`) lets ash work freely in one project and nowhere else:
+indicator `◐`) lets the agent work freely in one project and nowhere else.
+The jail is a bubblewrap sandbox built from nothing: only what is listed
+here is in it.
 
 ```
  ~/projects/app   the project (git work tree)   read-write    ← the jail
- /                everything else               read-only
- /tmp                                           private, empty
- network                                        on
- nix daemon                                     reachable: nix run, nix shell
+ /nix /etc /usr   the system                    read-only
+ ~                your home                     empty, but for the agent's own settings (below)
+ /tmp                                           private
+ network          w:on                          the internet; nothing on this machine
+                  w:off                         loopback only
+ nix daemon                                     nix run, nix shell, nix build (also with w:off)
+ /dev/kvm                                       VMs, when your machine has it
 ```
 
 ```
@@ -662,62 +684,173 @@ ash (strata/swift-1.5) ◐ ❯ the tests need jq, fix the failing one
   ✎ write tests/cases.test.ts ✓
 ```
 
+It works on every backend. On ash the jail holds its tools; claude-code,
+pi, opencode and ACP agents such as Vibe run **whole** in it, their own
+process and everything it starts ([below](#a-whole-agent-in-the-jail)).
+
 - **The jail** is the git work tree around your directory, or the directory
   itself outside git: from `~/projects/app/src` the agent may change all of
   `~/projects/app`. A jail of `/` or of your whole home is refused before
   anything is sent: cd into a project first.
-- **Shell commands** (ash's `bash` tool) run under bubblewrap: the system is
-  mounted read-only, the project read-write, `/tmp` is private and the
-  network works. npm and pip caches go to that private `/tmp`.
+- **Not in it:** your home's files (keys, `~/.ssh`, other projects, browser
+  profiles), `/run/user/<uid>` (the session D-Bus, `systemd --user`, the
+  gpg and ssh agents), `/run/secrets` and the host's `/tmp`. Environment
+  variables are dropped but for locale and the like, so tokens in your
+  environment stay out. Readable: `~/.gitconfig`, `~/.config/git` (commits
+  carry your name) and `~/.config/nix`.
+- **Protected, even in the project:** files that run code later, outside
+  the jail, stay read-only: `.git/config`, `.git/hooks`,
+  `.claude/settings*.json`, `.claude/hooks`, `.mcp.json`, `opencode.json`,
+  `.opencode`, `.pi` and `.vibe`. So `git config`, `git remote add` and
+  `git push -u` fail; commits work. One that does not exist yet cannot be
+  held read-only, so it is checked after each turn: what appeared there is
+  moved to `~/.agent-sh/jail/quarantine/<time>/` and a note under the answer
+  says so. A protected symlink (home-manager's, say) that was replaced is put
+  back the same way.
 - **Tools on demand.** Nothing gets installed: when the agent needs a program
   that is missing, it runs it through nix, as the jail's instructions tell it
   to: `nix run nixpkgs#jq -- . data.json`,
-  `nix shell nixpkgs#python3 nixpkgs#ruff -c ruff check .`. nix's own cache
-  (`~/.cache/nix`, `~/.local/share/nix`, `~/.local/state/nix`) stays
-  writable, so nixpkgs is fetched once, not on every command.
-- **File tools** (`write_file`, `edit_file`) run inside agent-sh, so every
-  path they would change is checked: it must lie in the project after
-  following symlinks (a link in the project that points out of it is
-  refused). On a refusal the agent can explain the change, or stage a
-  command at your prompt with `suggest_command`.
+  `nix shell nixpkgs#python3 nixpkgs#ruff -c ruff check .`. Builds happen in
+  your nix daemon and store. nix's cache for jailed runs is the jail's own
+  (`~/.agent-sh/jail/home/.cache/nix`), never yours: nix trusts that cache
+  unchecked. `"nix": false` leaves the daemon out.
+- **VMs.** With `/dev/kvm` (`"kvm"`, on when it exists) the agent can test in
+  VMs: a NixOS test (`nix build .#checks.<system>.<name>`), a whole system
+  (`nixos-rebuild build-vm`) or a microvm.nix guest with user networking.
+  Its instructions carry the recipes. A guest's network is the jail's.
+- **Nothing outside can be switched from inside.** `sudo` cannot work in the
+  jail: for `sudo nixos-rebuild switch`, or any change outside the project,
+  the agent explains it and stages the command at your prompt.
+
+##### The web: `w`
+
+With `j` picked, a `w` switch appears right of it: ← ← lands on it, ↑/↓
+turn the web on and off (← ← ← reaches the access switch). It is on unless
+your settings say otherwise.
+
+- **`w:on`**: the internet, through [pasta](https://passt.top). Nothing on
+  your machine is reachable: no port is forwarded, its loopback is not
+  mapped in, and its own addresses (a VPN's, your LAN's) lead nowhere.
+- **`w:off`**: loopback only. nix still works: the daemon downloads for the
+  jail, from outside. Flake inputs are another matter, since nix fetches
+  those itself: only inputs already in the store work. The agent is told to
+  use `--override-input nixpkgs nixpkgs` (the system's own nixpkgs), and,
+  with the web on, to lock a flake that way for later.
+- A backend that runs whole in the jail still needs its API with `w:off`:
+  agent-sh runs a proxy outside the jail that lets through only that
+  backend's API hosts ([below](#a-whole-agent-in-the-jail)), and the mode
+  card says so (`api`).
+
+A note under the answer names a host the jail refused
+(`[jail: the web is off, so example.com was refused. …]`); telemetry is
+refused without a word.
+
+##### Settings: the `jail` section
+
+```json
+{
+  "jail": { "web": true, "rw": ["~/.cache/cargo"], "ro": ["~/projects/lib"], "egress": ["llm.corp.example"] },
+  "agentModes": {
+    ">": { "jail": true },
+    "%": { "label": "offline", "jail": { "web": false, "kvm": false } }
+  }
+}
+```
+
+| Option | Effect |
+|---|---|
+| `web` | `true` (default): the internet, as above. `false`: loopback only. |
+| `kvm` | `/dev/kvm` in the jail, for VMs (default: when it exists). |
+| `nix` | The nix daemon (default `true`): `nix run`, `nix shell`, `nix build`. |
+| `rw` | More writable folders (`~` expands), e.g. a shared build cache. |
+| `ro` | More readable folders, e.g. a sibling project. |
+| `egress` | With the web off, more hosts a whole agent may reach besides its API: `host` (port 443), `host:port`, `*.example.com`. ash needs none. |
+
+A key's own `"jail": { … }` goes on top of the section: `web`, `kvm` and
+`nix` are replaced, `rw`, `ro` and `egress` added to. In `/backend`, a key
+with access `j` has a `web` field (`on`, `off`, `default`). A folder in `rw`
+or `ro` that does not exist is left out, and the mode card says so.
+
+##### ash in the jail
+
+ash's tools run in one jail per session, kept between calls, so the jail's
+`/tmp` and home last for the session: `bash`, `read_file`, `write_file`,
+`edit_file`, `grep`, `glob` and `ls` all see what the jail shows. A write
+outside the project is refused before it runs, and you see it. ash itself,
+and its calls to your model's API, stay in agent-sh.
+
 - **Hidden in a jail:** `spawn_agent` and `run_workflow` (child agents would
   not inherit the jail), `terminal_keys` and `user_shell` (they type into
-  your live shell), `pwsh`, and extension tools that declare `modifiesFiles`
-  without naming the files they change. Without bubblewrap the `bash` tool is
-  hidden too.
-- **Not covered:** an extension or MCP tool that changes files without
-  declaring `modifiesFiles`, and a command the agent stages at your prompt:
-  that one runs in your own shell when you press Enter, so read it first.
+  your live shell), `pwsh`, and extension tools that change files without
+  naming which.
+- **Not covered:** an extension or MCP tool of ash's runs in agent-sh's
+  process, outside the jail. One that declares `modifiesFiles` with its
+  paths is checked against the project; one that changes files without
+  declaring it is not.
 
-##### Other backends in a jail
+##### A whole agent in the jail
 
-claude-code and ACP agents run their own tools, so agent-sh cannot jail them
-from the outside: a `j` query answers on ash instead. Or the whole agent can run
-inside a jail wrapper (for example one built with
-[jail.nix](https://git.sr.ht/~alexdavid/jail.nix)); keep agent-sh's access at
-`rw`, since the wrapper is the boundary.
+claude-code, pi, opencode and ACP agents run their own tools, so the jail
+holds their whole process: everything they run (commands, MCP servers,
+hooks) is in it too. Their home holds only their own settings and sessions:
 
-- **claude-code**: point the bridge at the wrapper, by absolute path:
+| Backend | What runs in the jail | Its own files there |
+|---|---|---|
+| claude-code | each query's `claude` process | `~/.claude` shared (sessions, credentials, history). Read-only: `settings*.json`, `CLAUDE.md`, plugins, skills, agents, commands, output styles, and the scripts your hooks and status line run. `~/.claude.json` is a fresh copy at each start (its writes do not come back); shell snapshots, jobs and its session registry are the jail's own. |
+| pi | `pi --mode rpc` (the bridge's own pi), for the session | `~/.pi/agent` shared. Read-only: `settings.json`, `trust.json`, `models.json`, `AGENTS.md`, `SYSTEM.md`, keybindings, extensions, skills, prompts, themes. |
+| opencode | `opencode serve`, for the session | its data and state shared, the programs in its `bin` read-only; its config read-only; its cache the jail's own. |
+| Vibe (ACP) | `vibe-acp`, for the session | `~/.vibe` shared. Read-only: `config.toml`, `trusted_folders.toml`, `.env`, `instructions.md`, agents, prompts, tools, skills. |
+| other ACP agents | their `command` | an empty home: give them their config with `jail.rw` or `jail.ro`, and their key in `env`. |
 
-  ```json
-  { "claude-code": { "executable": "/run/current-system/sw/bin/jailed-claude" } }
-  ```
+- **Its environment**: locale and terminal variables, every `*_API_KEY`
+  and `*_BASE_URL`, and the backend's own (`ANTHROPIC_*` and `CLAUDE_*`,
+  `MISTRAL_*` and `VIBE_*`, `PI_*`, `OPENCODE_*`); not `SSH_AUTH_SOCK`,
+  `GITHUB_TOKEN` and the like.
+- **With `w:off`**, it reaches its API through agent-sh's proxy, which lets
+  through only: Anthropic's hosts for claude-code (Bedrock or Vertex when
+  claude-code is set up for them), Mistral's for Vibe, the common providers'
+  for pi and opencode (and, for pi, the https endpoints in its
+  `models.json`), any https `*_BASE_URL` you set, and your `egress` hosts.
+- **Switching `j`, `r` or `w` restarts it** in the new jail, or outside it
+  (`(pi: starting in a jail)`), and the conversation goes along: claude-code
+  resumes its session, pi takes its session file along, opencode keeps its
+  session on disk, an ACP agent loads its session again when it can. The
+  agent is told about its jail at the start of the next prompt.
+- **No permission prompts**: in the jail claude-code runs with its own
+  permission checks off, as the jail is the boundary.
+- **Not reachable**: a model server on your machine (Ollama or llama.cpp on
+  `127.0.0.1`), with the web on or off: the jail has its own loopback. ash
+  is not affected, since it asks its API from outside.
 
-  The wrapper decides what Claude Code reaches, typically the directory it
-  starts in, `~/.claude` and nix. A wrapper that clears the environment also
-  drops `ANTHROPIC_API_KEY`, so log in through `~/.claude`. Avoid `r` on top
-  of it: read-only runs rewrite Bash into agent-sh's own bubblewrap sandbox,
-  which would then have to start inside the jail.
-- **ACP agents**: the `command` can be the wrapper, as long as the wrapper
-  runs the agent's ACP server (`vibe-acp`), not its interactive program:
+`r` on pi, opencode and ACP agents is the same jail with the project
+read-only (and the `rw` folders too); claude-code keeps its own read-only
+mode (above).
 
-  ```json
-  { "acp": { "agents": { "vibe": { "command": ["/run/current-system/sw/bin/jailed-vibe-acp"] } } } }
-  ```
+##### What stays outside the jail
 
-  The wrapper needs the agent's config directory (`~/.vibe`) and its API key.
-- **pi** runs inside agent-sh's own process (an SDK, not a separate
-  program), so there is nothing to wrap: pi cannot be jailed.
+- **What you run**: a command the agent stages at your prompt, and
+  `!command` from the agent prompt (and the follow-up that comes after it),
+  run in your own shell when you press Enter. Read them first.
+- **The display**: agent-sh draws every answer, outside.
+- **ash** and its API calls, and ash's extension tools (above).
+- With `w:off`: what the nix daemon downloads for the jail, and a whole
+  agent's API calls through the proxy.
+
+##### Nix first, other systems
+
+The jail is built for Linux with Nix, and NixOS most of all; elsewhere it
+holds less:
+
+- **Linux without Nix**: the jail works, but without the nix daemon there is
+  no `nix run`: the agent has what the system has installed (read-only), and
+  `nix` options do nothing.
+- **Without pasta** (the `passt` package): `w:on` shares your machine's
+  network, so its services (`localhost`, your LAN, X11's abstract socket)
+  are reachable from the jail. The mode card says so. Install `passt`.
+- **Without bubblewrap**, or where unprivileged user namespaces are off
+  (macOS, some hardened distributions): there is no jail. A `j` query is
+  refused (the picker marks the switch `!`), and `r` on pi, opencode or an
+  ACP agent goes to ash, whose read-only mode then hides its shell tools.
 
 #### Aliases: more keys for one mode
 

@@ -54,6 +54,12 @@ opencode treats the `directory` query param as a project ID and routes its event
 
 To re-anchor the agent to your current cwd, run `/reset` — it tears down the conversation and creates a fresh session in your present directory.
 
+## In a jail
+
+For `j` (and `r`), the bridge starts opencode's server (`opencode serve`) in agent-sh's jail around the session's project instead of in-process, and talks to it through a socket the jail hands out; everything opencode runs is in the jail too. Flipping `j`, `r` or `w` restarts the server; the session goes on (opencode keeps it on disk). Its data stays shared; its config and the programs in `~/.local/share/opencode/bin` are read-only, and its cache is the jail's own. With the web off it reaches its providers, `models.dev` and npm through agent-sh's proxy. `r` is the same jail with the project read-only. `opencode` must be on PATH for this. See [A whole agent in the jail](../../../docs/usage.md#a-whole-agent-in-the-jail).
+
+Terminal-only and mode system prompts are not enforced on opencode, so those queries go to ash.
+
 ## Permission prompts
 
 opencode supports a `permission.edit = "ask"` config in `opencode.json` that gates write/edit tools behind an approval. The bridge has no UI primitive for showing that prompt, so it **auto-approves each request once** — without this, write/edit tool calls hang forever waiting for a reply that never comes. This matches claude-code-bridge's `permissionMode: "acceptEdits"` behavior. If you want to actually gate edits, set `permission.edit` to `"allow"` (skip the prompt entirely) or run opencode standalone for the interactive flow.

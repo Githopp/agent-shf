@@ -78,6 +78,7 @@ Inside the shell:
 The ← picker, in an agent mode with the cursor at the start of the input:
   ←         f:direct  h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
   ← ←       f:direct  h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j   read-only, jailed
+            in j, w comes first:  h:on  j  [w:on]  ash … ◐ ❯   ↑↓  the jail's web on ⇄ off
   ← ← ←     f:direct  [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
   ← ← ← ←   [f:direct]  h:on  rw  ash (strata/swift) ↕ ● ❯   ↑↓  direct ⇄ interactive
   type  with the model highlighted: search the models (deeps → every deepseek)

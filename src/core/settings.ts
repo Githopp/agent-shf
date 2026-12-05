@@ -50,7 +50,8 @@ export interface JailSettings {
   kvm?: boolean;
   /** The nix daemon (default true): `nix run`, `nix shell`, `nix build`. */
   nix?: boolean;
-  /** More writable folders (`~` expands), e.g. a shared build cache. */
+  /** More writable folders (`~` expands), e.g. a shared build cache;
+   *  read-only in a read-only (r) jail. */
   rw?: string[];
   /** More readable folders, e.g. a sibling project. */
   ro?: string[];

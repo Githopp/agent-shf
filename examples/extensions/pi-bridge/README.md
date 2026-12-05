@@ -62,6 +62,17 @@ Submits while pi is still streaming queue via `session.followUp()`; `/reset` map
 
 agent-sh's per-query context producers (e.g. `<shell_events>` from `shell-context`) are inlined into pi's prompt before each query, so pi sees the user's recent shell activity even though it doesn't subscribe to agent-sh's shell bus directly.
 
+## In a jail
+
+pi runs inside agent-sh's process, so for `j` (and `r`) the bridge starts it as a process of its own in agent-sh's jail instead: `pi --mode rpc`, from the same pi package. The conversation goes along: into the jail as a session file in a private folder, and back in-process when you leave `j`. In the jail:
+
+- `~/.pi/agent` is shared, but `settings.json`, `trust.json`, `models.json`, `AGENTS.md`, `SYSTEM.md`, keybindings, extensions, skills, prompts and themes are read-only.
+- With the web off, pi reaches its providers through agent-sh's proxy: the common providers' hosts and the https endpoints in its `models.json`. A model server on your machine (`http://127.0.0.1:…`) is not reachable from the jail.
+- `r` is the same jail with the project read-only.
+- `/model`, `/thinking`, `/compact`, `/context`, follow-ups and Esc's going back work as in-process; `suggest_command` and the mode's system prompt come from `rpc-extension.js`, which the bridge hands to pi. A dialog an extension of yours opens is answered "cancelled", since nobody can see it.
+
+See [A whole agent in the jail](../../../docs/usage.md#a-whole-agent-in-the-jail). Terminal-only is not enforced on pi (its tools decide what runs), so those queries go to ash.
+
 ## What this bridge is
 
-A pure protocol translator between pi's event stream and agent-sh's bus events. Pi's built-in tools (command execution, file ops, etc.) are used exactly as pi ships them. The bridge adds no tools of its own.
+A protocol translator between pi's events and agent-sh's bus events. Pi's built-in tools (command execution, file ops, etc.) are used exactly as pi ships them. The bridge adds `suggest_command`, which stages a command at your prompt.

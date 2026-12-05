@@ -45,6 +45,8 @@ With the cursor at the start of the input: open the picker on the model
 its left, which Up/Down flips for the rest of the session:
 \fBrw\fR/\fBr\fR/\fBj\fR (read-write, read-only, jailed), \fBh:on\fR/\fBh:off\fR (terminal history; off makes a
 folder agent) and, with history on, \fBf:direct\fR/\fBf:interactive\fR (follow-up).
+With \fBj\fR, a \fBw:on\fR/\fBw:off\fR switch (the jail's web) sits right of it and
+is reached first.
 Right moves back; past the model it returns to the input.
 With the model highlighted, typing searches the models: the ones whose name
 or provider contain the text are listed under the prompt, the first is
@@ -129,7 +131,7 @@ folders or run commands, and can only stage a command at your prompt.
 .PP
 \fB/backend\fR sets the keys up from the agent prompt: a menu of your backend
 and every key, then a key's fields (\fBbackend\fR, \fBmodel\fR, \fBaccess\fR
-rw/r/j/t, \fBhistory\fR, \fBfollow-up\fR, \fBlabel\fR, \fBremove\fR), then a field's
+rw/r/j/t, \fBweb\fR for a jailed key, \fBhistory\fR, \fBfollow-up\fR, \fBlabel\fR, \fBremove\fR), then a field's
 values. Each level can be typed: \fB/backend ? backend claude-code\fR,
 \fB/backend @ access r\fR. A change is saved to \fBagentModes\fR and the keys are
 registered again at once. \fB/backend\fR \fIname\fR or \fB/backend default\fR \fIname\fR
@@ -138,9 +140,11 @@ switches your backend, the one keys without their own ask.
 The options of a mode:
 .TP
 .B readOnly
-No file writes. Shell commands run inside a bubblewrap read-only sandbox
-(none at all without bubblewrap). Commands that would change something are
-staged at your prompt for you to review and run.
+No file writes. On ash and claude-code, shell commands run inside a
+bubblewrap read-only sandbox (none at all without bubblewrap); pi, opencode
+and ACP agents run whole in the jail (below) with the project read-only.
+Commands that would change something are staged at your prompt for you to
+review and run.
 .TP
 .B terminalOnly
 No tools at all: the answer comes from your terminal history and the conversation.
@@ -148,13 +152,21 @@ A command can still be staged at your prompt.
 .TP
 .B jail
 The agent changes files only in the project around your directory (its git
-work tree, else the directory itself). Shell commands run under bubblewrap
-with the system read-only, the project writable, a private \fB/tmp\fR and the
-network on; the nix daemon stays reachable, so
-\fBnix run nixpkgs#\fIpackage\fR gives the agent any tool without installing
-it. File tools are refused outside the project, and a jail of \fB/\fR or of
-your whole home is refused. \fBreadOnly\fR wins over it. Enforced by ash; run
-claude-code or an ACP agent through a jail wrapper instead (see the usage guide).
+work tree, else the directory itself). It works in a bubblewrap jail built
+from nothing: the system read-only, the project writable, an empty home, a
+private \fB/tmp\fR, and the nix daemon, so \fBnix run nixpkgs#\fIpackage\fR gives
+it any tool without installing it, also with the web off. On ash the jail
+holds its tools; claude-code, pi, opencode and ACP agents run whole in it,
+keeping their own settings read-only and their sessions shared. Files that
+run code later (\fB.git/config\fR, \fB.git/hooks\fR, agent settings) stay
+read-only; one that appears is moved to \fB~/.agent-sh/jail/quarantine\fR.
+A jail of \fB/\fR or of your whole home is refused. \fBtrue\fR, or options on top
+of the \fBjail\fR setting: \fBweb\fR (default true: the internet through pasta,
+nothing on this machine; false: loopback only, a whole agent still reaching
+its API through a proxy), \fBkvm\fR, \fBnix\fR, \fBrw\fR, \fBro\fR and \fBegress\fR
+(more hosts a whole agent may reach with the web off). Commands you run
+(staged ones, \fB!\fIcommand\fR) stay outside. \fBreadOnly\fR and \fBterminalOnly\fR
+win over it. Needs bubblewrap: Linux, and with Nix most of all.
 .TP
 .BR systemPrompt ", " systemPromptFile
 Extra instructions for this mode. A file is read again on every query.
@@ -177,8 +189,9 @@ on, the mode opens again when it finishes and asks the agent to explain the
 result and suggest the next command.
 .PP
 A mode with \fBreadOnly\fR, \fBterminalOnly\fR, \fBjail\fR or a system prompt only
-runs on a backend that enforces it (ash enforces all four, claude-code all but
-\fBjail\fR, pi system prompts only, opencode and ACP agents none).
+runs on a backend that enforces it (ash and claude-code enforce all four; pi
+\fBreadOnly\fR, \fBjail\fR and system prompts; opencode and ACP agents
+\fBreadOnly\fR and \fBjail\fR, both only where a jail can be built).
 On any other backend ash answers the query instead; the prompt names ash and
 says why. Only without ash is the query refused, never run unrestricted.
 .PP
@@ -219,6 +232,11 @@ API keys stored by \fBagent-sh auth login\fR.
 .TP
 .I ~/.agent-sh/AGENTS.md
 Your instructions for the agent.
+.TP
+.I ~/.agent-sh/jail/
+The jail's own: nix's cache for jailed runs (\fIhome/.cache/nix\fR), a whole
+agent's private copies (\fIharness/\fR), and what was moved from protected
+paths (\fIquarantine/\fR).
 .SH ENVIRONMENT
 .TP
 .B AGENT_SH

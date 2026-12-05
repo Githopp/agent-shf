@@ -71,15 +71,17 @@ Press Enter on the staged command and the agent looks at that result too. With `
 
 ### 6. Let it work, inside a jail
 
-Switch access to `j` (← ← ↓ ↓, indicator `◐`) and the agent may change files in this project only. Its shell commands run in a sandbox: the rest of the system is read-only, `/tmp` is private, the network works, and nix is there, so a missing tool is one `nix run nixpkgs#…` away, without installing anything. A write outside the project is blocked, and you see it:
+Switch access to `j` (← ← ↓ ↓, indicator `◐`) and the agent may change files in this project only. It works in a sandbox built from nothing: the system is read-only, your home's files are not there, `/tmp` is private, and nix is there, so a missing tool is one `nix run nixpkgs#…` away, without installing anything. A write outside the project is blocked, and you see it:
 
 ![in a jail: nix run nixpkgs#jq works, writing ~/.npmrc is blocked, the project's .npmrc is written](assets/tour/jail.svg)
 
-Linux with bubblewrap; see [Jailed mode](docs/usage.md#jailed-mode-nix-tools-in-a-sandbox).
+With `j` picked, a `w` switch appears right of it: `w:on` reaches the internet (nothing on your machine), `w:off` only loopback, and nix still works. The jail holds every backend: on ash it holds the tools, while claude-code, pi, opencode and Vibe run whole inside it, their own settings read-only. What you run yourself (a staged command, `!command`) stays outside.
+
+Linux with bubblewrap, at its best with Nix; see [Jailed mode](docs/usage.md#jailed-mode-the-agent-in-a-sandbox).
 
 ### 7. Bring another agent
 
-`/backend claude-code` (or `pi`, `opencode`, `vibe`) swaps the agent behind `>`; the prompt, the keys and the shell context stay the same. Where a backend cannot enforce what a key asks for (read-only or terminal-only on pi, opencode or vibe; a jail on claude-code), ash answers that query instead and the prompt names it; it is never run unrestricted. See [Bring your own agent](#bring-your-own-agent).
+`/backend claude-code` (or `pi`, `opencode`, `vibe`) swaps the agent behind `>`; the prompt, the keys and the shell context stay the same, and so do `r` and `j`: pi, opencode and vibe hold them by running whole in the jail. Where a backend cannot enforce what a key asks for (terminal-only on pi, opencode or vibe; `r` or `j` where no jail can be built), ash answers that query instead and the prompt names it; it is never run unrestricted. See [Bring your own agent](#bring-your-own-agent).
 
 ### 8. More keys, each in its own colour
 
@@ -121,6 +123,7 @@ Every level can be typed too: `/backend ? backend claude-code`, `/backend @ mode
 The ← picker, in an agent mode with the cursor at the start of the input:
   ←         f:direct  h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
   ← ←       f:direct  h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j   read-only, jailed
+            in j, w comes first:  h:on  j  [w:on]  ash … ◐ ❯   ↑↓  the jail's web on ⇄ off
   ← ← ←     f:direct  [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
   ← ← ← ←   [f:direct]  h:on  rw  ash (strata/swift) ↕ ● ❯   ↑↓  direct ⇄ interactive
   →  back to the right (past the model: back to typing)
@@ -132,6 +135,40 @@ The ← picker, in an agent mode with the cursor at the start of the input:
 Add more activation characters with `/backend` or in `settings.json` (`agentModes`): a mode with `readOnly: true` that cannot modify files and stages proposed commands at your prompt instead, one with `terminalOnly: true` that answers from your terminal history alone (the built-in `?` is one), or one with its own system prompt. Each key has its own colour, and its whole turn wears it (step 8). A character can also be an alias of another mode (`"#": ">"`) or be pinned to a backend (`"-"` for claude-code). In any agent prompt, ← highlights the model it answers on and ↑/↓ switch it. List backend/model combinations in `agentPresets` (say claude-code opus, a local qwen, pi deepseek) and ↑/↓ picks which one answers. See [Agent modes and presets](docs/usage.md#agent-modes-and-presets).
 
 **The agent behind `>` is swappable — the terminal stays the same.** Out of the box it's **`ash`**, agent-sh's own lightweight agent: it works with any OpenAI-compatible API and shares its tool surface with every extension you install. Already invested in another coding agent? The same `>` and the same shell-context wiring can host **pi**, **claude-code**, or **opencode** instead through in-the-box bridges — bring your own backend, keep the workflow. The Quick Start below walks through both.
+
+### Agent configuration, by example
+
+A key is how a query runs: who answers (backend and model), what it may do (access: `rw`, `r`, `j`, `t`) and what it sees (your terminal history, or none). This `~/.agent-sh/settings.json` sets up five keys besides the built-in `?`:
+
+```json
+{
+  "defaultBackend": "ash",
+  "agentPresets": [
+    { "label": "claude opus", "backend": "claude-code", "model": "opus" },
+    { "label": "pi deepseek", "backend": "pi", "model": "deepseek-chat" }
+  ],
+  "jail": { "rw": ["~/.cargo/registry"] },
+  "agentModes": {
+    ">": { "jail": true },
+    "-": { "label": "claude", "backend": "claude-code", "model": "opus", "jail": { "web": false } },
+    "#": { "label": "look", "backend": "pi", "readOnly": true },
+    "=": { "label": "review", "history": false, "readOnly": true,
+           "systemPrompt": "Review the uncommitted changes (git diff) for bugs: file, line, why." },
+    "+": { "label": "vm", "jail": { "web": false, "kvm": true } }
+  }
+}
+```
+
+| Key | What it is | How it works |
+|---|---|---|
+| `>` | the agent, always jailed (`◐`) | It answers on your backend (`defaultBackend`, or your last `/backend`); ↑/↓ on the model picks one of the presets instead. It changes files only in the git work tree around your directory, plus the `rw` folder of the `jail` section, which every jailed key gets. The web is on: the internet, nothing on your machine. |
+| `-` | Claude Code, offline | Pinned to claude-code with opus, whatever your backend is; after a `-` query, `>` goes back to yours. Claude Code's whole process runs in the jail with the web off: it reaches Anthropic's API through agent-sh's proxy and nothing else (a note under the answer names what was refused), and its `~/.claude` settings, hooks and plugins are read-only in there. |
+| `#` | pi, looking around | pi runs in a jail with the project read-only. When a fix needs a write, it stages the command at your prompt for you to read and run. Where no jail can be built (no bubblewrap), ash answers `#` instead. |
+| `=` | a reviewer that sees only the folder | History off makes a *folder agent*: none of your commands reach it, it starts like a coding agent freshly opened in the directory, read-only, and its own instructions go on top of the backend's. |
+| `+` | VM tests | Jailed with the web off and `/dev/kvm`: `nix build .#checks.<system>.<name>` and `nixos-rebuild build-vm` work, since the nix daemon downloads what is missing from outside; the guests have no network. |
+| `?` | built in | Explains what your terminal shows, from its text alone. |
+
+The same keys can be set up without editing the file: `/backend - backend claude-code`, `/backend - access j`, `/backend - web off`, `/backend # access r`. In any key, ← ← and ↑/↓ change the access for the session, and Enter in the picker prints the key's card: backend, model, access, what the jail reaches, and the instructions the agent gets. More options in [Agent modes and presets](docs/usage.md#agent-modes-and-presets) and [Jailed mode](docs/usage.md#jailed-mode-the-agent-in-a-sandbox).
 
 ## Quick Start
 
@@ -228,7 +265,7 @@ If you already use pi, claude-code, or opencode, agent-sh can host it as the bac
 
 The built-in agent (`ash`) is the default, but agent-sh can host a different coding agent as its backend — same terminal, same `>` entry point, same shell-context wiring. Three bridges ship in the box:
 
-- **[pi-bridge](examples/extensions/pi-bridge/)** — runs [pi](https://github.com/badlogic/pi-mono) (`@mariozechner/pi-coding-agent`) in-process. Pi brings its own models, tools, and `~/.pi/agent/settings.json`.
+- **[pi-bridge](examples/extensions/pi-bridge/)** — runs [pi](https://github.com/badlogic/pi-mono) (`@earendil-works/pi-coding-agent`) in-process, and as a process of its own in the jail. Pi brings its own models, tools, and `~/.pi/agent/settings.json`.
 
   ```bash
   agent-sh install pi-bridge

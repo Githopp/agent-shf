@@ -286,6 +286,25 @@ export default function activate({ bus }: ExtensionContext): void {
 }
 ```
 
+### Capabilities and the jail
+
+A mode's restrictions reach a backend only if it declares that it enforces them; a query needing one it does not declare goes to ash instead, never runs unrestricted:
+
+```typescript
+bus.emit("agent:register-backend", {
+  name: "my-agent",
+  capabilities: { readOnly: false, terminalOnly: false, systemPrompt: true, get jail() { return jailAvailable(); } },
+  kill: () => {},
+});
+```
+
+A getter is read each time a query is routed, so `jail` can say whether the host can build one here (`call("sandbox:jail-status")` → `{ available, web }`). A backend that runs its own tools holds a jail by starting its whole process in one:
+
+- `call("sandbox:jail-spawn", { argv, cwd, env, extraEnv?, harness?, jail, readOnlyProject?, own?, support?, ingressPort? })` returns `{ file, args, env, check(), done(), ingress? }` (or `{ error }`): spawn `file` with `args` and `env`. `harness` names the backend's own files to keep (`claude-code`, `pi`, `opencode`, `vibe`; another name gets an empty home), `own` adds writable folders of its own, `ingressPort` hands out a socket to a server inside (`ingress()` → `{ url, close }`). `check().note` after a turn and `done().note` when the process ends say what the jail moved or refused.
+- `call("sandbox:jail-instructions", { cwd, jail, readOnlyProject?, harness?, shell?, suggest? })` returns `{ text, web }`: what to tell the agent about its jail.
+
+A jail is fixed when the process starts: a submit with other jail options (or none) means a restart. See the claude-code, ACP, opencode and pi bridges.
+
 ### Event protocol
 
 A backend listens for input events and emits output events. The TUI and all extensions only see bus events — they don't know or care which backend is active.
@@ -294,7 +313,7 @@ A backend listens for input events and emits output events. The TUI and all exte
 
 | Event | Payload | Description |
 |---|---|---|
-| `agent:submit` | `{ query, images?, readOnly? }` | User submitted a query. `readOnly` restricts the run to non-mutating tools and, where available, an OS read-only shell sandbox |
+| `agent:submit` | `{ query, images?, readOnly?, terminalOnly?, jail?, systemPrompt? }` | User submitted a query. `readOnly` restricts the run to non-mutating tools and, where available, an OS read-only shell sandbox; `jail` asks for a jailed run (`true` or the jail's options), and with `readOnly` gives the options of the jail a backend may hold read-only with. A backend only receives what its `capabilities` declare (below) |
 | `agent:steer` | `{ text, images?, id? }` | Message for the turn already running — injected before its next set of tool calls. Falls back to `agent:submit` when idle. Re-sending a pending `id` edits that message in place. Backends that can't inject mid-turn may treat it as a queued query |
 | `agent:steer-cancel` | `{ id? }` | Drop the pending steering message with this `id`, or the most recent one when `id` is omitted |
 | `agent:cancel-request` | `{ silent? }` | User requested cancellation |

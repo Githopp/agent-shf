@@ -46,7 +46,7 @@ All `claude-code` keys are optional:
 
 - `model`: the model to start with (default: Claude Code's own default). `/model <id>` switches for the session; aliases (`opus`, `sonnet`, `haiku`) and full model ids both work.
 - `models`: what `/model` completes (default: `opus`, `sonnet`, `haiku`).
-- `executable`: the Claude Code CLI to run. Default: the SDK's bundled CLI when installed, else `claude` on PATH. It can be a jail wrapper such as `jailed-claude`, by absolute path: see [Other backends in a jail](../../../docs/usage.md#other-backends-in-a-jail).
+- `executable`: the Claude Code CLI to run. Default: the SDK's bundled CLI when installed, else `claude` on PATH.
 
 Authentication is Claude Code's own: `claude login`, or `ANTHROPIC_API_KEY` in the environment.
 
@@ -68,6 +68,7 @@ The bridge enforces every agent-mode restriction (see [Agent modes and presets](
 - **readOnly**: only `Read`, `Glob`, `Grep` and `Bash` exist. A `PreToolUse` guard sees every tool call: it rewrites Bash to run inside agent-sh's bubblewrap read-only sandbox (no bubblewrap → no Bash) and denies anything else.
 - **terminalOnly**: no built-in tools; Claude answers from `<shell_events>` and the conversation.
 - **systemPrompt**: appended to Claude Code's system prompt, or replacing it (`systemPromptMode: "replace"`).
+- **jail**: each query's Claude Code process starts in agent-sh's jail around the project, so its tools, hooks and MCP servers run there too. `~/.claude` is shared (sessions, credentials, history), but its settings, `CLAUDE.md`, plugins, skills and the scripts your hooks and status line run are read-only, and `~/.claude.json` is a fresh copy at each start whose writes do not come back. In the jail Claude Code asks no permission (the jail is the boundary); with the web off it reaches only Anthropic's API, through agent-sh's proxy, and `WebSearch`/`WebFetch` are off. See [A whole agent in the jail](../../../docs/usage.md#a-whole-agent-in-the-jail).
 
 Restricted runs load no user/project settings, plugins or MCP servers (`settingSources: []`, `strictMcpConfig`), so nothing can hand the model a tool outside that list. In every run Claude has `suggest_command` (an in-process MCP tool) to stage a command at your shell prompt.
 
