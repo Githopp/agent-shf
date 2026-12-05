@@ -376,3 +376,23 @@ test("j: pi restarts as a process of its own in the jail and back, the conversat
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a tool's output shown as it comes: pi sends all of it each time, only the new part is added", async () => {
+  const { bus } = await loadBridge();
+  const chunks = collect<{ chunk: string }>(bus, "agent:tool-output-chunk");
+  const update = (text: string, toolCallId = "c1") =>
+    stubModule.__emit({ type: "tool_execution_update", toolCallId, toolName: "bash", partialResult: { content: [{ type: "text", text }] } });
+  stubModule.__emit({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "x" } });
+  update("one\n");
+  update("one\ntwo\n");
+  update("one\ntwo\n");
+  update("two\nthree\n"); // cut to its tail
+  stubModule.__emit({ type: "tool_execution_end", toolCallId: "c1", toolName: "bash", result: { content: [] }, isError: false });
+  stubModule.__emit({ type: "tool_execution_start", toolCallId: "c2", toolName: "bash", args: { command: "y" } });
+  update("one\n", "c2");
+  assert.deepEqual(chunks.map((c) => c.chunk), ["one\n", "two\n", "three\n", "one\n"]);
+
+  const { newOutput } = await import(BRIDGE_URL) as { newOutput(seen: string, next: string): string };
+  assert.equal(newOutput("abc", "xyz"), "xyz", "nothing in common: all of it");
+  assert.equal(newOutput("", "a"), "a");
+});

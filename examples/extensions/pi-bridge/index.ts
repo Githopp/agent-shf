@@ -41,6 +41,25 @@ import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { diffLines } from "diff";
 
+/**
+ * What is new in a tool's output `next` (all of it so far) after `seen`
+ * (shown before). When the output was cut to its tail, the new window
+ * starts inside `seen`: only the part past it is new.
+ */
+export function newOutput(seen: string, next: string): string {
+  if (next.startsWith(seen)) return next.slice(seen.length);
+  // Where in `seen` the window starts: at its first line, the longest
+  // overlap that fits (a few hundred tries at most).
+  const nl = next.indexOf("\n");
+  const probe = next.slice(0, Math.min(nl < 0 ? next.length : nl + 1, 120));
+  let tries = 0;
+  for (let at = probe ? seen.indexOf(probe, 1) : -1; at > 0 && tries < 300; at = seen.indexOf(probe, at + 1), tries++) {
+    const rest = seen.slice(at);
+    if (next.startsWith(rest)) return next.slice(rest.length);
+  }
+  return next;
+}
+
 /** The jail a query asks for: its options, and whether the project is
  *  read-only in it (r). */
 export interface JailWant {
@@ -317,6 +336,8 @@ export default function activate(ctx: ExtensionContext): void {
 
   // Pi's tool_execution_end omits `args` — cache from start so the end handler can use the path.
   const pendingArgs = new Map<string, any>();
+  /** The output each running tool has shown so far. */
+  const shownOutput = new Map<string, string>();
   // Snapshot disk content before pi writes; diffed against args.content at end.
   const pendingWriteSnapshot = new Map<string, { oldContent: string; isNewFile: boolean }>();
 
@@ -410,16 +431,16 @@ export default function activate(ctx: ExtensionContext): void {
       }
 
       case "tool_execution_update": {
-        const pr = (event as any).partialResult as
+        // pi's bash sends all its output so far each time: only what is new
+        // is shown.
+        const ev = event as any;
+        const pr = ev.partialResult as
           | { content?: Array<{ type: string; text?: string }> }
           | undefined;
-        if (pr?.content) {
-          for (const c of pr.content) {
-            if (c.type === "text" && c.text) {
-              bus.emit("agent:tool-output-chunk", { chunk: c.text });
-            }
-          }
-        }
+        const text = (pr?.content ?? []).filter((c) => c.type === "text" && c.text).map((c) => c.text).join("");
+        const chunk = newOutput(shownOutput.get(ev.toolCallId) ?? "", text);
+        if (ev.toolCallId) shownOutput.set(ev.toolCallId, text);
+        if (chunk) bus.emit("agent:tool-output-chunk", { chunk });
         break;
       }
 
@@ -427,6 +448,7 @@ export default function activate(ctx: ExtensionContext): void {
         const ev = event as any;
         const args = ev.toolCallId ? pendingArgs.get(ev.toolCallId) : undefined;
         if (ev.toolCallId) pendingArgs.delete(ev.toolCallId);
+        shownOutput.delete(ev.toolCallId);
         let resultDisplay: { body?: { kind: "diff"; diff: unknown; filePath: string } } | undefined;
         if (ev.toolName === "edit" && typeof args?.path === "string") {
           const rawDiff = ev.result?.details?.diff;
