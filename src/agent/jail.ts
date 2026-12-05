@@ -673,15 +673,32 @@ export function jailInstructionsText(profile: JailProfile, opts: { shell?: strin
       "A program you need is not installed? Use it through nix without installing anything: " +
         "`nix run nixpkgs#<package> -- <args>`, or `nix shell nixpkgs#<package> -c <command>`. " +
         "`nix build` works too. nix builds in the user's daemon and store" +
-        (network === "off" ? ", which downloads for you even without network." : "."),
+        (network === "off" ? ", which downloads packages for you even without network." : "."),
     );
+    if (network === "off") {
+      lines.push(
+        "Flake inputs are another matter: nix fetches those itself, so without network only inputs already in the " +
+          "store work (a flake.lock from a run with network). For nixpkgs add `--override-input nixpkgs nixpkgs`: " +
+          "that is the system's own nixpkgs, in the store.",
+      );
+    } else {
+      lines.push(
+        "To build flakes later without network, lock them now: `nix flake lock --override-input nixpkgs nixpkgs` " +
+          "pins nixpkgs to the system's own, and the other inputs are fetched into the store.",
+      );
+    }
   }
   if (nix && profile.kvm && fs.existsSync("/dev/kvm")) {
     lines.push(
-      "You can test in VMs (/dev/kvm is here): a NixOS test with `nix build .#checks.<system>.<name>` " +
-        "(it runs in the daemon); a whole system with `nixos-rebuild build-vm --flake <dir>#<host>` " +
-        "then `./result/bin/run-<host>-vm` (QEMU, the host store over 9p, user networking; add " +
-        "`-display none` via QEMU_OPTS or `-nographic` to keep it off the screen); microvm.nix guests with a `user` network interface.",
+      "You can test in VMs (/dev/kvm is here; a guest's network is the jail's: " +
+        (network === "off" ? "none" : "the internet") + "):\n" +
+        "- A NixOS test: `nix build .#checks.<system>.<name> -L` (it runs in the daemon's build sandbox).\n" +
+        "- A whole system: `nixos-rebuild build-vm --flake .#<host>`, then `NIX_DISK_IMAGE=/tmp/<host>.qcow2 ./result/bin/run-<host>-vm` " +
+        "(the disk image stays out of the project). With `virtualisation.vmVariant.virtualisation.graphics = false` it uses the " +
+        "terminal as its console; wrap it in `timeout` and power the guest off from inside (a systemd service that runs " +
+        "`systemctl poweroff` after printing what you need to /dev/ttyS0).\n" +
+        "- microvm.nix: `nix run .#nixosConfigurations.<name>.config.microvm.declaredRunner`, with " +
+        "`microvm.interfaces = [ { type = \"user\"; … } ]` (tap and bridge networks need root, which the jail does not have).",
     );
   }
   lines.push(

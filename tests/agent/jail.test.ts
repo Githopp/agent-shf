@@ -122,10 +122,10 @@ test("the jail argv: an empty root, home a tmpfs, the project bound after it, pr
 // ── A real jail ──
 
 /** Run `script` with bash in a jail around `root`; HOME is a fresh temp dir. */
-function runJailed(root: string, script: string, options: JailOptions & { home?: string; env?: Record<string, string> } = {}) {
+function runJailed(root: string, script: string, options: JailOptions & { home?: string; env?: Record<string, string>; timeout?: number } = {}) {
   const profile = jailProfile(root, { web: false, ...options });
   const cmd = jailCommand(profile, ["bash", "-c", script], { cwd: root, env: options.env });
-  const r = spawnSync(cmd.file, cmd.args, { env: cmd.env, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] });
+  const r = spawnSync(cmd.file, cmd.args, { env: cmd.env, encoding: "utf8", timeout: options.timeout ?? 60_000, stdio: ["ignore", "pipe", "pipe"] });
   return { out: r.stdout.trim().split("\n"), err: r.stderr, status: r.status, profile };
 }
 
@@ -273,6 +273,67 @@ test("opt-in (AGENT_SH_JAIL_NIX_TEST=1): nix build works with web off, through t
   try {
     const { out, err } = runJailed(root, "nix build --no-link --print-out-paths nixpkgs#sl && echo built", { web: false });
     assert.equal(out.at(-1), "built", err);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/** A NixOS guest that prints a marker and its web, then powers off. */
+const GUEST = (console: string) => `({ lib, pkgs, ... }: {
+  system.stateVersion = lib.trivial.release;
+  documentation.enable = false;
+  systemd.services.booted = {
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network-online.target" ]; wants = [ "network-online.target" ];
+    script = "echo BOOTED-IN-JAIL > ${console}; echo GUEST-WEB $(\${pkgs.curl}/bin/curl -s -m 10 -o /dev/null -w %{http_code} https://nixos.org || true) > ${console}; systemctl poweroff";
+  };
+})`;
+
+test("opt-in (AGENT_SH_JAIL_VM_TEST=1): a NixOS VM and a microvm.nix guest boot in the jail, web on and off",
+  { skip: noJail || (process.env.AGENT_SH_JAIL_VM_TEST ? false : "set AGENT_SH_JAIL_VM_TEST=1"), timeout: 1_200_000 }, () => {
+  const root = tmp("jail-vms-");
+  try {
+    const system = `${process.arch === "arm64" ? "aarch64" : "x86_64"}-linux`;
+    fs.writeFileSync(path.join(root, "flake.nix"), `{
+  inputs.nixpkgs.url = "nixpkgs";
+  inputs.microvm = { url = "github:microvm-nix/microvm.nix"; inputs.nixpkgs.follows = "nixpkgs"; };
+  outputs = { nixpkgs, microvm, ... }: {
+    nixosConfigurations.vm = nixpkgs.lib.nixosSystem {
+      system = "${system}";
+      modules = [ { virtualisation.vmVariant.virtualisation.graphics = false; } ${GUEST("/dev/ttyS0")} ];
+    };
+    nixosConfigurations.guest = nixpkgs.lib.nixosSystem {
+      system = "${system}";
+      modules = [ microvm.nixosModules.microvm ${GUEST("/dev/console")} {
+        microvm.hypervisor = "qemu";
+        microvm.interfaces = [ { type = "user"; id = "usernet"; mac = "02:00:00:00:00:01"; } ];
+        microvm.shares = [ { tag = "ro-store"; source = "/nix/store"; mountPoint = "/nix/.ro-store"; proto = "9p"; } ];
+      } ];
+    };
+  };
+}
+`);
+    const boot = (run: string) => `${run} 2>&1 | grep -a -o -E "BOOTED-IN-JAIL|GUEST-WEB [0-9]*"`;
+    const microvm = [
+      "nix build .#nixosConfigurations.guest.config.microvm.declaredRunner -o microvm >/dev/null 2>&1",
+      boot("timeout 300 ./microvm/bin/microvm-run"),
+    ].join(" && ");
+    // Web on: the jail's nix fetches microvm.nix into the lock (nixpkgs: the
+    // system's); the guest reaches the internet.
+    const on = runJailed(root, [
+      "git init -q && git add flake.nix",
+      "nix flake lock --override-input nixpkgs nixpkgs 2>/dev/null && git add flake.lock",
+      microvm,
+    ].join(" && "), { web: true, timeout: 600_000 });
+    assert.deepEqual(on.out, ["BOOTED-IN-JAIL", "GUEST-WEB 200"], on.err);
+    // Web off: everything from the lock and the store; no guest web.
+    const off = runJailed(root, [
+      "nixos-rebuild build-vm --flake .#vm >/dev/null 2>&1",
+      boot("NIX_DISK_IMAGE=/tmp/vm.qcow2 timeout 300 ./result/bin/run-nixos-vm"),
+      microvm,
+    ].join(" && "), { web: false, timeout: 600_000 });
+    assert.deepEqual(off.out, ["BOOTED-IN-JAIL", "GUEST-WEB 000", "BOOTED-IN-JAIL", "GUEST-WEB 000"], off.err);
+    assert.ok(!fs.existsSync(path.join(root, "nixos.qcow2")), "the disk image stayed out of the project");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
