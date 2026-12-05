@@ -373,7 +373,7 @@ const call = (name: string, args: Record<string, unknown>, n: number) => ({
   index: 0, id: `call-${n}`, type: "function", function: { name, arguments: JSON.stringify(args) },
 });
 
-function harness(cwd: string, calls: Array<{ name: string; args: Record<string, unknown> }>) {
+function harness(cwd: string, calls: Array<{ name: string; args: Record<string, unknown> }>, settings: Record<string, unknown> = {}) {
   const handlers = new HandlerRegistry();
   const bus = new EventBus();
   const requests: any[] = [];
@@ -382,7 +382,7 @@ function harness(cwd: string, calls: Array<{ name: string; args: Record<string, 
   handlers.define("dynamic-context:build", () => "");
   handlers.define("system-prompt:build", () => "test system");
   handlers.define("agent:file-read-cache", () => new Map());
-  handlers.define("config:settings", () => ({ get: () => ({ toolMode: "api", autoCompact: false, thinkingLevel: "off" }) }));
+  handlers.define("config:settings", () => ({ get: () => ({ toolMode: "api", autoCompact: false, thinkingLevel: "off", ...settings }) }));
   const llmClient = {
     model: "fake-model",
     async stream(request: any) {
@@ -466,6 +466,27 @@ test("agent:submit with jail jails the project around the cwd, and refuses a jai
     assert.equal(home.requests.length, 0, "nothing was sent");
     assert.match(errors[0] ?? "", /Jail: the jail would be your whole home directory/);
     await home.loop.dispose();
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a jailed query takes the jail settings section, with what the key asked for on top", { skip: noJail }, async () => {
+  const root = tmp("jail-settings-");
+  try {
+    const { loop, bus, requests } = harness(root, [], { jail: { web: false, ro: ["/etc/hostname"] } });
+    loop.wire();
+    bus.emit("agent:submit", { query: "go", jail: true });
+    await new Promise((r) => setTimeout(r, 200));
+    const first = String(requests[0]?.messages[0]?.content);
+    assert.match(first, /There is no network: only loopback/);
+    assert.match(first, /Also readable: \/etc\/hostname/);
+    bus.emit("agent:submit", { query: "again", jail: { web: true } });
+    await new Promise((r) => setTimeout(r, 200));
+    const second = String(requests.at(-1)?.messages[0]?.content);
+    assert.match(second, /The network works/);
+    assert.match(second, /Also readable: \/etc\/hostname/, "the key's options add to the section's");
+    await loop.dispose();
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

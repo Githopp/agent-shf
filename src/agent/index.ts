@@ -501,6 +501,12 @@ export function activateAgent(ctx: ExtensionContext): void {
     if (!sandbox) return null;
     return [sandbox.file, ...bubblewrapReadOnlyArgs(command, cwd, findBash() ?? "/bin/sh")];
   });
+  // Whether a jail can be built here, and how its web goes out: through
+  // pasta, or (pasta missing) on this machine's own network.
+  ctx.define("sandbox:jail-status", (): { available: boolean; web: "pasta" | "host" } => {
+    const tools = getJailTools();
+    return { available: tools !== null, web: tools?.pasta ? "pasta" : "host" };
+  });
   agentBackend(ctx);
   const agentCtx = ctx as AgentContext;
   activateOpenrouter(agentCtx);

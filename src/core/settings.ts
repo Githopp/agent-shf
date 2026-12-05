@@ -37,6 +37,42 @@ export interface ModelCapabilityConfig {
   reasoningLevels?: string[];
 }
 
+/**
+ * What a jail reaches besides the project: the `jail` settings section (for
+ * every jailed key and run), or a key's own `jail: { … }` on top of it.
+ */
+export interface JailSettings {
+  /** The internet (default true): through pasta, which keeps everything on
+   *  this machine out of reach; without pasta the jail shares this machine's
+   *  network. false: loopback only (nix still downloads through its daemon). */
+  web?: boolean;
+  /** /dev/kvm in the jail, for VMs (default: when it exists). */
+  kvm?: boolean;
+  /** The nix daemon (default true): `nix run`, `nix shell`, `nix build`. */
+  nix?: boolean;
+  /** More writable folders (`~` expands), e.g. a shared build cache. */
+  rw?: string[];
+  /** More readable folders, e.g. a sibling project. */
+  ro?: string[];
+}
+
+/** A jail's web when nothing says otherwise. */
+export const JAIL_WEB_DEFAULT = true;
+
+/**
+ * A key's jail options on top of the `jail` section: web, kvm and nix are
+ * replaced, rw and ro added to.
+ */
+export function mergeJailSettings(base: JailSettings | undefined, own: JailSettings | undefined): JailSettings {
+  const out: JailSettings = { ...base, ...own };
+  for (const list of ["rw", "ro"] as const) {
+    const all = [...new Set([...(base?.[list] ?? []), ...(own?.[list] ?? [])])];
+    if (all.length > 0) out[list] = all;
+    else delete out[list];
+  }
+  return out;
+}
+
 /** One agent activation trigger (the character typed at an empty prompt). */
 export interface AgentModeConfig {
   /** Human-readable name; defaults to "agent" for `>` and `agent <trigger>` otherwise. */
@@ -67,12 +103,14 @@ export interface AgentModeConfig {
    */
   terminalOnly?: boolean;
   /**
-   * Jailed mode: the agent may change files only in the project around your
-   * cwd (its git work tree, else the directory). Shell commands run in a
-   * bubblewrap jail (system read-only, network on, `nix run` available);
-   * file tools are refused outside the project. `readOnly` wins over it.
+   * Jailed mode: the agent works in a jail around the project at your cwd
+   * (its git work tree, else the directory), the only place it can change
+   * files. Everything it runs is inside: the system read-only, an empty
+   * home, git config/hooks and agent settings read-only, `nix run`
+   * available. `true` uses the `jail` section; an object adds to it (see
+   * JailSettings). `readOnly` and `terminalOnly` win over it.
    */
-  jail?: boolean;
+  jail?: boolean | JailSettings;
   /** Extra system-prompt text for this mode's queries. */
   systemPrompt?: string;
   /** File holding system-prompt text (`~` expands), read again on every
@@ -253,6 +291,12 @@ export interface Settings {
    * the session, and is not saved.
    */
   agentPresets?: AgentPreset[];
+  /**
+   * Every jail's options (keys set to `j`, and ← → j in the prompt): web,
+   * kvm, nix, and more writable/readable folders. A key's `jail: { … }`
+   * adds to these.
+   */
+  jail?: JailSettings;
 
   // ── Built-in extensions ──────────────────────────────────
   /** Names of loader-managed built-in extensions to disable
@@ -310,6 +354,7 @@ const DEFAULTS: Required<Settings> = {
   promptIndicator: true,
   agentModes: { ">": {} } as Record<string, AgentModeSetting>,
   agentPresets: [],
+  jail: {},
   disabledBuiltins: [],
   disabledExtensions: [],
   autoUpdate: undefined as unknown as boolean,

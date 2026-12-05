@@ -1,8 +1,8 @@
 /**
  * /backend sets up the keys that open agent modes, without editing
  * settings.json: which backend and model each key asks, what it may do
- * (read-write, read-only, jailed, terminal only), history, follow-up, its
- * label; new keys from the free ones, and removing keys. Every change is
+ * (read-write, read-only, jailed, terminal only), a jail's web, history,
+ * follow-up, its label; new keys from the free ones, and removing keys. Every change is
  * saved to settings.json (agentModes) and the modes are registered again at
  * once, so it applies to the next query.
  *
@@ -17,7 +17,7 @@
  * so they also complete as you type.
  */
 import type { EventBus } from "../core/event-bus.js";
-import type { AgentModeConfig, AgentModeSetting, Settings } from "../core/settings.js";
+import { JAIL_WEB_DEFAULT, type AgentModeConfig, type AgentModeSetting, type JailSettings, type Settings } from "../core/settings.js";
 import type { CommandOption } from "../extensions/slash-commands/events.js";
 import { palette as p } from "../utils/palette.js";
 import { modelDisplayName } from "../utils/model-label.js";
@@ -32,7 +32,7 @@ import {
 } from "./agent-modes.js";
 
 /** The fields of a key, in the order its menu lists them. */
-const FIELDS = ["backend", "model", "access", "history", "follow-up", "label", "remove"] as const;
+const FIELDS = ["backend", "model", "access", "web", "history", "follow-up", "label", "remove"] as const;
 type Field = (typeof FIELDS)[number];
 
 const ACCESS = {
@@ -94,6 +94,18 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     return {};
   };
 
+  /** A jailed key's web: its own setting, else the `jail` section's. */
+  const webOf = (cfg: AgentModeConfig): string => {
+    const own = typeof cfg.jail === "object" && cfg.jail !== null ? cfg.jail.web : undefined;
+    if (own !== undefined) return own ? "on" : "off";
+    return `${(settings.get().jail?.web ?? JAIL_WEB_DEFAULT) ? "on" : "off"} (default)`;
+  };
+  const WEB = {
+    on: "the internet; nothing on this machine is reachable",
+    off: "loopback only; nix still downloads through its daemon",
+    default: "as the jail settings say",
+  } as const;
+
   const backendNames = (): string[] => {
     const names = call("backend:names");
     return Array.isArray(names) ? names.map(String) : [];
@@ -136,6 +148,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     }
     const cfg = state.config;
     const parts = [labelOf(key, cfg), backendText(cfg), ACCESS[accessOf(cfg)].split(":")[0]!];
+    if (accessOf(cfg) === "j" && webOf(cfg).startsWith("off")) parts.push("web off");
     if (cfg.history === false) parts.push("history off");
     else if (cfg.followUp === "interactive") parts.push("follow-up interactive");
     const aliases = aliasesOf(key);
@@ -176,8 +189,11 @@ export function registerKeySetup(deps: KeySetupDeps): void {
           : `${r.backend ?? "the backend"}'s current model`,
       },
       { value: "access", description: ACCESS[access].split(":")[0]! },
-      { value: "history", description: cfg.history === false ? "off — a folder agent, no terminal history" : "on — your recent commands reach the agent" },
     ];
+    if (access === "j") rows.push({ value: "web", description: `${webOf(cfg)} — the jail's network` });
+    rows.push(
+      { value: "history", description: cfg.history === false ? "off — a folder agent, no terminal history" : "on — your recent commands reach the agent" },
+    );
     if (cfg.history !== false) {
       rows.push({
         value: "follow-up",
@@ -245,6 +261,15 @@ export function registerKeySetup(deps: KeySetupDeps): void {
             active: accessOf(cfg) === level,
           };
         });
+      case "web": {
+        if (accessOf(cfg) !== "j") return [];
+        const now = webOf(cfg);
+        return (Object.keys(WEB) as Array<keyof typeof WEB>).map((value) => ({
+          value,
+          description: WEB[value],
+          active: value === "default" ? now.endsWith("(default)") : now === value,
+        }));
+      }
       case "history":
         return [
           { value: "on", description: "your recent commands and their output reach the agent", active: cfg.history !== false },
@@ -320,7 +345,16 @@ export function registerKeySetup(deps: KeySetupDeps): void {
       }
       case "access": {
         if (!(value in ACCESS)) return error(`/backend ${key} access: one of rw, r, j, t`);
-        Object.assign(cfg, withAccess({}, value as Access, true));
+        Object.assign(cfg, withAccess(before, value as Access, true));
+        break;
+      }
+      case "web": {
+        if (accessOf(before) !== "j") return error(`/backend ${key} web: only for a jailed key (set access to j first)`);
+        if (!(value in WEB)) return error(`/backend ${key} web: on, off or default`);
+        const own: JailSettings = typeof before.jail === "object" && before.jail !== null ? { ...before.jail } : {};
+        if (value === "default") delete own.web;
+        else own.web = value === "on";
+        cfg.jail = Object.keys(own).length > 0 ? own : true;
         break;
       }
       case "history":
@@ -342,6 +376,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
       backend: () => backendText(after),
       model: () => after.model ? modelText(after.backend, after.model, after.provider) : "the backend's current model",
       access: () => ACCESS[accessOf(after)].split(":")[0]!,
+      web: () => webOf(after),
       history: () => (after.history === false ? "off" : "on"),
       "follow-up": () => after.followUp ?? "direct",
       label: () => labelOf(key, after),
@@ -398,7 +433,8 @@ function withAccess(cfg: AgentModeConfig, level: Access, explicit = false): Agen
   return {
     ...cfg,
     readOnly: level === "r" ? true : off,
-    jail: level === "j" ? true : off,
+    // A key that keeps j keeps its jail options.
+    jail: level === "j" ? (typeof cfg.jail === "object" && cfg.jail !== null ? cfg.jail : true) : off,
     terminalOnly: level === "t" ? true : off,
   } as AgentModeConfig;
 }

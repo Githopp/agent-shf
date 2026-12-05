@@ -2,7 +2,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { BackendCapabilities, EventBus } from "../core/event-bus.js";
-import type { AgentModeConfig, AgentModeSetting, AgentPreset, Settings } from "../core/settings.js";
+import {
+  JAIL_WEB_DEFAULT, mergeJailSettings,
+  type AgentModeConfig, type AgentModeSetting, type AgentPreset, type JailSettings, type Settings,
+} from "../core/settings.js";
 import { palette as p } from "../utils/palette.js";
 import { modelDisplayName } from "../utils/model-label.js";
 import { renderBoxFrame } from "../utils/box-frame.js";
@@ -17,7 +20,7 @@ export interface ModelRef {
 }
 
 /** The parts of the ← picker, left to right: follow-up, history, access, model. */
-type Segment = "f" | "h" | "rw" | "model";
+type Segment = "f" | "h" | "rw" | "w" | "model";
 
 /** Lines of a mode's own instructions the card shows before "… more lines". */
 const CARD_INSTRUCTION_LINES = 5;
@@ -156,6 +159,9 @@ export interface ResolvedAgentMode extends AgentModeConfig {
   readOnly: boolean;
   terminalOnly: boolean;
   jail: boolean;
+  /** The jail's options: the `jail` section with the key's own on top (also
+   *  for a key that is not jailed, for ← → j). */
+  jailOptions: JailSettings;
   history: boolean;
   followUp: "direct" | "interactive";
   /** The indicator came from settings, so toggling read-only keeps it. */
@@ -172,6 +178,7 @@ function defaultMode(trigger: string): ResolvedAgentMode {
     readOnly: false,
     terminalOnly: false,
     jail: false,
+    jailOptions: {},
     history: true,
     followUp: "direct",
     indicatorSet: false,
@@ -183,11 +190,12 @@ function accessIndicator(restricted: boolean, jail: boolean): string {
   return restricted ? "○" : jail ? "◐" : "●";
 }
 
-function resolveOne(trigger: string, raw: AgentModeConfig | boolean): ResolvedAgentMode | null {
+function resolveOne(trigger: string, raw: AgentModeConfig | boolean, jail?: JailSettings): ResolvedAgentMode | null {
   if (raw === false || raw === null) return null;
   const cfg: AgentModeConfig = raw === true ? {} : raw;
   const base = defaultMode(trigger);
   const restricted = cfg.readOnly === true || cfg.terminalOnly === true;
+  const jailed = cfg.jail === true || (typeof cfg.jail === "object" && cfg.jail !== null);
   return {
     ...base,
     ...cfg,
@@ -195,10 +203,11 @@ function resolveOne(trigger: string, raw: AgentModeConfig | boolean): ResolvedAg
     aliases: [],
     label: cfg.label ?? base.label,
     promptIcon: cfg.promptIcon ?? base.promptIcon,
-    indicator: cfg.indicator ?? accessIndicator(restricted, cfg.jail === true),
+    indicator: cfg.indicator ?? accessIndicator(restricted, jailed),
     readOnly: cfg.readOnly === true,
     terminalOnly: cfg.terminalOnly === true,
-    jail: cfg.jail === true && !restricted,
+    jail: jailed && !restricted,
+    jailOptions: mergeJailSettings(jail, typeof cfg.jail === "object" && cfg.jail !== null ? cfg.jail : undefined),
     history: cfg.history !== false,
     followUp: cfg.followUp === "interactive" ? "interactive" : "direct",
     indicatorSet: typeof cfg.indicator === "string",
@@ -214,7 +223,7 @@ function resolveOne(trigger: string, raw: AgentModeConfig | boolean): ResolvedAg
  * value makes that character an alias: `"#": ">"` opens the `>` mode with `#`.
  */
 export function resolveAgentModes(
-  settings: Pick<Settings, "agentModes"> = {},
+  settings: Pick<Settings, "agentModes" | "jail"> = {},
 ): ResolvedAgentMode[] {
   // An entry set to undefined (a key /backend removed) is no entry at all.
   const raw = Object.fromEntries(Object.entries(settings.agentModes ?? {})
@@ -242,7 +251,7 @@ export function resolveAgentModes(
       aliases.push([trigger, value]);
       continue;
     }
-    const mode = resolveOne(trigger, value);
+    const mode = resolveOne(trigger, value, settings.jail);
     if (mode) out.push(mode);
   }
 
@@ -585,7 +594,12 @@ export function registerAgentModes(
     const pinned = pinnedTarget(mode, presets);
     /** This mode's switches, changed with ← in the prompt: they hold for the
      *  rest of the session, settings stay untouched. */
-    const state = { readOnly: mode.readOnly, jail: mode.jail, history: mode.history, followUp: mode.followUp };
+    const state = {
+      readOnly: mode.readOnly, jail: mode.jail, history: mode.history, followUp: mode.followUp,
+      web: mode.jailOptions.web ?? JAIL_WEB_DEFAULT,
+    };
+    /** The next query runs jailed (read-only and terminal-only win). */
+    const jailedNow = (): boolean => state.jail && !state.readOnly && !mode.terminalOnly;
     /** The model picked in this mode's prompt (← then ↑/↓) and the backend
      *  it was picked on: it answers this mode's queries there for the rest
      *  of the session, settings stay untouched. */
@@ -701,8 +715,34 @@ export function registerAgentModes(
         case "f": return `f:${state.followUp}`;
         case "h": return state.history ? "h:on" : "h:off";
         case "rw": return mode.terminalOnly ? "t" : state.readOnly ? "r" : state.jail ? "j" : "rw";
+        case "w": return state.web ? "w:on" : "w:off";
         default: return "";
       }
+    };
+
+    /** The mode card's lines for a jail: its web, and what else it reaches. */
+    const jailRows = (): Array<[string, string]> => {
+      const status = call?.("sandbox:jail-status") as { available: boolean; web: "pasta" | "host" } | null | undefined;
+      const o = mode.jailOptions;
+      const nix = o.nix !== false;
+      const rows: Array<[string, string]> = [[
+        "web",
+        !state.web
+          ? nix
+            ? "off — loopback only (nix still downloads through its daemon)"
+            : "off — no network, and no nix daemon"
+          : status && status.web === "host"
+            ? "on — shares this machine's network (pasta is not installed): its services are reachable"
+            : "on — the internet; nothing on this machine is reachable",
+      ]];
+      const missing = (p: string) => !fs.existsSync(path.resolve(p.replace(/^~(?=$|\/)/, os.homedir())));
+      const list = (paths: string[] | undefined) =>
+        (paths ?? []).map((p) => (missing(p) ? `${p} (missing, left out)` : p)).join(", ");
+      if (o.rw?.length) rows.push(["writable", `the project, ${list(o.rw)}`]);
+      if (o.ro?.length) rows.push(["readable", list(o.ro)]);
+      if (!nix) rows.push(["nix", "off — no nix daemon in the jail"]);
+      if (o.kvm === false) rows.push(["kvm", "off — no /dev/kvm, no VMs"]);
+      return rows;
     };
 
     /** The card names the mode as opened with `key`: an alias shows its own sign. */
@@ -730,6 +770,7 @@ export function registerAgentModes(
         ["backend", shownBackend],
         ["model", model ?? "the backend's current model"],
         ["access", access],
+        ...(jailedNow() ? jailRows() : []),
         ["history", state.history
           ? "on — your recent commands and output reach the agent"
           : "off — folder agent, no terminal history"],
@@ -771,7 +812,10 @@ export function registerAgentModes(
       const main = !pinned && presets.length > 0 ? selector.picker() : modelPicker();
       const before = { ...state };
       let focus: Segment = "model";
-      const order = (): Segment[] => [...(state.history ? ["f" as const] : []), "h", "rw", "model"];
+      // w (the jail's web) sits right of rw while that shows j.
+      const order = (): Segment[] => [
+        ...(state.history ? ["f" as const] : []), "h", "rw", ...(jailedNow() ? ["w" as const] : []), "model",
+      ];
       return {
         cycle(delta) {
           switch (focus) {
@@ -786,6 +830,9 @@ export function registerAgentModes(
               state.jail = next === "j";
               return true;
             }
+            case "w":
+              state.web = !state.web;
+              return true;
             case "h":
               state.history = !state.history;
               return true;
@@ -861,7 +908,7 @@ export function registerAgentModes(
           query,
           ...(state.readOnly ? { readOnly: true } : {}),
           ...(mode.terminalOnly ? { terminalOnly: true } : {}),
-          ...(state.jail && !state.readOnly && !mode.terminalOnly ? { jail: true } : {}),
+          ...(jailedNow() ? { jail: { ...mode.jailOptions, web: state.web } } : {}),
           ...(systemPrompt ? { systemPrompt } : {}),
         });
       };

@@ -23,7 +23,7 @@ import { createToolUI } from "../utils/tool-interactive.js";
 import { RESPONSE_RESERVE, DEFAULT_CONTEXT_WINDOW } from "./token-budget.js";
 import { PACKAGE_VERSION } from "../utils/package-version.js";
 import { wrapTrailingWithDynamicContext } from "../utils/message-utils.js";
-import { getSettings, updateSettings } from "../core/settings.js";
+import { getSettings, mergeJailSettings, updateSettings } from "../core/settings.js";
 import { createToolProtocol, type ToolProtocol, type PendingToolCall as ProtocolPendingToolCall, type ToolResult as ProtocolToolResult } from "./tool-protocol.js";
 
 import { discoverGlobalSkills, discoverProjectSkills } from "./skills.js";
@@ -252,7 +252,9 @@ export class AgentLoop implements AgentBackend {
           this.bus.emit("agent:processing-done", {});
           return;
         }
-        jailed = { root, ...(typeof jail === "object" ? { options: jail } : {}) };
+        // The `jail` settings section, with what the key asked for on top.
+        const options = mergeJailSettings(this.settings().jail, typeof jail === "object" ? jail : undefined);
+        jailed = { root, ...(Object.keys(options).length > 0 ? { options } : {}) };
         jailRunStarts(jailed);
         this.usedJail = true;
       }

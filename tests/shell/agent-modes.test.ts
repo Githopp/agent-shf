@@ -133,6 +133,8 @@ function withBackends(opts: {
   rejectModels?: string[];
   /** What each backend lists through backend:models. */
   models?: Record<string, Array<{ id: string; provider: string }>>;
+  /** sandbox:jail-status: whether a jail can be built, how its web goes out. */
+  jailStatus?: { available: boolean; web: "pasta" | "host" };
 } = {}) {
   const h = captureModes();
   const caps = opts.caps ?? { ash: FULL, "claude-code": FULL, pi: {} };
@@ -166,6 +168,7 @@ function withBackends(opts: {
     if (name === "backend:models") return opts.models?.[args[0] as string] ?? [];
     if (name === "backend:capabilities") return caps[args[0] as string] ?? null;
     if (name === "shell:skip-history-once") history.push("skip");
+    if (name === "sandbox:jail-status") return opts.jailStatus ?? null;
     return undefined;
   };
   return { ...h, call, activations, errors, refusals, history, get active() { return active; } };
@@ -568,20 +571,52 @@ test("the access switch goes rw → r → j (jailed) → rw; ◐ marks the jail;
   picker.focus!(-1);
   picker.cycle(1);
   picker.cycle(1);
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[j]"]);
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[j]", "w:on"], "with j, the jail's web shows right of it");
   assert.equal(agent!.indicator, "◐");
   assert.match(picker.card!(80).map(strip).join("\n"), /access\s+jailed — files change only in this project/);
+  assert.match(picker.card!(80).map(strip).join("\n"), /web\s+on — the internet; nothing on this machine is reachable/);
   agent!.onSubmit("fix the build", h.bus);
   await flush();
-  assert.equal(h.submits.at(-1)!.jail, true);
+  assert.deepEqual(h.submits.at(-1)!.jail, { web: true });
   assert.equal(h.submits.at(-1)!.readOnly, undefined);
 
   const again = agent!.picker!()!;
-  again.focus!(-1);
+  again.focus!(-2);
   again.cycle(1);
-  assert.deepEqual(segmentTexts(again), ["f:direct", "h:on", "[rw]"], "j wraps to rw");
+  assert.deepEqual(segmentTexts(again), ["f:direct", "h:on", "[rw]"], "j wraps to rw, and w goes");
   again.cycle(-1);
-  assert.deepEqual(segmentTexts(again), ["f:direct", "h:on", "[j]"], "↑ goes back");
+  assert.deepEqual(segmentTexts(again), ["f:direct", "h:on", "[j]", "w:on"], "↑ goes back");
+});
+
+test("w turns the jail's web off and on for the session; the card says what each means", async () => {
+  const h = withBackends({
+    active: "ash", models: MODEL_LISTS, caps: { ash: { ...FULL, jail: true } },
+    jailStatus: { available: true, web: "host" },
+  });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({
+    jail: { rw: ["~/.cache/shared"], nix: true },
+    agentModes: { ">": { jail: { ro: ["/srv/docs"] } } },
+  }), { presets: [], call: h.call });
+  const picker = agent!.picker!()!;
+  picker.focus!(-1);
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "j", "[w:on]"]);
+  const card = picker.card!(80).map(strip).join("\n");
+  assert.match(card, /web\s+on — shares this machine's network \(pasta is not installed\)/);
+  assert.match(card, /writable\s+the project, ~\/\.cache\/shared \(missing, left out\)/);
+  assert.match(card, /readable\s+\/srv\/docs/);
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "j", "[w:off]"]);
+  assert.match(picker.card!(80).map(strip).join("\n"), /web\s+off — loopback only \(nix still downloads through its daemon\)/);
+  agent!.onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.submits.at(-1)!.jail, { rw: ["~/.cache/shared"], nix: true, ro: ["/srv/docs"], web: false });
+
+  const again = agent!.picker!()!;
+  again.focus!(-1);
+  assert.deepEqual(segmentTexts(again), ["f:direct", "h:on", "j", "[w:off]"], "it holds for the session");
+  again.cycle(1);
+  again.cancel();
+  assert.deepEqual(segmentTexts(agent!.picker!()!), ["f:direct", "h:on", "j", "w:off"], "Esc undoes it");
 });
 
 test("a jail on a backend that cannot hold one is marked and the query refused", async () => {
@@ -589,8 +624,8 @@ test("a jail on a backend that cannot hold one is marked and the query refused",
   const [agent] = registerAgentModes(h.bus, resolveAgentModes({ agentModes: { ">": { jail: true } } }), { presets: [], call: h.call });
   assert.equal(agent!.indicator, "◐");
   const picker = agent!.picker!()!;
-  picker.focus!(-1);
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[j]!"]);
+  picker.focus!(-2);
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[j]!", "w:on"]);
   picker.cancel();
   agent!.onSubmit("q", h.bus);
   await flush();

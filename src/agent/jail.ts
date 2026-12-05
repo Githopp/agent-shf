@@ -34,7 +34,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
-import { CONFIG_DIR } from "../core/settings.js";
+import { CONFIG_DIR, JAIL_WEB_DEFAULT, type JailSettings } from "../core/settings.js";
 
 // ── The project ────────────────────────────────────────────────────
 
@@ -93,19 +93,10 @@ function within(p: string, base: string): boolean {
 
 // ── Options and the profile ────────────────────────────────────────
 
-/** What a jail reaches besides the project: settings `jail`, or a mode's `jail: {…}`. */
-export interface JailOptions {
-  /** The internet, through pasta (default on). Off: loopback only. */
-  web?: boolean;
-  /** /dev/kvm, for VMs (default: on when /dev/kvm exists). */
-  kvm?: boolean;
-  /** The nix daemon (default on). Off hides its socket: a real air gap. */
-  nix?: boolean;
-  /** More paths the agent may change (`~` expands). */
-  rw?: string[];
-  /** More paths the agent may read (`~` expands). */
-  ro?: string[];
-}
+/** What a jail reaches besides the project: settings `jail`, with a key's
+ *  own `jail: {…}` on top (see JailSettings). nix off hides the daemon's
+ *  socket; with web off too, nothing in the jail reaches a network. */
+export type JailOptions = JailSettings;
 
 /** A jailed run: the project, and what else the jail reaches. */
 export interface JailRun {
@@ -114,7 +105,7 @@ export interface JailRun {
 }
 
 /** Web is on in a jail unless settings say otherwise (the owner's choice). */
-export const JAIL_WEB_DEFAULT = true;
+export { JAIL_WEB_DEFAULT };
 
 /** A harness run whole inside the jail: the folders it keeps. */
 export interface HarnessMounts {

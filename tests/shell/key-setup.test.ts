@@ -180,7 +180,7 @@ test("wrong values are refused with what is allowed, and nothing is saved", asyn
   assert.deepEqual(s.errors, [
     "/backend ? access: one of rw, r, j, t",
     "No backend \"nope\" (available: ash, claude-code, pi)",
-    "/backend ?: set one of backend, model, access, history, follow-up, label, remove",
+    "/backend ?: set one of backend, model, access, web, history, follow-up, label, remove",
   ]);
   assert.equal("?" in s.keys(), false);
 });
@@ -193,4 +193,26 @@ test("typing /backend @ completes the key, not files: a command with a menu owns
   // Elsewhere @ still completes files (the tests run in the repo).
   const elsewhere = s.core.bus.emitPipe("autocomplete:request", { buffer: "look at @pack", command: null, commandArgs: null, items: [] });
   assert.ok(elsewhere.items.some((i) => i.name.startsWith("package")));
+});
+
+test("a jailed key has a web field: on, off, or the jail settings' default; it stays when access stays j", async () => {
+  const s = await setup({ "@": { label: "fix", backend: "ash", jail: true } });
+  assert.deepEqual(s.menu("@ ").map((i) => i.name).slice(0, 4), ["@ backend", "@ model", "@ access", "@ web"]);
+  assert.match(s.menu("@ ").find((i) => i.name === "@ web")!.description!, /^on \(default\)/);
+  assert.deepEqual(s.menu("@ web ").map((i) => [i.name, i.active]), [["@ web on", false], ["@ web off", false], ["@ web default", true]]);
+  assert.ok(!s.menu("> ").some((i) => i.name === "> web"), "only a jailed key has one");
+
+  s.run("@ web off");
+  assert.deepEqual(s.keys()["@"], { label: "fix", backend: "ash", jail: { web: false } });
+  assert.match(strip(s.infos.at(-1)!), /@ fix: web off \(saved\)/);
+  assert.match(s.menu("").find((i) => i.name === "@")!.description!, /jailed · web off/);
+  s.run("@ access j");
+  assert.deepEqual((s.keys()["@"] as { jail: unknown }).jail, { web: false }, "access j again keeps the jail's options");
+  s.run("@ web default");
+  assert.equal((s.keys()["@"] as { jail: unknown }).jail, true);
+
+  s.run("> web off");
+  assert.match(s.errors.at(-1)!, /only for a jailed key/);
+  s.run("@ web maybe");
+  assert.match(s.errors.at(-1)!, /on, off or default/);
 });
