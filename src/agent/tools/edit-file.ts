@@ -3,6 +3,7 @@ import * as path from "node:path";
 import type { ToolDefinition } from "../types.js";
 import { computeEditDiff } from "../../utils/diff.js";
 import { expandHome } from "./expand-home.js";
+import { inJail } from "./in-jail.js";
 
 /**
  * Find the closest matching region in the file content to help diagnose
@@ -80,7 +81,8 @@ export function createEditFileTool(getCwd: () => string): ToolDefinition {
       locations: [{ path: args.path as string }],
     }),
 
-    async execute(args) {
+    async execute(args, onChunk, ctx) {
+      if (ctx?.jail) return inJail({ ...ctx, jail: ctx.jail }, "edit_file", args, getCwd(), onChunk, { modifies: true });
       const filePath = expandHome(args.path as string);
       const oldText = args.old_text as string;
       const newText = args.new_text as string;

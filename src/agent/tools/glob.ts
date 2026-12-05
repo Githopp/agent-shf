@@ -4,6 +4,7 @@ import { executeArgv } from "../../utils/executor.js";
 import { resolveRgPath } from "../../utils/ripgrep-path.js";
 import { contentText, type ToolDefinition } from "../types.js";
 import { expandHome } from "./expand-home.js";
+import { inJail } from "./in-jail.js";
 
 export function createGlobTool(getCwd: () => string): ToolDefinition {
   return {
@@ -46,7 +47,8 @@ export function createGlobTool(getCwd: () => string): ToolDefinition {
         : [],
     }),
 
-    async execute(args) {
+    async execute(args, onChunk, ctx) {
+      if (ctx?.jail) return inJail({ ...ctx, jail: ctx.jail }, "glob", args, getCwd(), onChunk);
       const pattern = args.pattern as string;
       const searchPath = expandHome((args.path as string) ?? ".");
 

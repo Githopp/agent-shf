@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { contentText, type ImageContent, type ToolDefinition } from "../types.js";
 import { expandHome } from "./expand-home.js";
+import { inJail } from "./in-jail.js";
 
 /** Tracks the last-read state of a file for deduplication. */
 export interface FileReadState {
@@ -66,9 +67,10 @@ export function createReadFileTool(
       return { summary: `${lines.length} lines` };
     },
 
-    async execute(args) {
+    async execute(args, onChunk, ctx) {
       const filePath = expandHome(args.path as string);
       const absPath = path.resolve(getCwd(), filePath);
+      if (ctx?.jail) return inJail({ ...ctx, jail: ctx.jail }, "read_file", args, getCwd(), onChunk, { cache, cacheKey: absPath });
       const reqOffset = (args.offset as number) ?? 1;
       const reqLimit = args.limit as number | undefined;
 

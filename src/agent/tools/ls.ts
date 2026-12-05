@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { contentText, type ToolDefinition } from "../types.js";
 import { expandHome } from "./expand-home.js";
+import { inJail } from "./in-jail.js";
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes}B`;
@@ -43,7 +44,8 @@ export function createLsTool(getCwd: () => string): ToolDefinition {
       return { summary: `${lines.length} entries` };
     },
 
-    async execute(args) {
+    async execute(args, onChunk, ctx) {
+      if (ctx?.jail) return inJail({ ...ctx, jail: ctx.jail }, "ls", args, getCwd(), onChunk);
       const dirPath = expandHome((args.path as string) ?? ".");
       const absPath = path.resolve(getCwd(), dirPath);
 

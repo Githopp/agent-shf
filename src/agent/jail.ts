@@ -138,6 +138,9 @@ export interface JailProfile {
   nix: boolean;
   rw: string[];
   ro: string[];
+  /** Read-only paths agent-sh itself needs in there (node, its own files,
+   *  skills), bound when the jail does not show them already. */
+  support: string[];
   /** Declared paths that do not exist: left out (the mode card says so). */
   missing: string[];
   /** The project is read-only too (`r` for a harness run whole in the jail). */
@@ -243,6 +246,7 @@ function exists(p: string): boolean {
 export function jailProfile(root: string, opts: JailOptions & {
   readOnlyProject?: boolean;
   harness?: HarnessMounts;
+  support?: string[];
   home?: string;
   user?: string;
 } = {}): JailProfile {
@@ -263,6 +267,7 @@ export function jailProfile(root: string, opts: JailOptions & {
     nix: opts.nix ?? true,
     rw: resolve(opts.rw),
     ro: resolve(opts.ro),
+    support: (opts.support ?? []).filter(exists),
     missing,
     readOnlyProject: opts.readOnlyProject === true,
     ...(opts.harness ? { harness: opts.harness } : {}),
@@ -492,6 +497,8 @@ export function jailCommand(
   binds.push({ kind: profile.readOnlyProject ? "ro" : "rw", src: profile.root, dest: profile.root });
   for (const p of profile.rw) binds.push({ kind: "rw", src: p, dest: p });
   for (const p of profile.ro) binds.push({ kind: "ro", src: p, dest: p });
+  const shown = (p: string) => [...SYSTEM_RO, profile.root, ...profile.rw, ...profile.ro].some((dir) => within(p, dir));
+  for (const p of profile.support) if (!shown(p)) binds.push({ kind: "ro", src: p, dest: p });
   const nixCache = jailNixCache();
   fs.mkdirSync(nixCache, { recursive: true });
   binds.push({ kind: "rw", src: nixCache, dest: path.join(home, ".cache", "nix") });
@@ -658,8 +665,9 @@ export function jailInstructionsText(profile: JailProfile, opts: { shell?: strin
   if (profile.ro.length > 0) lines.push(`Also readable: ${profile.ro.join(", ")}.`);
   lines.push(
     `${shell} and your tools run in a sandbox built from nothing: the system (/nix, /etc, /usr) is read-only, ` +
-      "your home starts empty (anything written there is gone after the command), /tmp is private, " +
-      "and the user's files, sessions, keys and services are not there.",
+      "your home starts empty and /tmp is private (what you put there lasts only for this session), " +
+      "and the user's files, sessions, keys and services are not there." +
+      (opts.shell ? "" : " A program left running in the background is stopped when its command ends."),
     "Protected, read-only even in the project: .git/config, .git/hooks and agent settings that run code " +
       "(.claude/settings*.json, .mcp.json, opencode.json, .opencode, .pi, .vibe). " +
       "So `git config`, `git remote add` and `git push -u` fail; commits work.",

@@ -3,6 +3,7 @@ import * as path from "node:path";
 import type { ToolDefinition } from "../types.js";
 import { computeDiff } from "../../utils/diff.js";
 import { expandHome } from "./expand-home.js";
+import { inJail } from "./in-jail.js";
 
 export function createWriteFileTool(getCwd: () => string): ToolDefinition {
   return {
@@ -34,7 +35,8 @@ export function createWriteFileTool(getCwd: () => string): ToolDefinition {
       locations: [{ path: args.path as string }],
     }),
 
-    async execute(args) {
+    async execute(args, onChunk, ctx) {
+      if (ctx?.jail) return inJail({ ...ctx, jail: ctx.jail }, "write_file", args, getCwd(), onChunk, { modifies: true });
       const filePath = expandHome(args.path as string);
       const content = args.content as string;
       const absPath = path.resolve(getCwd(), filePath);

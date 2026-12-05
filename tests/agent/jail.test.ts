@@ -278,6 +278,95 @@ test("opt-in (AGENT_SH_JAIL_NIX_TEST=1): nix build works with web off, through t
   }
 });
 
+// ── The jail worker: ash's tools in one jail per session ──
+
+const ctxFor = (root: string) => ({ jail: { root, options: { web: false } } });
+
+test("jailed file tools run in the jail: a home's file is not there, the project's are", { skip: noJail }, async (t) => {
+  const { createReadFileTool } = await import("../../src/agent/tools/read-file.js");
+  const { createWriteFileTool } = await import("../../src/agent/tools/write-file.js");
+  const { createLsTool } = await import("../../src/agent/tools/ls.js");
+  const { stopJailWorkers } = await import("../../src/agent/jail-worker.js");
+  const root = project();
+  const home = tmp("jail-home-");
+  const realHome = process.env.HOME;
+  process.env.HOME = home;
+  fs.writeFileSync(path.join(home, "secret.txt"), "hunter2\n");
+  t.after(() => {
+    stopJailWorkers();
+    process.env.HOME = realHome;
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const cache = new Map();
+  const read = createReadFileTool(() => root, cache);
+  const secret = await read.execute({ path: path.join(home, "secret.txt") }, undefined, ctxFor(root));
+  assert.equal(secret.isError, true);
+  assert.doesNotMatch(String(secret.content), /hunter2/);
+  const readme = await read.execute({ path: "README.md" }, undefined, ctxFor(root));
+  assert.match(String(readme.content), /# demo/);
+  assert.ok(cache.has(path.join(root, "README.md")), "the read is noted, as outside the jail");
+  const again = await read.execute({ path: "README.md" }, undefined, ctxFor(root));
+  assert.match(String(again.content), /unchanged/i, "and the note is used in the jail");
+
+  const write = createWriteFileTool(() => root);
+  const made = await write.execute({ path: "src/new.ts", content: "export {};\n" }, undefined, ctxFor(root));
+  assert.equal(made.isError, false, String(made.content));
+  assert.equal(fs.readFileSync(path.join(root, "src", "new.ts"), "utf8"), "export {};\n");
+  const etc = await write.execute({ path: "/etc/agent-sh-jail-test" }, undefined, ctxFor(root));
+  assert.equal(etc.isError, true);
+
+  const listed = await createLsTool(() => root).execute({ path: home }, undefined, ctxFor(root));
+  assert.doesNotMatch(String(listed.content), /secret\.txt/, "home is empty in the jail");
+});
+
+test("a session's jail: /tmp lasts between calls, nothing keeps running after one", { skip: noJail }, async (t) => {
+  const { createBashTool } = await import("../../src/agent/tools/bash.js");
+  const { stopJailWorkers } = await import("../../src/agent/jail-worker.js");
+  const root = project();
+  t.after(() => {
+    stopJailWorkers();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const bash = createBashTool({ getCwd: () => root, getEnv: () => ({}), bus: new EventBus() });
+  const first = await bash.execute({ command: "echo kept > /tmp/note; (sleep 1; touch late) > /dev/null 2>&1 & setsid sh -c 'sleep 1; touch later' > /dev/null 2>&1 & echo started" }, undefined, ctxFor(root));
+  assert.equal(String(first.content).trim(), "started");
+  const second = await bash.execute({ command: "cat /tmp/note; sleep 2; ls late later 2>&1 | wc -l" }, undefined, ctxFor(root));
+  assert.deepEqual(String(second.content).trim().split("\n"), ["kept", "2"], "both background jobs were stopped (2 'not found' lines)");
+  assert.ok(!fs.existsSync(path.join(root, "late")) && !fs.existsSync(path.join(root, "later")));
+});
+
+test("a repository made in the run gets its config protected from the next call on", { skip: noJail }, async (t) => {
+  const { createBashTool } = await import("../../src/agent/tools/bash.js");
+  const { stopJailWorkers } = await import("../../src/agent/jail-worker.js");
+  const root = tmp("jail-newrepo-");
+  t.after(() => {
+    stopJailWorkers();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const bash = createBashTool({ getCwd: () => root, getEnv: () => ({}), bus: new EventBus() });
+  await bash.execute({ command: "echo x > /tmp/before; git init -q && echo ok" }, undefined, ctxFor(root));
+  const next = await bash.execute({ command: "git config core.fsmonitor 'touch /tmp/x' 2>/dev/null && echo SET || echo refused; cat /tmp/before 2>/dev/null || echo new-jail" }, undefined, ctxFor(root));
+  assert.deepEqual(String(next.content).trim().split("\n"), ["refused", "new-jail"], "the jail was built again around the repository");
+});
+
+test("what you add between queries is yours: kept, and read-only in the jail", { skip: noJail }, async (t) => {
+  const { createBashTool } = await import("../../src/agent/tools/bash.js");
+  const { jailRunStarts, stopJailWorkers } = await import("../../src/agent/jail-worker.js");
+  const root = project();
+  t.after(() => {
+    stopJailWorkers();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const bash = createBashTool({ getCwd: () => root, getEnv: () => ({}), bus: new EventBus() });
+  await bash.execute({ command: "true" }, undefined, ctxFor(root));
+  fs.writeFileSync(path.join(root, ".mcp.json"), "{\"mine\":true}\n");
+  jailRunStarts(ctxFor(root).jail);
+  const r = await bash.execute({ command: "(echo '{}' > .mcp.json) 2>/dev/null && echo WRITTEN || echo read-only" }, undefined, ctxFor(root));
+  assert.equal(String(r.content).trim(), "read-only");
+  assert.equal(fs.readFileSync(path.join(root, ".mcp.json"), "utf8"), "{\"mine\":true}\n");
+});
+
 // ── The agent loop in a jailed run ──
 
 const call = (name: string, args: Record<string, unknown>, n: number) => ({

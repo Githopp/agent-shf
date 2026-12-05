@@ -30,6 +30,7 @@ import { discoverGlobalSkills, discoverProjectSkills } from "./skills.js";
 import type { FileReadCache } from "./tools/read-file.js";
 import { getReadOnlySandbox } from "./read-only-sandbox.js";
 import { getJailTools, insideJail, jailInstructionsText, jailProfile, jailRoot, jailTooBroad, protectedPath, type JailRun } from "./jail.js";
+import { jailRunStarts, stopJailWorkers } from "./jail-worker.js";
 import { expandHome } from "./tools/expand-home.js";
 import * as fs from "node:fs";
 import { DEFAULT_REASONING_LEVELS, REASONING_LEVELS, effectiveReasoningLevel } from "../core/reasoning-levels.js";
@@ -91,6 +92,8 @@ export class AgentLoop implements AgentBackend {
   private toolRegistry: ToolRegistry;
   private conversation: LiveView;
   private fileReadCache: FileReadCache;
+  /** This loop ran jailed: its jail workers stop with it. */
+  private usedJail = false;
   private activeModel: Model;
   private activeEndpoint: ModelEndpoint | undefined;
   private boundListeners: Array<{ event: string; fn: (...args: any[]) => void }> = [];
@@ -250,6 +253,8 @@ export class AgentLoop implements AgentBackend {
           return;
         }
         jailed = { root, ...(typeof jail === "object" ? { options: jail } : {}) };
+        jailRunStarts(jailed);
+        this.usedJail = true;
       }
       this.submitLegacy(query, images, {
         readOnly,
@@ -553,8 +558,9 @@ export class AgentLoop implements AgentBackend {
   }
 
   /** Why this jailed call would change something outside the jail, or null.
-   *  File tools run in agent-sh's own process, so their paths are checked;
-   *  bash runs inside the bubblewrap jail itself. */
+   *  ash's file tools run in the jail too (the jail worker); the paths are
+   *  checked anyway, for a clear answer before the call and for tools from
+   *  extensions, which run in agent-sh itself. */
   private jailEscape(tool: ToolDefinition, args: Record<string, unknown>): string | null {
     const jail = this.jailRun();
     if (!jail || !tool.modifiesFiles || tool.name === "bash") return null;
@@ -752,6 +758,7 @@ export class AgentLoop implements AgentBackend {
     this.cancel();
     this.unwire();
     await this.activeRun;
+    if (this.usedJail) stopJailWorkers();
   }
 
   kill(): void {
