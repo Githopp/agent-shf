@@ -17,6 +17,11 @@ Releases before this file are recorded in the git tags and GitHub releases.
   and claude-code (a fork of the session at that point). Esc steps back one
   level each time: clear the text, the list, then out of the mode. For
   backends: `agent:get-prompts` (pipe) and `agent:rewind`.
+- The model picker (← in an agent prompt) searches as you type: `deeps`
+  lists every model whose name or provider contains it, matched letters in
+  white, picks the first, and ↑/↓ step through just those, across
+  providers; ⌫ takes a letter back. For extensions: `ModePicker.search` and
+  `ModePicker.choices`.
 - `?` is built in: `explain`, a terminal-only mode that explains what your
   terminal shows. It sees only the terminal's text (your commands and their
   output), has no tools but `suggest_command`, and its instructions say so:

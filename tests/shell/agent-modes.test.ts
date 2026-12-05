@@ -827,3 +827,37 @@ test("mountAgentModes: reload() registers what the settings say now, takes the o
   assert.equal(strip(claude.promptInfo!()!), "claude-code (opus)");
   assert.equal(mounted.homeBackend(), "pi");
 });
+
+test("typing in the model picker narrows ↑/↓ to the matching models and picks the first match", () => {
+  const models = {
+    ...MODEL_LISTS,
+    pi: [
+      { id: "deepseek-v4", provider: "mistral" }, { id: "large", provider: "mistral" },
+      { id: "qwen", provider: "strata" }, { id: "deepseek-v4", provider: "openrouter" },
+    ],
+  };
+  const h = withBackends({ active: "pi", models });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  h.bus.emit("agent:info", { name: "pi", version: "t", model: "large", provider: "mistral" });
+
+  const picker = agent!.picker!()!;
+  assert.equal(picker.search!("DEEPS"), true, "any case");
+  assert.match(agent!.promptInfo!()!, /pi \(mistral\/deepseek-v4\)/, "the first match is picked");
+  const choices = picker.choices!();
+  assert.deepEqual(choices.map((c) => [c.name, c.selected]), [["mistral/deepseek-v4", true], ["openrouter/deepseek-v4", false]]);
+  assert.deepEqual(choices[0]!.match, [8, 13], "where the name matched");
+  picker.cycle(1);
+  assert.match(agent!.promptInfo!()!, /pi \(openrouter\/deepseek-v4\)/, "↓ steps through the matches only");
+  picker.cycle(1);
+  assert.match(agent!.promptInfo!()!, /pi \(mistral\/deepseek-v4\)/, "and wraps around them");
+
+  picker.search!("strata");
+  assert.match(agent!.promptInfo!()!, /pi \(strata\/qwen\)/, "the provider matches too");
+  picker.search!("");
+  assert.equal(picker.choices!().length, 4, "an empty search lists all again");
+
+  picker.focus!(-1);
+  assert.equal(picker.search!("x"), false, "a switch other than the model is not searched");
+  picker.cancel();
+  assert.equal(agent!.promptInfo!(), undefined, "cancel restores the model from before");
+});

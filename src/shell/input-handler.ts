@@ -118,6 +118,8 @@ export class InputHandler {
   private modeTextBefore = "";
   /** Set while ← has focused the prompt info (the model) for ↑/↓. */
   private picking: ModePicker | null = null;
+  /** What was typed to search the focused model while picking (see ModePicker.search). */
+  private pickerQuery = "";
   private activeMode: InputModeConfig | null = null;
   /** The key `activeMode` was opened with: its trigger or one of its aliases,
    *  which the prompt shows as the icon. */
@@ -269,7 +271,21 @@ export class InputHandler {
     const model = stripAnsi(shown.info).replace(/ ↕$/, "");
     const parts = segments.map((s) => mark(s.text, s.focused, s.muted));
     if (model) parts.push(mark(model, !segments.some((s) => s.focused)));
-    return { ...shown, info: `${parts.join("  ")}${p.dim} ↕${p.reset}` };
+    const search = this.pickerQuery ? `${p.dim} ⌕ ${p.reset}${this.pickerQuery}` : "";
+    return { ...shown, info: `${parts.join("  ")}${p.dim} ↕${p.reset}${search}` };
+  }
+
+  /** While searching in the picker: the models that match, under the prompt. */
+  private drawPickerChoices(): void {
+    if (!this.picking || !this.pickerQuery) return;
+    const choices = this.picking.choices?.() ?? [];
+    this.view.drawAutocomplete({
+      items: choices.map((c) => ({ name: c.name, description: c.description ?? "", ...(c.match ? { match: c.match } : {}) })),
+      selected: Math.max(0, choices.findIndex((c) => c.selected)),
+      footer: choices.length > 0
+        ? "type to search · ↑↓ pick · ⏎ keep · Esc undo"
+        : `no model matches "${this.pickerQuery}" · ⌫ to change the search · Esc undo`,
+    });
   }
 
   /** Enter in the picker: the mode's card above the prompt, if it has one. */
@@ -290,6 +306,7 @@ export class InputHandler {
     try {
       this.view.clearAutocomplete();
       this.drawPrompt();
+      this.drawPickerChoices();
     } finally {
       this.view.endFrame();
     }
@@ -785,6 +802,11 @@ export class InputHandler {
       const key = PICKER_KEYS[data];
       if (key) {
         const picker = this.picking;
+        // Another switch takes the focus: the search ends, every model is back.
+        if ((key === "left" || key === "right") && this.pickerQuery) {
+          picker.search?.("");
+          this.pickerQuery = "";
+        }
         if (key === "prev" || key === "next") picker.cycle(key === "prev" ? -1 : 1);
         else if (key === "left") picker.focus?.(-1);
         // → moves right through the segments; from the rightmost it returns
@@ -801,10 +823,22 @@ export class InputHandler {
         this.redrawModePrompt();
         return;
       }
+      // Typing while the model is focused searches the models (⌫ takes a
+      // letter back); a picker that cannot search lets the key through.
+      const typed = [...data].length === 1 && data.charCodeAt(0) >= 0x20 && data !== "\x7f";
+      if (typed || ((data === "\x7f" || data === "\b") && this.pickerQuery)) {
+        const query = typed ? this.pickerQuery + data : this.pickerQuery.slice(0, -1);
+        if (this.picking.search?.(query)) {
+          this.pickerQuery = query;
+          this.redrawModePrompt();
+          return;
+        }
+      }
     } else if (LEFT_KEYS.has(data) && this.editor.cursor === 0 && !this.autocompleteActive) {
       const picker = this.activeMode?.picker?.(this.modeKey);
       if (picker) {
         this.picking = picker;
+        this.pickerQuery = "";
         this.redrawModePrompt();
         return;
       }

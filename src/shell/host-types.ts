@@ -90,6 +90,24 @@ export interface ModePicker {
   /** Lines printed above the prompt for Enter: the mode at a glance,
    *  at most `columns` wide. */
   card?(columns: number): string[];
+  /** Typing while the model is focused: ↑/↓ step only through the models
+   *  whose name or provider contains `query` (any case), and the first of
+   *  them is picked unless the pick already matches; "" lists all again.
+   *  False (or undefined) when the focus cannot be searched: the key then
+   *  leaves the picker and is typed as before. */
+  search?(query: string): boolean;
+  /** The choices `search` left, in order, for the list under the prompt. */
+  choices?(): PickerChoice[];
+}
+
+/** One model in the picker's search list. */
+export interface PickerChoice {
+  name: string;
+  description?: string;
+  /** The one picked now. */
+  selected: boolean;
+  /** Where in `name` the search matched: [start, end). */
+  match?: [number, number];
 }
 
 /** One choice of a segmented picker; the focused one is drawn highlighted. */

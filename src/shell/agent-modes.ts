@@ -634,16 +634,44 @@ export function registerAgentModes(
       const start = models.findIndex((m) => modelMatches({ name: backend, model: m.id, provider: m.provider }, current));
       let index = start;
       const before = picked;
+      /** The models a search left (all without one), as indexes into `models`. */
+      let shown = models.map((_, i) => i);
+      let query = "";
+      const nameOf = (m: ModelRef): string => modelName(backend, m.id, m.provider) ?? m.id;
+      const pick = (i: number) => {
+        index = i;
+        picked = { ...models[i]!, backend };
+      };
       return {
         cycle(delta) {
-          const n = models.length;
-          const next = index === -1 ? (delta > 0 ? 0 : n - 1) : (index + delta + n) % n;
+          const n = shown.length;
+          if (n === 0) return false;
+          const at = shown.indexOf(index);
+          const next = shown[at === -1 ? (delta > 0 ? 0 : n - 1) : (at + delta + n) % n]!;
           if (next === index) return false;
-          index = next;
-          picked = { ...models[index]!, backend };
+          pick(next);
           return true;
         },
         cancel() { picked = before; index = start; },
+        search(q) {
+          query = q.toLowerCase();
+          shown = models.flatMap((m, i) =>
+            [m.id, m.provider ?? "", nameOf(m), `${m.provider}/${m.id}`].some((s) => s.toLowerCase().includes(query)) ? [i] : []);
+          if (shown.length > 0 && !shown.includes(index)) pick(shown[0]!);
+          return true;
+        },
+        choices: () => shown.map((i) => {
+          const m = models[i]!;
+          const name = nameOf(m);
+          const at = query ? name.toLowerCase().indexOf(query) : -1;
+          return {
+            name,
+            // What the name does not say already: the provider, the model id.
+            description: [m.provider ?? "", m.id].filter((s) => s && !name.includes(s)).join(" · "),
+            selected: i === index,
+            ...(at >= 0 ? { match: [at, at + query.length] as [number, number] } : {}),
+          };
+        }),
       };
     };
 
@@ -777,6 +805,8 @@ export function registerAgentModes(
             focused: segment === focus,
             ...(segment === "rw" && !mode.terminalOnly && accessRefused() ? { muted: true } : {}),
           })),
+        search: (query) => focus === "model" && main?.search?.(query) === true,
+        choices: () => (focus === "model" ? main?.choices?.() ?? [] : []),
         focus(delta) {
           const list = order();
           const next = list.indexOf(focus) + delta;

@@ -1001,3 +1001,53 @@ test("Esc steps back: typed text, then the list of earlier prompts, then out of 
   k.handler.handleInput("z");
   assert.equal(k.ptyWrites.at(-1), "z");
 });
+
+test("typing while the model is picked searches: the matches are listed, ⌫ takes a letter back, Esc restores", async () => {
+  const models = ["deepseek-v4", "large", "deepseek-r2"];
+  let index = 1;
+  let shown = [0, 1, 2];
+  const queries: string[] = [];
+  const h = makeHarness({
+    escapeIsPrefix: false,
+    mode: {
+      promptInfo: () => `pi (${models[index]})`,
+      picker: () => {
+        const before = index;
+        return {
+          cycle(delta: -1 | 1) {
+            const at = shown.indexOf(index);
+            index = shown[(at + delta + shown.length) % shown.length]!;
+            return true;
+          },
+          cancel() { index = before; shown = [0, 1, 2]; },
+          search(q: string) {
+            queries.push(q);
+            shown = models.flatMap((m, i) => (m.includes(q) ? [i] : []));
+            if (shown.length > 0 && !shown.includes(index)) index = shown[0]!;
+            return true;
+          },
+          choices: () => shown.map((i) => ({ name: models[i]!, selected: i === index, match: [0, queries.at(-1)!.length] as [number, number] })),
+        };
+      },
+    },
+  });
+  h.handler.handleInput(">");
+  h.handler.handleInput("\x1b[D");
+  h.screen.length = 0;
+  type(h, "deep");
+  assert.deepEqual(queries, ["d", "de", "dee", "deep"]);
+  const shownText = h.screen.join("");
+  assert.ok(shownText.includes("\x1b[1;4mdeep"), "the matched letters of the pick are highlighted");
+  assert.ok(shownText.includes("\x1b[1;97mdeep"), "and of the other matches");
+  assert.match(shownText.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[78]/g, ""), /⌕ deep/);
+  h.handler.handleInput("\x1b[B");
+  assert.equal(models[index], "deepseek-r2");
+  h.handler.handleInput("\x7f");
+  assert.equal(queries.at(-1), "dee", "⌫ takes a letter back");
+  assert.deepEqual(h.ptyWrites.filter((w) => w !== "\x15"), [], "nothing reached the shell");
+  await esc(h);
+  assert.equal(models[index], "large", "Esc restores the model from before ←");
+  type(h, "q");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["q"], "typing after the picker types into the input again");
+});

@@ -438,6 +438,7 @@ is highlighted, and the mode's switches appear on its left. Every further
 |---|---|
 | ← / → | move to the switch on the left / right; → past the model goes back to the input |
 | ↑ / ↓ | change the highlighted switch, or step to the previous / next model |
+| letters | with the model highlighted: search. The models whose name or provider contains the text are listed under the prompt (the matched letters in white), the first is picked, ↑/↓ step through just those; ⌫ takes a letter back |
 | Enter | print the mode card (below) and go back to the input; nothing is sent |
 | Esc, Ctrl-C | undo every change made since ← |
 | any other key | keep the picks and type as usual |

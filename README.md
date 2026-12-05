@@ -53,7 +53,7 @@ In the agent prompt, press **←**. The model is highlighted; **↑/↓** step t
 | `h:on` ⇄ `h:off` | terminal history: on, the agent sees your recent commands; off, a fresh *folder agent* that sees none |
 | `f:direct` ⇄ `f:interactive` | follow-up: with interactive, the agent comes back after a command ran (step 5) |
 
-**→** moves back, **Esc** undoes every change, and any other key keeps the picks and lets you type. Picks last for the session; set them for good in `settings.json`.
+With the model highlighted, **type** to search: `deeps` lists every model whose name or provider contains it (the matched letters in white), picks the first, and **↑/↓** step through just those; **⌫** takes a letter back. **→** moves back, **Esc** undoes every change, and any other key keeps the picks and lets you type. Picks last for the session; set them for good in `settings.json`.
 
 ### 4. Enter: the mode at a glance
 

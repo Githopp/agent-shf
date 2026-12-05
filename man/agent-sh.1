@@ -46,6 +46,9 @@ its left, which Up/Down flips for the rest of the session:
 \fBrw\fR/\fBr\fR/\fBj\fR (read-write, read-only, jailed), \fBh:on\fR/\fBh:off\fR (terminal history; off makes a
 folder agent) and, with history on, \fBf:direct\fR/\fBf:interactive\fR (follow-up).
 Right moves back; past the model it returns to the input.
+With the model highlighted, typing searches the models: the ones whose name
+or provider contain the text are listed under the prompt, the first is
+picked, and Up/Down step through just those; Backspace takes a letter back.
 Enter prints the mode card (backend, model, access, history, instructions);
 Esc undoes every change made since Left.
 .nf

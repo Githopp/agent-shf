@@ -22,7 +22,8 @@ export interface PromptVM {
 }
 
 export interface AutocompleteVM {
-  items: { name: string; description: string }[];
+  /** `match`: the part of the name a search matched, drawn in bold white. */
+  items: { name: string; description: string; match?: [number, number] }[];
   selected: number;
   /** Left off every shown name — "/model " while picking a model's argument. */
   stripPrefix?: string;
@@ -198,7 +199,7 @@ export class TuiInputView {
   }
 
   drawAutocomplete(vm: AutocompleteVM): void {
-    if (vm.items.length === 0) return;
+    if (vm.items.length === 0 && !vm.footer) return;
     this.autoFrame(() => {
       // Truncate descriptions so each row fits one physical line — a wrapped
       // row makes autocompleteLines undercount, clearAutocomplete leaves a
@@ -225,13 +226,22 @@ export class TuiInputView {
           ? truncateToWidth(item.description, descBudget)
           : item.description;
         const selected = first + r === vm.selected;
+        // The searched letters in bold white (underlined on the reversed row).
+        const name = (restore: string): string => {
+          const padded = item.name.padEnd(nameW);
+          const [from, to] = item.match ?? [0, 0];
+          if (to <= from || from >= item.name.length) return padded;
+          const end = Math.min(to, item.name.length);
+          const on = selected ? "\x1b[1;4m" : "\x1b[1;97m";
+          return `${padded.slice(0, from)}${on}${padded.slice(from, end)}\x1b[22;24;39m${restore}${padded.slice(end)}`;
+        };
         if (selected) {
           lines.push(
-            `  \x1b[7m ${p.accent}${item.name.padEnd(nameW)}${p.reset}\x1b[7m ${desc} ${p.reset}`
+            `  \x1b[7m ${p.accent}${name(p.accent)}${p.reset}\x1b[7m ${desc} ${p.reset}`
           );
         } else {
           lines.push(
-            `   ${p.muted}${item.name.padEnd(nameW)} ${desc}${p.reset}`
+            `   ${p.muted}${name(p.muted)} ${desc}${p.reset}`
           );
         }
       }
