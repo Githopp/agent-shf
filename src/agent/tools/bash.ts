@@ -2,7 +2,7 @@ import { executeArgv, executeCommand, findBash, killSession } from "../../utils/
 import type { EventBus } from "../../core/event-bus.js";
 import type { ToolDefinition } from "../types.js";
 import { bubblewrapReadOnlyArgs, getReadOnlySandbox } from "../read-only-sandbox.js";
-import { bubblewrapJailArgs } from "../jail.js";
+import { getJailTools, jailCommand, jailProfile, restoredNote, restoreProtected } from "../jail.js";
 
 export function createBashTool(opts: {
   getCwd: () => string;
@@ -72,8 +72,8 @@ export function createBashTool(opts: {
       const cwd = opts.getCwd();
       const readOnly = ctx?.readOnly === true;
       const jail = readOnly ? undefined : ctx?.jail;
-      const sandbox = readOnly || jail ? getReadOnlySandbox() : null;
-      if ((readOnly || jail) && !sandbox) {
+      const sandbox = readOnly ? getReadOnlySandbox() : null;
+      if ((readOnly && !sandbox) || (jail && !getJailTools())) {
         return {
           content: `${readOnly ? "Read-only" : "Jailed"} mode: no OS sandbox (bubblewrap) is available, so shell commands are disabled.`,
           exitCode: 1,
@@ -82,12 +82,22 @@ export function createBashTool(opts: {
       }
 
       const shell = findBash() ?? "/bin/sh";
-      const { session, done } = sandbox
+      const profile = jail ? jailProfile(jail.root, jail.options) : null;
+      const jailed = profile ? jailCommand(profile, [shell, "-c", command], { cwd }) : null;
+      const { session, done } = jailed
+        ? executeArgv({
+            file: jailed.file,
+            args: jailed.args,
+            cwd,
+            env: jailed.env,
+            timeout,
+            onOutput: onChunk,
+            detached: process.platform !== "win32",
+          })
+        : sandbox
         ? executeArgv({
             file: sandbox.file,
-            args: jail
-              ? bubblewrapJailArgs(command, cwd, jail.root, shell)
-              : bubblewrapReadOnlyArgs(command, cwd, shell),
+            args: bubblewrapReadOnlyArgs(command, cwd, shell),
             cwd,
             env: opts.getEnv(),
             timeout,
@@ -102,7 +112,7 @@ export function createBashTool(opts: {
             onOutput: onChunk,
           });
       // Keep the original command in the UI/result rather than bubblewrap's argv.
-      if (sandbox) session.command = command;
+      if (sandbox || jailed) session.command = command;
 
       const started = Date.now();
       const onAbort = () => killSession(session);
@@ -116,6 +126,9 @@ export function createBashTool(opts: {
       let content = session.truncated
         ? `[output truncated, showing last portion]\n${session.output}`
         : session.output;
+      // A protected path that was missing and appeared in the run is put back.
+      const restored = profile ? restoredNote(restoreProtected(profile)) : "";
+      if (restored) content = `${content ? content + "\n" : ""}${restored}`;
       if (session.exitCode === -1 && !ctx?.signal?.aborted && Date.now() - started >= timeout - 50) {
         content = `${content ? content + "\n" : ""}[killed after the ${timeout / 1000} s timeout` +
           (timeout / 1000 === cap ? " (the most this machine allows: AGENT_SH_BASH_MAX_TIMEOUT)]" : "]");

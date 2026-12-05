@@ -26,6 +26,7 @@ import activateZaiCodingPlan from "./providers/zai-coding-plan.js";
 import activateOpencode from "./providers/opencode.js";
 import { findBash } from "../utils/executor.js";
 import { bubblewrapReadOnlyArgs, getReadOnlySandbox } from "./read-only-sandbox.js";
+import { getJailTools } from "./jail.js";
 import { createBashTool } from "./tools/bash.js";
 import { createPwshTool } from "./tools/pwsh.js";
 import { createReadFileTool, type FileReadCache } from "./tools/read-file.js";
@@ -352,7 +353,11 @@ export default function agentBackend(ctx: ExtensionContext): void {
 
     bus.emit("agent:register-backend", {
       name: "ash",
-      capabilities: { readOnly: true, terminalOnly: true, systemPrompt: true, jail: true },
+      // A jail needs bubblewrap that can build one (probed on first ask).
+      capabilities: {
+        readOnly: true, terminalOnly: true, systemPrompt: true,
+        get jail() { return getJailTools() !== null; },
+      },
       models: () => ((ctx.call("agent:get-models") as Model[] | undefined) ?? [])
         .map(({ id, provider }) => ({ id, provider })),
       kill: () => {

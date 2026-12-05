@@ -50,7 +50,11 @@
             packages = [
               pkgs.nodejs_22
               pkgs.ripgrep
+            ]
+            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               pkgs.bubblewrap
+              pkgs.passt
+              pkgs.iproute2
             ];
             shellHook = ''
               echo "agent-sh dev shell — node $(node --version), rg $(rg --version | head -1)"

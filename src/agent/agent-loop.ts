@@ -29,7 +29,7 @@ import { createToolProtocol, type ToolProtocol, type PendingToolCall as Protocol
 import { discoverGlobalSkills, discoverProjectSkills } from "./skills.js";
 import type { FileReadCache } from "./tools/read-file.js";
 import { getReadOnlySandbox } from "./read-only-sandbox.js";
-import { insideJail, jailRoot, jailTooBroad } from "./jail.js";
+import { getJailTools, insideJail, jailInstructionsText, jailProfile, jailRoot, jailTooBroad, protectedPath, type JailRun } from "./jail.js";
 import { expandHome } from "./tools/expand-home.js";
 import * as fs from "node:fs";
 import { DEFAULT_REASONING_LEVELS, REASONING_LEVELS, effectiveReasoningLevel } from "../core/reasoning-levels.js";
@@ -239,7 +239,7 @@ export class AgentLoop implements AgentBackend {
 
     on("agent:submit", ({ query, images, readOnly, terminalOnly, jail, systemPrompt }) => {
       // Read-only and terminal-only are stricter than a jail and win.
-      let jailed: { root: string } | undefined;
+      let jailed: JailRun | undefined;
       if (jail && !readOnly && !terminalOnly) {
         const root = jailRoot((this.handlers.call("cwd") as string | undefined) || process.cwd());
         const tooBroad = jailTooBroad(root);
@@ -249,7 +249,7 @@ export class AgentLoop implements AgentBackend {
           this.bus.emit("agent:processing-done", {});
           return;
         }
-        jailed = { root };
+        jailed = { root, ...(typeof jail === "object" ? { options: jail } : {}) };
       }
       this.submitLegacy(query, images, {
         readOnly,
@@ -511,7 +511,7 @@ export class AgentLoop implements AgentBackend {
     return this.runState?.options.terminalOnly === true;
   }
 
-  private jailRun(): { root: string } | undefined {
+  private jailRun(): JailRun | undefined {
     return this.runState?.options.jail;
   }
 
@@ -524,7 +524,7 @@ export class AgentLoop implements AgentBackend {
     if (this.terminalOnlyRun()) return tool.name !== "suggest_command";
     if (this.jailRun()) {
       if (JAIL_ESCAPES.has(tool.name) || tool.name === "pwsh") return true;
-      if (tool.name === "bash") return !getReadOnlySandbox();
+      if (tool.name === "bash") return !getJailTools();
       return tool.modifiesFiles === true && !tool.getDisplayInfo;
     }
     if (!this.readOnlyRun()) return false;
@@ -567,34 +567,30 @@ export class AgentLoop implements AgentBackend {
     if (named.length === 0) return `Jail: ${tool.name} names no file, so it cannot be checked against ${jail.root}.`;
     const cwd = (this.handlers.call("cwd") as string | undefined) || process.cwd();
     const outside = named.find((p) => !insideJail(path.resolve(cwd, expandHome(p)), jail.root));
-    return outside
-      ? `Jail: ${outside} is outside ${jail.root}. This run can change files only there; ` +
-        "for a change elsewhere, explain it and use suggest_command so the user can run it."
-      : null;
+    if (outside) {
+      return `Jail: ${outside} is outside ${jail.root}. This run can change files only there; ` +
+        "for a change elsewhere, explain it and use suggest_command so the user can run it.";
+    }
+    for (const p of named) {
+      const hit = protectedPath(path.resolve(cwd, expandHome(p)), jail.root);
+      if (hit) {
+        return `Jail: ${p} is protected (${hit} runs code later, outside the jail: git config and hooks, ` +
+          "agent hook settings), so it stays read-only. Explain the change and use suggest_command so the user can make it.";
+      }
+    }
+    return null;
   }
 
-  private jailInstructions(root: string): string {
-    const nix = (process.env.PATH ?? "").split(path.delimiter).some((dir) => {
-      try {
-        fs.accessSync(path.join(dir, "nix"), fs.constants.X_OK);
-        return true;
-      } catch {
-        return false;
-      }
-    });
-    return [
-      "# Jailed mode",
-      `You can change files only under ${root} (the project). Writes anywhere else are refused.`,
-      getReadOnlySandbox()
-        ? "Shell commands run in a sandbox: outside the project the filesystem is read-only, /tmp is private, the network works."
-        : "Shell commands are unavailable because no OS sandbox (bubblewrap) could be started.",
-      ...(nix && getReadOnlySandbox()
-        ? ["A program you need is not installed? Use it through nix without installing anything: " +
-          "`nix run nixpkgs#<package> -- <args>`, or `nix shell nixpkgs#<package> -c <command>`."]
-        : []),
-      "Delegating to other agents and typing into the user's shell are unavailable. For a change outside the project, " +
-        "explain it and call suggest_command so the user can run it.",
-    ].join("\n");
+  private jailInstructions(jail: JailRun): string {
+    if (!getJailTools()) {
+      return [
+        "# Jailed mode",
+        `You can change files only under ${jail.root} (the project). Writes anywhere else are refused.`,
+        "Shell commands are unavailable because no OS sandbox (bubblewrap) could be started.",
+        "For a change outside the project, explain it and call suggest_command so the user can run it.",
+      ].join("\n");
+    }
+    return jailInstructionsText(jailProfile(jail.root, jail.options));
   }
 
   private terminalOnlyInstructions(): string {
@@ -1469,7 +1465,7 @@ export class AgentLoop implements AgentBackend {
       const modeSections = [
         options.terminalOnly ? this.terminalOnlyInstructions()
           : options.readOnly ? this.readOnlyInstructions()
-          : options.jail ? this.jailInstructions(options.jail.root) : "",
+          : options.jail ? this.jailInstructions(options.jail) : "",
         options.appendSystemPrompt?.trim() ?? "",
       ].filter(Boolean);
       const systemPrompt = modeSections.length > 0

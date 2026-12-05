@@ -1,19 +1,42 @@
 /**
- * Jailed runs (agent mode option `jail`): the agent may change files in one
- * project folder and nowhere else.
+ * The jail (agent mode option `jail`): a bubblewrap sandbox built from an
+ * empty root, so the agent reaches only what is added back.
  *
- * - Shell commands run under bubblewrap: the whole filesystem read-only, the
- *   project read-write, a private /tmp, the network on. The nix daemon stays
- *   reachable and nix's own cache is kept, so `nix run nixpkgs#<tool>` and
- *   `nix shell` give the agent any tool without installing anything.
- * - ash's file tools run in agent-sh's own process, so they are checked
- *   instead: every path they would change must resolve (symlinks followed)
- *   inside the project.
+ * - Read-only: /nix, /etc, /usr, /bin (and the other system folders that
+ *   exist), /run/current-system. Everything else is absent: your home,
+ *   /run/user/$UID (the session D-Bus, systemd --user, gpg-agent), /run/dbus,
+ *   /run/secrets, the host's /tmp.
+ * - Home starts empty (a tmpfs). Added back: the project read-write, nix's
+ *   own cache for jailed runs (~/.agent-sh/jail/home/.cache/nix, never yours:
+ *   nix trusts that cache unchecked), ~/.config/nix, ~/.gitconfig and
+ *   ~/.config/git read-only, the paths you declare (rw, ro), and a harness's
+ *   own folders when a whole agent runs inside.
+ * - Files in the project that run code later, outside the jail (.git/config,
+ *   .git/hooks, agent hook settings), stay read-only. One that is missing
+ *   cannot be mounted over without creating it in your project, so it is
+ *   restored after the run instead: anything that appears there is moved to
+ *   ~/.agent-sh/jail/quarantine (restoreProtected).
+ * - The network is always the jail's own: web off is loopback only, web on
+ *   goes out through pasta (no port is forwarded either way, the host's
+ *   loopback is not mapped in, and the host's own addresses on its other
+ *   interfaces, a VPN's say, are routed nowhere: pasta would reach the host's
+ *   services there). Without pasta, web on shares the host's network,
+ *   abstract sockets (X11) included.
+ * - The nix daemon's socket stays, so `nix run nixpkgs#<tool>` works, web
+ *   off too: the daemon fetches. `nix: false` hides the socket.
+ * - /dev/kvm for VMs (`kvm`, on when it exists).
+ *
+ * jailCommand() builds the argv for one command or a whole harness process;
+ * the profile is built at run time, since the project, the declared paths
+ * and web change while agent-sh runs.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
+import { CONFIG_DIR } from "../core/settings.js";
+
+// ── The project ────────────────────────────────────────────────────
 
 /** The project a jailed run may change: the git work tree around `cwd`, else `cwd`. */
 export function jailRoot(cwd: string): string {
@@ -61,42 +84,611 @@ export function resolveReal(target: string): string {
 export function insideJail(target: string, root: string): boolean {
   const real = resolveReal(target);
   const base = realpathOr(root);
-  return real === base || real.startsWith(base.endsWith(path.sep) ? base : base + path.sep);
+  return within(real, base);
 }
 
-/** Nix's per-user state, writable in the jail like in the owner's jail.nix
- *  setup: without its cache every `nix run` would fetch nixpkgs again. */
-const NIX_STATE = [".cache/nix", ".local/share/nix", ".local/state/nix"];
+function within(p: string, base: string): boolean {
+  return p === base || p.startsWith(base.endsWith(path.sep) ? base : base + path.sep);
+}
 
-/** The bubblewrap argv (after the bwrap executable) for one jailed command. */
-export function bubblewrapJailArgs(
-  command: string,
-  cwd: string,
-  root: string,
-  shell: string,
-  home: string = os.homedir(),
-): string[] {
-  const nixState = NIX_STATE.flatMap((dir) => ["--bind-try", path.join(home, dir), path.join(home, dir)]);
-  return [
-    "--ro-bind", "/", "/",
-    "--dev", "/dev",
-    "--proc", "/proc",
-    // A private /tmp first; the project is bound after it, so a project
-    // under /tmp stays reachable.
-    "--tmpfs", "/tmp",
-    "--bind", root, root,
-    ...nixState,
-    "--unshare-pid",
+// ── Options and the profile ────────────────────────────────────────
+
+/** What a jail reaches besides the project: settings `jail`, or a mode's `jail: {…}`. */
+export interface JailOptions {
+  /** The internet, through pasta (default on). Off: loopback only. */
+  web?: boolean;
+  /** /dev/kvm, for VMs (default: on when /dev/kvm exists). */
+  kvm?: boolean;
+  /** The nix daemon (default on). Off hides its socket: a real air gap. */
+  nix?: boolean;
+  /** More paths the agent may change (`~` expands). */
+  rw?: string[];
+  /** More paths the agent may read (`~` expands). */
+  ro?: string[];
+}
+
+/** A jailed run: the project, and what else the jail reaches. */
+export interface JailRun {
+  root: string;
+  options?: JailOptions;
+}
+
+/** Web is on in a jail unless settings say otherwise (the owner's choice). */
+export const JAIL_WEB_DEFAULT = true;
+
+/** A harness run whole inside the jail: the folders it keeps. */
+export interface HarnessMounts {
+  /** For messages: "claude-code". */
+  name: string;
+  /** Its own config and state, read-write (paths that do not exist are skipped). */
+  rw: string[];
+  /** Inside those: what runs code later, outside the jail, read-only. */
+  protect: string[];
+  /** Jail-only copies: `src` (in ~/.agent-sh/jail) bound read-write at `dest`. */
+  private: Array<{ src: string; dest: string }>;
+}
+
+/** Everything one jail is built from. */
+export interface JailProfile {
+  root: string;
+  home: string;
+  user: string;
+  web: boolean;
+  kvm: boolean;
+  nix: boolean;
+  rw: string[];
+  ro: string[];
+  /** Declared paths that do not exist: left out (the mode card says so). */
+  missing: string[];
+  /** The project is read-only too (`r` for a harness run whole in the jail). */
+  readOnlyProject: boolean;
+  harness?: HarnessMounts;
+  /** Protected paths: made read-only (present), or restored after each run (absent). */
+  protect: { present: string[]; absent: string[] };
+}
+
+/** Where agent-sh keeps what jailed runs own. */
+export function jailDir(): string {
+  return path.join(CONFIG_DIR, "jail");
+}
+
+/** Nix's cache for jailed runs (theirs, not yours), at ~/.cache/nix inside. */
+export function jailNixCache(): string {
+  return path.join(jailDir(), "home", ".cache", "nix");
+}
+
+function expandHome(p: string, home: string): string {
+  return p === "~" ? home : p.startsWith("~/") ? path.join(home, p.slice(2)) : p;
+}
+
+/**
+ * Files in a project that run code later, outside the jail: git's config and
+ * hooks (your prompt runs git in the project), and the settings of agent
+ * harnesses that hold hooks, MCP servers or plugins. The directories are
+ * protected whole.
+ */
+export const PROJECT_PROTECTED: readonly string[] = [
+  ".git/config", ".git/config.worktree", ".git/hooks",
+  ".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", ".mcp.json",
+  "opencode.json", "opencode.jsonc", ".opencode",
+  ".pi", ".vibe",
+];
+
+/** Why changing `target` (absolute) is refused in a jail around `root`: it is
+ *  one of the project's protected paths (or inside one), else null. */
+export function protectedPath(target: string, root: string): string | null {
+  const real = resolveReal(target);
+  const base = realpathOr(root);
+  if (!within(real, base)) return null;
+  const rel = path.relative(base, real).split(path.sep).join("/");
+  const hit = [...PROJECT_PROTECTED, ".git"].find((p) =>
+    p === ".git" ? rel === ".git" && !fs.statSync(path.join(base, ".git"), { throwIfNoEntry: false })?.isDirectory()
+      : rel === p || rel.startsWith(p + "/"));
+  if (hit) return rel;
+  return /^\.git\/modules\/[^/]+\/(config|hooks)(\/|$)/.test(rel) ? rel : null;
+}
+
+/** The protected paths of the project at `root`, split by whether they exist. */
+export function projectProtection(root: string): { present: string[]; absent: string[] } {
+  const present: string[] = [];
+  const absent: string[] = [];
+  const dotGit = path.join(root, ".git");
+  let gitKind: "dir" | "file" | null = null;
+  try {
+    const st = fs.lstatSync(dotGit);
+    gitKind = st.isDirectory() ? "dir" : st.isFile() ? "file" : null;
+  } catch { /* no repository */ }
+
+  if (gitKind === "file") {
+    // A linked work tree: `.git` names the git dir (outside the project, so
+    // not writable); the file itself must not be pointed elsewhere.
+    present.push(dotGit);
+  } else if (gitKind === null) {
+    // A repository the agent creates here is checked after the run.
+    absent.push(dotGit);
+  } else {
+    // A missing hooks folder is created empty (git does at init; it shows in
+    // no status), so it can be made read-only like any other.
+    try { fs.mkdirSync(path.join(dotGit, "hooks")); } catch { /* exists, or cannot */ }
+    // Submodules keep their own config and hooks.
+    try {
+      for (const name of fs.readdirSync(path.join(dotGit, "modules"))) {
+        for (const leaf of ["config", "hooks"]) {
+          const p = path.join(dotGit, "modules", name, leaf);
+          if (fs.existsSync(p)) present.push(p);
+        }
+      }
+    } catch { /* no submodules */ }
+  }
+
+  for (const rel of PROJECT_PROTECTED) {
+    if (rel.startsWith(".git/") && gitKind !== "dir") continue;
+    const p = path.join(root, rel);
+    if (exists(p)) present.push(p);
+    else if (rel !== ".git/config.worktree") absent.push(p);
+  }
+  return { present, absent };
+}
+
+function exists(p: string): boolean {
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The profile for a jail around project `root`. */
+export function jailProfile(root: string, opts: JailOptions & {
+  readOnlyProject?: boolean;
+  harness?: HarnessMounts;
+  home?: string;
+  user?: string;
+} = {}): JailProfile {
+  const home = opts.home ?? os.homedir();
+  const missing: string[] = [];
+  const resolve = (list: string[] | undefined): string[] => (list ?? []).flatMap((raw) => {
+    const p = path.resolve(expandHome(raw, home));
+    if (exists(p)) return [p];
+    missing.push(raw);
+    return [];
+  });
+  return {
+    root: realpathOr(root),
+    home,
+    user: opts.user ?? safeUser(),
+    web: opts.web ?? JAIL_WEB_DEFAULT,
+    kvm: opts.kvm ?? fs.existsSync("/dev/kvm"),
+    nix: opts.nix ?? true,
+    rw: resolve(opts.rw),
+    ro: resolve(opts.ro),
+    missing,
+    readOnlyProject: opts.readOnlyProject === true,
+    ...(opts.harness ? { harness: opts.harness } : {}),
+    protect: projectProtection(realpathOr(root)),
+  };
+}
+
+function safeUser(): string {
+  try {
+    return os.userInfo().username;
+  } catch {
+    return process.env.USER ?? "user";
+  }
+}
+
+// ── The tools it needs ─────────────────────────────────────────────
+
+function executable(p: string): boolean {
+  try {
+    fs.accessSync(p, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findOnPath(name: string, envVar?: string): string | null {
+  const candidates = [
+    envVar ? process.env[envVar] : undefined,
+    ...(process.env.PATH ?? "").split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, name)),
+    `/run/current-system/sw/bin/${name}`,
+    `/usr/bin/${name}`,
+    `/usr/local/bin/${name}`,
+  ];
+  return candidates.find((p): p is string => !!p && executable(p)) ?? null;
+}
+
+/** bubblewrap and pasta, as found (null: missing or unusable). */
+export interface JailTools {
+  bwrap: string;
+  pasta: string | null;
+  /** `ip` and a shell, to route the host's own addresses nowhere under pasta. */
+  ip?: string | null;
+  sh?: string | null;
+}
+
+let tools: JailTools | null | undefined;
+
+/**
+ * Whether a jail can be built here: bubblewrap that runs an empty root with
+ * its own namespaces, and pasta for web on. Probed once.
+ */
+export function getJailTools(): JailTools | null {
+  if (tools !== undefined) return tools;
+  const bwrap = findOnPath("bwrap", "SBX_BWRAP");
+  const pasta = findOnPath("pasta", "SBX_PASTA");
+  tools = null;
+  if (bwrap) {
+    const probe = jailProfile(os.tmpdir(), { web: false, kvm: false, rw: [], ro: [] });
+    const cmd = jailCommand(probe, ["true"], { cwd: probe.root, tools: { bwrap, pasta: null } });
+    const r = spawnSync(cmd.file, cmd.args, { env: cmd.env, timeout: 10_000, stdio: "ignore" });
+    if (r.status === 0) tools = { bwrap, pasta, ip: findOnPath("ip"), sh: findOnPath("sh") };
+  }
+  return tools;
+}
+
+/** For tests: probe again. */
+export function resetJailTools(): void {
+  tools = undefined;
+}
+
+// ── The command ────────────────────────────────────────────────────
+
+/** How a jailed process reaches the network. */
+export type JailNetwork = "off" | "pasta" | "host";
+
+export interface JailCommand {
+  file: string;
+  args: string[];
+  /** The whole environment of the jailed process (nothing else leaks in). */
+  env: Record<string, string>;
+  network: JailNetwork;
+  /** Under pasta: the host's own addresses are routed nowhere (needs `ip`). */
+  hostGuarded: boolean;
+}
+
+/** This machine's own addresses (not loopback, not link-local), as routes. */
+function hostAddresses(): string[] {
+  return Object.values(os.networkInterfaces()).flat().flatMap((nic) => {
+    if (!nic || nic.internal) return [];
+    if (nic.family === "IPv6" && /^fe[89ab]/i.test(nic.address)) return [];
+    return [`${nic.address}/${nic.family === "IPv6" ? 128 : 32}`];
+  });
+}
+
+/** Run inside pasta's namespace (where it is root): route each address
+ *  before `--` nowhere, then exec the rest (bwrap, which drops that power). */
+const GUARD_SCRIPT =
+  'ip=$1; shift; while [ "$1" != "--" ]; do case "$1" in *:*) "$ip" -6 route add blackhole "$1" ;; ' +
+  '*) "$ip" route add blackhole "$1" ;; esac 2>/dev/null; shift; done; shift; exec "$@"';
+
+/** The address pasta answers DNS on inside the jail. */
+const JAIL_DNS = "169.254.1.1";
+
+/** System folders added back read-only when they exist (symlinks stay symlinks). */
+const SYSTEM_RO = ["/nix", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/run/current-system"];
+
+/** Host environment a jailed process keeps; the rest is dropped. */
+const ENV_KEEP = [
+  "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_COLLATE", "LC_NUMERIC", "LC_TIME",
+  "TZ", "TZDIR", "LOCALE_ARCHIVE", "NIX_PATH", "SSL_CERT_FILE", "NIX_SSL_CERT_FILE", "SSL_CERT_DIR",
+  "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "COLORTERM",
+];
+
+/**
+ * PATH inside: your PATH's entries that the jail can see (a profile under
+ * your home that links into /nix/store is followed there), then the system's.
+ */
+export function jailPath(hostPath: string, home: string, user: string): string {
+  const visible = (dir: string) => ["/nix/", "/run/current-system/", "/etc/", "/usr/", "/bin", "/sbin", "/opt/"]
+    .some((prefix) => dir === prefix.replace(/\/$/, "") || dir.startsWith(prefix));
+  const out: string[] = [];
+  const add = (dir: string) => { if (dir && !out.includes(dir)) out.push(dir); };
+  for (const entry of hostPath.split(path.delimiter)) {
+    if (!entry) continue;
+    if (within(entry, home)) {
+      const real = realpathOr(entry);
+      if (real.startsWith("/nix/store/") && fs.existsSync(real)) add(real);
+    } else if (visible(entry) && fs.existsSync(entry)) {
+      add(entry);
+    }
+  }
+  for (const dir of ["/run/current-system/sw/bin", `/etc/profiles/per-user/${user}/bin`, "/nix/var/nix/profiles/default/bin", "/usr/local/bin", "/usr/bin", "/bin"]) {
+    if (fs.existsSync(dir)) add(dir);
+  }
+  return out.join(path.delimiter);
+}
+
+/** A file holding `nameserver <JAIL_DNS>`, to bind over the jail's resolv.conf. */
+function resolvConf(): string {
+  const file = path.join(jailDir(), "resolv.conf");
+  const text = `nameserver ${JAIL_DNS}\n`;
+  try {
+    if (fs.readFileSync(file, "utf8") === text) return file;
+  } catch { /* write it */ }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  return file;
+}
+
+const depth = (p: string) => p.split(path.sep).filter(Boolean).length;
+
+/**
+ * nix resolves `nixpkgs#…` through the global flake registry, which it
+ * downloads (the jail's own cache has none at first). Yours is kept as a
+ * store path: the jail's nix reads that one, so web off resolves too.
+ */
+function nixConfig(home: string, web: boolean): string | undefined {
+  const lines = [process.env.NIX_CONFIG];
+  const registry = realpathOr(path.join(home, ".cache", "nix", "flake-registry.json"));
+  if (registry.startsWith("/nix/store/") && fs.existsSync(registry)) lines.push(`flake-registry = ${registry}`);
+  // Without a network nix thinks it is offline and stops substituting: the
+  // daemon would build everything from source. It has the network, so keep
+  // substitutes on (unless you turned them off yourself).
+  if (!web && !substitutesOff(home)) lines.push("substitute = true");
+  const text = lines.filter(Boolean).join("\n");
+  return text || undefined;
+}
+
+function substitutesOff(home: string): boolean {
+  return ["/etc/nix/nix.conf", path.join(home, ".config", "nix", "nix.conf")].some((file) => {
+    try {
+      return /^\s*substitute\s*=\s*false\b/m.test(fs.readFileSync(file, "utf8"));
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * The argv that runs `argv` in the jail `profile` describes: bwrap, inside
+ * pasta for web on. `env` adds to the short list of host variables kept (a
+ * harness's API key); `cwd` must be inside the project.
+ */
+export function jailCommand(
+  profile: JailProfile,
+  argv: string[],
+  opts: { cwd: string; env?: Record<string, string>; term?: string; tools?: JailTools },
+): JailCommand {
+  const found = opts.tools ?? getJailTools();
+  if (!found) throw new Error("no usable bubblewrap: a jail cannot be built here");
+  const { home } = profile;
+  const network: JailNetwork = !profile.web ? "off" : found.pasta ? "pasta" : "host";
+  const args: string[] = [
+    "--unshare-all",
+    // Under pasta bwrap starts as root of pasta's user namespace: a nested
+    // one maps your ids back. (Elsewhere bwrap keeps them already, and a
+    // setuid bwrap could not make one.)
+    ...(network === "pasta" && typeof process.getuid === "function"
+      ? ["--unshare-user", "--uid", String(process.getuid()), "--gid", String(process.getgid!())]
+      : []),
+    ...(network === "off" ? [] : ["--share-net"]),
     "--die-with-parent",
     "--new-session",
-    "--setenv", "SBX_SANDBOXED", "1",
-    "--setenv", "SBX_SANDBOX_KIND", "jail",
-    "--setenv", "TMPDIR", "/tmp",
-    // Tools that cache under ~ (npm, pip) write to the private /tmp instead.
-    "--setenv", "npm_config_cache", "/tmp/.npm",
-    "--setenv", "PIP_CACHE_DIR", "/tmp/.pip",
-    "--chdir", cwd,
-    "--",
-    shell, "-c", command,
   ];
+
+  // The system, read-only.
+  for (const dir of SYSTEM_RO) {
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(dir);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink()) args.push("--symlink", fs.readlinkSync(dir), dir);
+    else args.push("--ro-bind", dir, dir);
+  }
+  if (!profile.nix) args.push("--tmpfs", "/nix/var/nix/daemon-socket");
+  args.push("--proc", "/proc", "--dev", "/dev");
+  if (profile.kvm && fs.existsSync("/dev/kvm")) args.push("--dev-bind", "/dev/kvm", "/dev/kvm");
+
+  // Private scratch space, and an empty home.
+  for (const dir of ["/tmp", "/var/tmp", home].sort((a, b) => depth(a) - depth(b))) args.push("--tmpfs", dir);
+
+  // What is added back, parents before what lies inside them.
+  const binds: Array<{ kind: "rw" | "ro"; src: string; dest: string }> = [];
+  binds.push({ kind: profile.readOnlyProject ? "ro" : "rw", src: profile.root, dest: profile.root });
+  for (const p of profile.rw) binds.push({ kind: "rw", src: p, dest: p });
+  for (const p of profile.ro) binds.push({ kind: "ro", src: p, dest: p });
+  const nixCache = jailNixCache();
+  fs.mkdirSync(nixCache, { recursive: true });
+  binds.push({ kind: "rw", src: nixCache, dest: path.join(home, ".cache", "nix") });
+  for (const rel of [".config/nix", ".gitconfig", ".config/git"]) {
+    const p = path.join(home, rel);
+    if (exists(p)) binds.push({ kind: "ro", src: p, dest: p });
+  }
+  for (const p of profile.harness?.rw ?? []) if (exists(p)) binds.push({ kind: "rw", src: p, dest: p });
+  for (const { src, dest } of profile.harness?.private ?? []) {
+    if (!exists(src)) fs.mkdirSync(src, { recursive: true });
+    binds.push({ kind: "rw", src, dest });
+  }
+  binds.sort((a, b) => depth(a.dest) - depth(b.dest));
+  for (const b of binds) args.push(b.kind === "rw" ? "--bind" : "--ro-bind", b.src, b.dest);
+
+  // Protected files inside the writable folders, last. `.git` is bound onto
+  // itself first: a mount point cannot be renamed away and replaced.
+  if (!profile.readOnlyProject) {
+    const dotGit = path.join(profile.root, ".git");
+    if (profile.protect.present.some((p) => p.startsWith(dotGit + path.sep))) args.push("--bind", dotGit, dotGit);
+    const protect = [...profile.protect.present, ...(profile.harness?.protect ?? []).filter(exists)]
+      .sort((a, b) => depth(a) - depth(b));
+    for (const p of protect) args.push("--ro-bind", p, p);
+  }
+
+  // DNS through pasta: its address in place of the host's resolver (whose
+  // 127.0.0.53 is not reachable from the jail's network).
+  if (network === "pasta") {
+    const target = realpathOr("/etc/resolv.conf");
+    if (!target.startsWith("/etc/")) args.push("--dir", path.dirname(target));
+    args.push("--ro-bind", resolvConf(), target);
+  }
+
+  args.push("--chdir", opts.cwd, "--", ...argv);
+
+  const env: Record<string, string> = {};
+  for (const key of ENV_KEEP) {
+    const v = process.env[key];
+    if (v !== undefined) env[key] = v;
+  }
+  Object.assign(env, {
+    HOME: home,
+    USER: profile.user,
+    LOGNAME: profile.user,
+    PATH: jailPath(process.env.PATH ?? "", home, profile.user),
+    TERM: opts.term ?? "dumb",
+    TMPDIR: "/tmp",
+    PAGER: "cat",
+    GIT_PAGER: "cat",
+    SBX_SANDBOXED: "1",
+    SBX_SANDBOX_KIND: "jail",
+    AGENT_SH_JAIL: "1",
+    ...opts.env,
+  });
+  const nixConf = nixConfig(home, network !== "off");
+  if (nixConf) env.NIX_CONFIG = nixConf;
+
+  if (network === "pasta") {
+    const guard = found.ip && found.sh ? [found.sh, "-c", GUARD_SCRIPT, "jail-net", found.ip, ...hostAddresses(), "--"] : [];
+    return {
+      file: found.pasta!,
+      args: [
+        "--config-net", "--quiet",
+        // Nothing forwarded in or out, and the host's loopback stays the host's.
+        "-t", "none", "-u", "none", "-T", "none", "-U", "none",
+        "--map-host-loopback", "none",
+        "--dns-forward", JAIL_DNS,
+        "--", ...guard, found.bwrap, ...args,
+      ],
+      env,
+      network,
+      hostGuarded: guard.length > 0,
+    };
+  }
+  return { file: found.bwrap, args, env, network, hostGuarded: false };
+}
+
+// ── After the run ──────────────────────────────────────────────────
+
+/** git config keys that run a program (checked in a repository made in the jail). */
+const GIT_RUNS = /^(core\.(hookspath|fsmonitor|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)|include\..*|includeif\..*|filter\..*\.(clean|smudge|process)|diff\..*\.(textconv|command)|merge\..*\.driver|credential\..*|gpg\..*program|sequence\.editor|pager\..*|interactive\.difffilter|.*\.(cmd|command|helper|program|tool))$/;
+
+/**
+ * Restore the protected paths that were missing when the jail was built:
+ * anything that appeared at one is moved to ~/.agent-sh/jail/quarantine.
+ * A repository the agent created (no `.git` before) is kept, but a config
+ * that runs programs and hooks that are not git's samples are moved.
+ * Returns what was moved, relative to the project.
+ */
+export function restoreProtected(profile: JailProfile): string[] {
+  const moved: string[] = [];
+  let quarantine: string | null = null;
+  const move = (p: string) => {
+    quarantine ??= path.join(jailDir(), "quarantine", new Date().toISOString().replace(/[:.]/g, "-"), path.basename(profile.root));
+    const rel = path.relative(profile.root, p);
+    const dest = path.join(quarantine, rel);
+    try {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.renameSync(p, dest);
+      moved.push(rel);
+    } catch {
+      try {
+        fs.rmSync(p, { recursive: true, force: true });
+        moved.push(rel);
+      } catch { /* leave it: reported by the caller as not restored */ }
+    }
+  };
+  for (const p of profile.protect.absent) {
+    if (!exists(p)) continue;
+    if (path.basename(p) !== ".git") {
+      move(p);
+      continue;
+    }
+    if (!fs.lstatSync(p).isDirectory()) {
+      move(p);
+      continue;
+    }
+    const config = path.join(p, "config");
+    if (exists(config)) {
+      const keys = spawnSync("git", ["config", "--file", config, "--list", "--name-only", "--no-includes"], {
+        encoding: "utf8", timeout: 5_000, env: { PATH: process.env.PATH ?? "", GIT_CONFIG_NOSYSTEM: "1", HOME: "/nonexistent" },
+      });
+      const names = keys.status === 0 ? keys.stdout.split("\n").map((k) => k.trim().toLowerCase()).filter(Boolean) : ["unreadable"];
+      if (names.some((k) => k === "unreadable" || GIT_RUNS.test(k))) move(config);
+    }
+    try {
+      for (const hook of fs.readdirSync(path.join(p, "hooks"))) {
+        if (!hook.endsWith(".sample")) move(path.join(p, "hooks", hook));
+      }
+    } catch { /* no hooks */ }
+  }
+  return moved;
+}
+
+/** One line for the agent and you about what restoreProtected moved. */
+export function restoredNote(moved: string[]): string {
+  return moved.length === 0
+    ? ""
+    : `[jail: ${moved.join(", ")} ${moved.length === 1 ? "is a protected path" : "are protected paths"} ` +
+      `(they run code outside the jail), so ${moved.length === 1 ? "it was" : "they were"} moved to ` +
+      `${path.join(jailDir(), "quarantine")}. Ask the user to make such changes.]`;
+}
+
+// ── What the agent is told ─────────────────────────────────────────
+
+/**
+ * The jail as the agent's instructions describe it: what it may change, the
+ * network, nix, VMs, and what to do for anything else. `shell` names how it
+ * runs commands ("Shell commands", "Bash").
+ */
+export function jailInstructionsText(profile: JailProfile, opts: { shell?: string; suggest?: string } = {}): string {
+  const shell = opts.shell ?? "Shell commands";
+  const suggest = opts.suggest ?? "suggest_command";
+  const tools = getJailTools();
+  const network: JailNetwork = !profile.web ? "off" : tools?.pasta ? "pasta" : "host";
+  const nix = profile.nix && fs.existsSync("/nix/var/nix/daemon-socket/socket");
+  const lines = [
+    "# Jailed mode",
+    profile.readOnlyProject
+      ? `You are in a jail with the project ${profile.root} read-only: you cannot change files anywhere.`
+      : `You can change files only under ${profile.root} (the project). Writes anywhere else are refused or vanish.`,
+  ];
+  if (profile.rw.length > 0) lines.push(`Also writable: ${profile.rw.join(", ")}.`);
+  if (profile.ro.length > 0) lines.push(`Also readable: ${profile.ro.join(", ")}.`);
+  lines.push(
+    `${shell} and your tools run in a sandbox built from nothing: the system (/nix, /etc, /usr) is read-only, ` +
+      "your home starts empty (anything written there is gone after the command), /tmp is private, " +
+      "and the user's files, sessions, keys and services are not there.",
+    "Protected, read-only even in the project: .git/config, .git/hooks and agent settings that run code " +
+      "(.claude/settings*.json, .mcp.json, opencode.json, .opencode, .pi, .vibe). " +
+      "So `git config`, `git remote add` and `git push -u` fail; commits work.",
+    network === "off"
+      ? "There is no network: only loopback. Do not try to download anything" + (nix ? " except through nix." : ".")
+      : network === "pasta"
+        ? "The network works (the internet only: nothing on the user's machine is reachable)."
+        : "The network works.",
+  );
+  if (nix) {
+    lines.push(
+      "A program you need is not installed? Use it through nix without installing anything: " +
+        "`nix run nixpkgs#<package> -- <args>`, or `nix shell nixpkgs#<package> -c <command>`. " +
+        "`nix build` works too. nix builds in the user's daemon and store" +
+        (network === "off" ? ", which downloads for you even without network." : "."),
+    );
+  }
+  if (nix && profile.kvm && fs.existsSync("/dev/kvm")) {
+    lines.push(
+      "You can test in VMs (/dev/kvm is here): a NixOS test with `nix build .#checks.<system>.<name>` " +
+        "(it runs in the daemon); a whole system with `nixos-rebuild build-vm --flake <dir>#<host>` " +
+        "then `./result/bin/run-<host>-vm` (QEMU, the host store over 9p, user networking; add " +
+        "`-display none` via QEMU_OPTS or `-nographic` to keep it off the screen); microvm.nix guests with a `user` network interface.",
+    );
+  }
+  lines.push(
+    `Nothing outside can be switched from here (sudo cannot work in the jail): for \`sudo nixos-rebuild switch\` ` +
+      `or any change outside the project, explain it and call ${suggest} so the user can run it.`,
+    "Delegating to other agents and typing into the user's shell are unavailable.",
+  );
+  return lines.join("\n");
 }

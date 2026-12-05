@@ -42,8 +42,9 @@ declare module "../core/event-bus.js" {
       images?: ImageContent[];
       readOnly?: boolean;
       terminalOnly?: boolean;
-      /** Change files only in the project around the shell's cwd (backends with capabilities.jail). */
-      jail?: boolean;
+      /** Change files only in the project around the shell's cwd (backends with
+       *  capabilities.jail); options say what else the jail reaches (web, kvm, nix, rw, ro). */
+      jail?: boolean | import("./jail.js").JailOptions;
       systemPrompt?: { text: string; mode: "append" | "replace" };
     };
     "agent:cancel-request": { silent?: boolean };

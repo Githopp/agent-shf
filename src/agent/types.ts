@@ -93,7 +93,7 @@ export interface ToolExecutionContext {
   /** This run has no write access (see AgentRunOptions.readOnly). */
   readOnly?: boolean;
   /** This run may change files under `root` only (see AgentRunOptions.jail). */
-  jail?: { root: string };
+  jail?: import("./jail.js").JailRun;
 }
 
 /** LLM-facing view of a tool — what `adviseToolSchema` advisors return. */

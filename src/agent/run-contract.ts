@@ -1,5 +1,6 @@
 import type { ChatCompletionMessageParam } from "./llm-client.js";
 import type { ImageContent, ToolDefinition, ToolExecutionContext, ToolResult } from "./types.js";
+import type { JailRun } from "./jail.js";
 
 /** Wire history, without the per-request system/dynamic-context envelope. */
 export interface AgentSnapshot {
@@ -68,10 +69,11 @@ export interface AgentRunOptions {
   /** Terminal-only run: every tool except suggest_command is hidden and refused, so the
    *  answer comes from the shell events and conversation alone. */
   terminalOnly?: boolean;
-  /** Jailed run: files change only under `root`. Shell commands run in a bubblewrap jail
-   *  (read-only system, `root` writable), file tools are refused outside `root`, and tools
-   *  that would escape (delegation, the user's live shell) are hidden. */
-  jail?: { root: string };
+  /** Jailed run: files change only under `root`. Tools run in a bubblewrap jail built from
+   *  an empty root (see jail.ts; `options`: web, kvm, nix, rw, ro), file tools are refused
+   *  outside `root` and on protected paths, and tools that would escape (delegation, the
+   *  user's live shell) are hidden. */
+  jail?: JailRun;
   /** Text added to the end of the system prompt for this run (systemPrompt still replaces). */
   appendSystemPrompt?: string;
 }

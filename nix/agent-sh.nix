@@ -7,6 +7,8 @@
   nodejs_22,
   bash,
   bubblewrap,
+  passt,
+  iproute2,
   ripgrep,
   src,
 }:
@@ -80,12 +82,13 @@ buildNpmPackage {
   '';
 
   # runtime PATH: rg for the grep/glob tools, bash for the bash tool
-  # (findBash() probes canonical locations, then PATH), bubblewrap for
-  # read-only agent modes, node for the CLI itself in case npm left the
-  # `env node` shebang in place.
+  # (findBash() probes canonical locations, then PATH), node for the CLI
+  # itself in case npm left the `env node` shebang in place; on Linux
+  # bubblewrap for read-only and jailed modes, pasta (passt) for a jail's
+  # web, and ip (iproute2) to keep the host's own addresses out of it.
   postFixup = ''
     wrapProgram "$out/bin/agent-sh" \
-      --prefix PATH : "${lib.makeBinPath [ ripgrep bash bubblewrap nodejs_22 ]}"
+      --prefix PATH : "${lib.makeBinPath ([ ripgrep bash nodejs_22 ] ++ lib.optionals stdenv.hostPlatform.isLinux [ bubblewrap passt iproute2 ])}"
   '';
 
   meta = with lib; {
