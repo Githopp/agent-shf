@@ -98,7 +98,7 @@ test("connects on activation: identity, models for the picker, the ACP handshake
   assert.deepEqual(b.core.handlers.call("backend:models", "fake"), [
     { id: "devstral-small", provider: "fake" }, { id: "devstral-medium", provider: "fake" },
   ]);
-  assert.deepEqual(b.core.handlers.call("backend:capabilities", "fake"), { jail: false },
+  assert.deepEqual({ ...b.core.handlers.call("backend:capabilities", "fake") as object }, { jail: false, readOnly: false },
     "enforces nothing (restricted modes are refused), and no jail on a host that cannot build one");
   const [init, session] = b.received();
   assert.equal(init.method, "initialize");
@@ -244,7 +244,7 @@ const noJail = getJailTools() === null ? "no usable bubblewrap here" : false;
 
 test("j: the agent's process runs in the jail, is told so once, and keeps its session across a restart", { skip: noJail }, async () => {
   const b = await load({ FAKE_ACP_LOAD: "1" }, { jail: true });
-  assert.deepEqual(b.core.handlers.call("backend:capabilities", "fake"), { jail: true });
+  assert.deepEqual({ ...b.core.handlers.call("backend:capabilities", "fake") as object }, { jail: true, readOnly: true });
   await ask(b, "echo");
   assert.equal(b.of("agent:response-done").at(-1).response, "echo", "plain: no jail note");
 
@@ -274,6 +274,21 @@ test("j: the agent's process runs in the jail, is told so once, and keeps its se
   assert.equal(fs.readFileSync(path.join(b.dir, "here.txt"), "utf8"), "in\n", "the project is writable");
   assert.doesNotMatch(out, /received\.jsonl\n[\s\S]*\.agent-sh/, "an empty home");
   assert.equal(b.of("agent:error").length, 0);
+
+  // Read-only (r): the same jail with the project read-only, and told so.
+  let m = b.of("agent:processing-done").length;
+  b.bus.emit("agent:submit", { query: "echo", readOnly: true, jail: { web: false } } as never);
+  await waitFor(() => b.of("agent:processing-done").length > m);
+  assert.deepEqual(b.of("agent:error"), []);
+  assert.match(b.of("agent:response-done").at(-1).response, /^<agent-sh>\n# Read-only mode \(a jail\)\n/);
+  assert.ok(b.of("ui:info").some((i) => /fake: restarting in a jail, the project read-only/.test(i.message)));
+  m = b.of("agent:processing-done").length;
+  b.bus.emit("agent:submit", { query: "shell: echo again > here.txt || echo refused; cat here.txt", readOnly: true, jail: { web: false } } as never);
+  await waitFor(() => b.of("agent:processing-done").length > m);
+  const ro = b.of("agent:response-done").at(-1).response as string;
+  assert.match(ro, /^refused$/m);
+  assert.match(ro, /^in$/m);
+  assert.equal(fs.readFileSync(path.join(b.dir, "here.txt"), "utf8"), "in\n");
 
   // Out of the jail again: restarted plain, and told the jail is gone.
   const n = b.of("agent:processing-done").length;

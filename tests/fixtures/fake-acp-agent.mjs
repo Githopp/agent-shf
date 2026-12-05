@@ -25,7 +25,8 @@ if (process.env.FAKE_ACP_CRASH === "1") {
 const modelsMode = process.env.FAKE_ACP_MODELS ?? "models";
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
 const log = (message) => {
-  if (process.env.FAKE_ACP_LOG) fs.appendFileSync(process.env.FAKE_ACP_LOG, JSON.stringify(message) + "\n");
+  // Not where it cannot write (a read-only jail): it answers all the same.
+  if (process.env.FAKE_ACP_LOG) try { fs.appendFileSync(process.env.FAKE_ACP_LOG, JSON.stringify(message) + "\n"); } catch { /* read-only */ }
 };
 
 let nextId = 1000;

@@ -95,7 +95,7 @@ test("agentModes entries register input modes, switch models without persisting,
 
   h.modes.find((mode) => mode.trigger === "?")!.onSubmit("why did it fail", h.bus);
   assert.deepEqual(h.switches[1], { id: "deepseek-chat", provider: "deepseek", persist: false });
-  assert.deepEqual(h.submits[1], { query: "why did it fail", readOnly: true });
+  assert.deepEqual(h.submits[1], { query: "why did it fail", readOnly: true, jail: { web: true } });
 });
 
 test("a half-configured mode warns but still submits the query", () => {
@@ -241,7 +241,7 @@ test("a mode pinned to a preset has no selector and always uses that preset", as
   ask.onSubmit("which flag?", h.bus);
   await flush();
   assert.deepEqual(h.activations, ["claude-code"]);
-  assert.deepEqual(h.submits, [{ query: "which flag?", readOnly: true }]);
+  assert.deepEqual(h.submits, [{ query: "which flag?", readOnly: true, jail: { web: true } }]);
 });
 
 test("a mode its backend cannot enforce answers on ash instead, never unrestricted; > stays on yours", async () => {
@@ -262,7 +262,7 @@ test("a mode its backend cannot enforce answers on ash instead, never unrestrict
   assert.deepEqual(h.refusals, []);
   assert.deepEqual(h.activations, ["ash"]);
   assert.deepEqual(h.submits, [
-    { query: "q", readOnly: true },
+    { query: "q", readOnly: true, jail: { web: true } },
     { query: "q", terminalOnly: true },
     { query: "q", systemPrompt: { text: "be terse", mode: "append" } },
   ]);
@@ -322,8 +322,8 @@ test("terminalOnly and system prompts reach agent:submit; a prompt file is re-re
 
   assert.deepEqual(h.submits, [
     { query: "why did that fail", terminalOnly: true },
-    { query: "list ports", readOnly: true, systemPrompt: { text: "Answer with one command.", mode: "append" } },
-    { query: "list ports", readOnly: true, systemPrompt: { text: "Answer with one command and explain each flag.", mode: "append" } },
+    { query: "list ports", readOnly: true, jail: { web: true }, systemPrompt: { text: "Answer with one command.", mode: "append" } },
+    { query: "list ports", readOnly: true, jail: { web: true }, systemPrompt: { text: "Answer with one command and explain each flag.", mode: "append" } },
     { query: "hi", systemPrompt: { text: "Only this.", mode: "replace" } },
   ]);
 });
@@ -667,9 +667,28 @@ test("read-only picked on a backend that cannot enforce it answers on ash; rw go
   agent!.onSubmit("q", h.bus);
   await flush();
   assert.deepEqual(h.refusals, []);
-  assert.deepEqual(h.submits, [{ query: "q", readOnly: true }]);
+  assert.deepEqual(h.submits, [{ query: "q", readOnly: true, jail: { web: true } }]);
   picker.cycle(-1);
   assert.equal(strip(agent!.promptInfo!()!), "pi");
+});
+
+test("read-only on a backend that holds it with a jail (pi): it answers, given the key's jail options", async () => {
+  const h = withBackends({ active: "pi", models: MODEL_LISTS, caps: { ash: FULL, pi: { readOnly: true, jail: true } } });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({
+    jail: { egress: ["llm.corp.example"] },
+    agentModes: { ">": { jail: { web: false } } },
+  }), { presets: [], call: h.call });
+  const picker = agent!.picker!()!;
+  picker.focus!(-1);
+  picker.focus!(-1);
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[j]", "w:off"]);
+  picker.cycle(-1);
+  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[r]"]);
+  assert.equal(agent!.promptInfo!(), undefined, "pi itself answers: no ash in its place");
+  agent!.onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.refusals, []);
+  assert.deepEqual(h.submits, [{ query: "q", readOnly: true, jail: { egress: ["llm.corp.example"], web: false } }]);
 });
 
 test("h:off: a folder agent — no shell history, and a new conversation each time h turns over", async () => {

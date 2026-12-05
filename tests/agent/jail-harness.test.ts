@@ -161,11 +161,13 @@ test("the egress proxy tunnels to allowed hosts only, and lists the rest", async
 });
 
 /** Run `script` with sh in a harness jail around a new project; its output and the jail's report. */
-async function inHarnessJail(script: string, opts: { web?: boolean; egress?: string[]; readOnly?: boolean } = {}) {
+async function inHarnessJail(script: string, opts: { web?: boolean; egress?: string[]; readOnly?: boolean; rw?: string[]; own?: string[] } = {}) {
   const root = tmp("harness-proj-");
   const spawned = jailSpawn({
     argv: ["sh", "-c", script], cwd: root, env: { PATH: process.env.PATH }, harness: "test",
-    jail: { web: opts.web ?? false, ...(opts.egress ? { egress: opts.egress } : {}) }, readOnlyProject: opts.readOnly === true,
+    jail: { web: opts.web ?? false, ...(opts.egress ? { egress: opts.egress } : {}), ...(opts.rw ? { rw: opts.rw } : {}) },
+    readOnlyProject: opts.readOnly === true,
+    ...(opts.own ? { own: opts.own } : {}),
   });
   if ("error" in spawned) throw new Error(spawned.error);
   const child = spawn(spawned.file, spawned.args, { env: spawned.env, stdio: ["ignore", "pipe", "pipe"] });
@@ -204,14 +206,20 @@ test("a harness in the jail: web off reaches its API hosts through the proxy, no
   }
 });
 
-test("a harness in the jail with the project read-only (r): nothing in it can be changed", { skip: noJail }, async () => {
-  const { out, root, code } = await inHarnessJail("touch here.txt 2>/dev/null; echo $?", { readOnly: true });
+test("a harness in the jail with the project read-only (r): nothing of yours can be changed, its own folder can", { skip: noJail }, async () => {
+  const shared = tmp("harness-rw-");
+  const own = tmp("harness-own-");
+  const { out, root, code } = await inHarnessJail(
+    `touch here.txt 2>/dev/null; echo $?; touch ${shared}/x 2>/dev/null; echo $?; touch ${own}/session 2>/dev/null; echo $?`,
+    { readOnly: true, rw: [shared], own: [own] },
+  );
   try {
     assert.equal(code, 0);
-    assert.equal(out, "1\n");
+    assert.equal(out, "1\n1\n0\n", "the project and a declared rw folder are read-only; its sessions are not");
     assert.equal(fs.existsSync(path.join(root, "here.txt")), false);
+    assert.ok(fs.existsSync(path.join(own, "session")));
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    for (const dir of [root, shared, own]) fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

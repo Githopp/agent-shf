@@ -225,3 +225,64 @@ test("permission.asked without a shell host replies reject + emits ui:error", as
   assert.equal(uiErrors.length, 1);
   assert.match(uiErrors[0]!.message, /no shell host/);
 });
+
+test("j and r: opencode's server restarts in a jail (r: the project read-only) and back, told each time", async () => {
+  const { core, bus } = await loadBridge();
+  const spawns: any[] = [];
+  core.handlers.define("sandbox:jail-status", () => ({ available: true, web: "pasta" }));
+  core.handlers.define("sandbox:jail-instructions", (req: any) =>
+    ({ text: req.readOnlyProject ? "# Read-only mode (a jail)" : "# Jailed mode", web: false }));
+  core.handlers.define("sandbox:jail-spawn", (req: any) => {
+    spawns.push(req);
+    // Not a jail: a stand-in that says it is up (the stub client answers).
+    return {
+      file: process.execPath,
+      args: ["-e", "console.log('opencode server listening on http://127.0.0.1:1'); setInterval(() => {}, 1000)"],
+      env: { PATH: process.env.PATH ?? "" },
+      ingress: async () => ({ url: "http://jail.local", close() {} }),
+      check: () => ({ note: "" }),
+      done: () => ({ note: "" }),
+    };
+  });
+  const infos = collect<{ message: string }>(bus, "ui:info");
+  const errors = collect<{ message: string }>(bus, "agent:error");
+  const done = collect(bus, "agent:processing-done");
+  const waitFor = async (check: () => boolean) => {
+    const end = Date.now() + 5000;
+    while (!check()) {
+      if (Date.now() > end) throw new Error(`timed out; errors: ${JSON.stringify(errors)}`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  /** One turn: what opencode was sent. */
+  const turn = async (e: object): Promise<string> => {
+    const n = stubModule.__promptCalls().length;
+    const d = done.length;
+    bus.emit("agent:submit", e as never);
+    await waitFor(() => stubModule.__promptCalls().length > n);
+    stubModule.__emitEvent({ type: "session.idle", properties: {} });
+    await waitFor(() => done.length > d);
+    return (stubModule.__promptCalls().at(-1)!.parts as Array<{ text: string }>)[0]!.text;
+  };
+  try {
+    assert.deepEqual({ ...core.handlers.call("backend:capabilities", "opencode") as object }, { jail: true, readOnly: true });
+
+    assert.equal(await turn({ query: "q1", jail: { web: false } }), "<agent-sh>\n# Jailed mode\n</agent-sh>\n\nq1");
+    assert.equal(spawns.length, 1);
+    assert.equal(spawns[0].readOnlyProject, false);
+    assert.ok(infos.some((i) => /opencode: restarting in a jail$/.test(i.message.replace(/\)$/, ""))));
+    assert.equal(await turn({ query: "q2", jail: { web: false } }), "q2", "the same jail: told once, no restart");
+    assert.equal(spawns.length, 1);
+
+    assert.equal(await turn({ query: "q3", readOnly: true, jail: { web: false } }), "<agent-sh>\n# Read-only mode (a jail)\n</agent-sh>\n\nq3");
+    assert.equal(spawns.length, 2);
+    assert.equal(spawns[1].readOnlyProject, true);
+    assert.ok(infos.some((i) => /opencode: restarting in a jail, the project read-only/.test(i.message)));
+
+    assert.match(await turn({ query: "q4" }), /^<agent-sh>\nYou no longer run in a jail/);
+    assert.equal(spawns.length, 2, "plain: the SDK's own server");
+    assert.deepEqual(errors, []);
+  } finally {
+    void core.handlers.call("backend:activate", "none");
+  }
+});

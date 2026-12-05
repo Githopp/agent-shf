@@ -10,7 +10,8 @@
  * out. A change of jail restarts it; the session goes on (opencode keeps it
  * on disk). Its data stays shared; its config and the programs it keeps in
  * ~/.local/share/opencode/bin stay read-only, and the packages it installs
- * are the jail's own.
+ * are the jail's own. Read-only (`r`) is the same jail with the project
+ * read-only (and the jail's `rw` folders).
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import * as net from "node:net";
@@ -82,7 +83,23 @@ interface JailSpawn {
 
 interface SubmitEvent {
   query: string;
+  readOnly?: boolean;
   jail?: boolean | object;
+}
+
+/** The jail a query asks for: its options, and whether the project is
+ *  read-only in it (r). */
+interface JailWant {
+  jail: object | true;
+  readOnly: boolean;
+}
+
+/** From a submit's `jail` and `readOnly`: null runs unjailed. Read-only
+ *  always runs in a jail (with the mode's jail options, if it sent them). */
+export function jailWant(jail: unknown, readOnly: unknown): JailWant | null {
+  const options = typeof jail === "object" && jail !== null ? jail : jail === true ? true : null;
+  if (readOnly === true) return { jail: options ?? true, readOnly: true };
+  return options ? { jail: options, readOnly: false } : null;
 }
 
 /** A free TCP port on this machine's loopback (a jail without its own
@@ -142,8 +159,8 @@ export default function activate(ctx: ExtensionContext): void {
   /** How the server runs ("plain", or its jail's options), and its jail. */
   let runtimeKey = "plain";
   let runtimeJail: JailSpawn | null = null;
-  /** What the session was last told about a jail. */
-  let told: "jail" | "plain" = "plain";
+  /** The jail the session was last told about (its key), or "plain". */
+  let told = "plain";
   let sessionId: string | null = null;
   // opencode treats `directory` as the project ID and routes its SSE event
   // stream per-project. If we let prompts use the user's PTY cwd freely,
@@ -484,9 +501,9 @@ export default function activate(ctx: ExtensionContext): void {
   }
 
   /** opencode's server: through the SDK, or in the host's jail around `dir`. */
-  async function startRuntime(jail: SubmitEvent["jail"], dir: string): Promise<void> {
+  async function startRuntime(want: JailWant | null, dir: string): Promise<void> {
     serverAbort = new AbortController();
-    if (!jail) {
+    if (!want) {
       // port: 0 dodges collision with SDK default 4096 (override via OPENCODE_SDK_PORT).
       const port = process.env.OPENCODE_SDK_PORT ? Number(process.env.OPENCODE_SDK_PORT) : 0;
       runtime = await createOpencode({ signal: serverAbort.signal, port });
@@ -496,7 +513,7 @@ export default function activate(ctx: ExtensionContext): void {
       const port = await freePort();
       const made = call("sandbox:jail-spawn", {
         argv: ["opencode", "serve", "--hostname=127.0.0.1", `--port=${port}`],
-        cwd: dir, env: process.env, harness: "opencode", jail, ingressPort: port,
+        cwd: dir, env: process.env, harness: "opencode", jail: want.jail, readOnlyProject: want.readOnly, ingressPort: port,
       }) as JailSpawn | { error: string } | null | undefined;
       if (!made || "error" in made || !made.ingress) {
         throw new Error(`no jail: ${made && "error" in made ? made.error : "this agent-sh cannot build one"}`);
@@ -521,7 +538,7 @@ export default function activate(ctx: ExtensionContext): void {
         client: createOpencodeClient({ baseUrl: ingress.url }),
         server: { url: ingress.url, close: () => { ingress.close(); stopWithUs(); } },
       };
-      runtimeKey = JSON.stringify(jail);
+      runtimeKey = JSON.stringify(want);
       runtimeJail = made;
     }
     streamAbort = new AbortController();
@@ -539,10 +556,10 @@ export default function activate(ctx: ExtensionContext): void {
   }
 
   /** What the agent is told about its jail, at the start of a prompt. */
-  const jailNote = (jail: SubmitEvent["jail"]): string => {
+  const jailNote = (want: JailWant): string => {
     try {
       const info = call("sandbox:jail-instructions", {
-        cwd: sessionDirectory ?? cwd(), jail, harness: "opencode", shell: "Bash", suggest: "",
+        cwd: sessionDirectory ?? cwd(), jail: want.jail, readOnlyProject: want.readOnly, harness: "opencode", shell: "Bash", suggest: "",
       }) as { text?: unknown } | null;
       return typeof info?.text === "string" ? info.text : "";
     } catch {
@@ -579,14 +596,16 @@ export default function activate(ctx: ExtensionContext): void {
       bus.emit("agent:query", { query: userQuery });
       bus.emit("agent:processing-start", {});
 
-      // A jail is fixed when the server starts: another one (j or w flipped)
-      // restarts it. The session goes on: opencode keeps it on disk.
-      const jailed = e.jail !== undefined && e.jail !== false;
-      if ((jailed ? JSON.stringify(e.jail) : "plain") !== runtimeKey) {
-        bus.emit("ui:info", { message: `(opencode: restarting ${jailed ? "in a jail" : "outside the jail"})` });
+      // A jail is fixed when the server starts: another one (j, r or w
+      // flipped) restarts it. The session goes on: opencode keeps it on disk.
+      const want = jailWant(e.jail, e.readOnly);
+      const key = want ? JSON.stringify(want) : "plain";
+      if (key !== runtimeKey) {
+        const where = !want ? "outside the jail" : want.readOnly ? "in a jail, the project read-only" : "in a jail";
+        bus.emit("ui:info", { message: `(opencode: restarting ${where})` });
         stopRuntime();
         try {
-          await startRuntime(jailed ? e.jail : undefined, sessionDirectory ?? cwd());
+          await startRuntime(want, sessionDirectory ?? cwd());
         } catch (err) {
           bus.emit("agent:error", { message: `opencode: ${err instanceof Error ? err.message : String(err)}` });
           bus.emit("agent:processing-done", {});
@@ -607,9 +626,9 @@ export default function activate(ctx: ExtensionContext): void {
       const ctxText = String(call("query-context:build") ?? "").trim();
       // What the session was told about a jail, when that changed.
       let jailText = "";
-      if (jailed && told !== "jail") jailText = jailNote(e.jail);
-      else if (!jailed && told === "jail") jailText = "You no longer run in a jail: what was said about one before no longer applies.";
-      if (jailText) told = jailed ? "jail" : "plain";
+      if (want && told !== key) jailText = jailNote(want);
+      else if (!want && told !== "plain") jailText = "You no longer run in a jail: what was said about one before no longer applies.";
+      if (jailText) told = key;
       const finalPrompt = [jailText && `<agent-sh>\n${jailText}\n</agent-sh>`, ctxText, userQuery].filter(Boolean).join("\n\n");
 
       try {
@@ -692,13 +711,15 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.emit("agent:register-backend", {
     name: "opencode",
-    // Its own tools decide what runs; a jail holds the whole server.
+    // Its own tools decide what runs; a jail holds the whole server, and
+    // read-only is that jail with the project read-only.
     capabilities: {
       get jail() { return jailAvailable(); },
+      get readOnly() { return jailAvailable(); },
     },
     start: async () => {
       try {
-        await startRuntime(undefined, cwd());
+        await startRuntime(null, cwd());
         sessionDirectory = cwd();
         const res = await runtime!.client.session.create({ directory: sessionDirectory });
         sessionId = res.data?.id ?? null;

@@ -911,7 +911,9 @@ export function registerAgentModes(
           query,
           ...(state.readOnly ? { readOnly: true } : {}),
           ...(mode.terminalOnly ? { terminalOnly: true } : {}),
-          ...(jailedNow() ? { jail: { ...mode.jailOptions, web: state.web } } : {}),
+          // Read-only too: the jail a backend may hold it with (pi, opencode
+          // and ACP agents run whole in one, the project read-only).
+          ...(jailedNow() || (state.readOnly && !mode.terminalOnly) ? { jail: { ...mode.jailOptions, web: state.web } } : {}),
           ...(systemPrompt ? { systemPrompt } : {}),
         });
       };

@@ -32,9 +32,11 @@
  *   the session's next prompt. Vibe keeps ~/.vibe there (its config, trusted
  *   folders and the like read-only); another agent sees an empty home, so
  *   give it its config through the key's `jail.rw`, or its key in `env`.
- * - Not enforced, so modes needing them are refused on these backends (never
- *   run unrestricted): read-only, terminal-only, and mode system prompts
- *   (ACP has no channel for them).
+ * - Read-only (`r`): the same jail with the project read-only (and the
+ *   jail's `rw` folders), wherever a jail can be built.
+ * - Not enforced, so modes needing them go to agent-sh's own agent (never
+ *   run unrestricted): terminal-only, mode system prompts (ACP has no
+ *   channel for them), and read-only where no jail can be built.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants as fsConstants } from "node:fs";
@@ -76,11 +78,21 @@ interface JailSpawn {
   done(): { note: string };
 }
 
-/** How the agent's process runs: plain, or in a jail around `dir`. */
+/** How the agent's process runs: plain, or in a jail around `dir`
+ *  (`readOnly`: the project read-only in it, for r). */
 interface Want {
   key: string;
   dir: string;
   jail?: boolean | Json;
+  readOnly?: boolean;
+}
+
+/** From a submit's `jail` and `readOnly`: null runs unjailed. Read-only
+ *  always runs in a jail (with the mode's jail options, if it sent them). */
+export function jailWant(jail: unknown, readOnly: unknown): { jail: Json | true; readOnly: boolean } | null {
+  const options = typeof jail === "object" && jail !== null ? jail as Json : jail === true ? true : null;
+  if (readOnly === true) return { jail: options ?? true, readOnly: true };
+  return options ? { jail: options, readOnly: false } : null;
 }
 
 // ── JSON-RPC 2.0 over newline-delimited JSON ─────────────────────────
@@ -313,12 +325,12 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
   let connecting: Promise<void> | null = null;
   let stderrTail = "";
   let agentVersion = "acp";
-  /** The session; `told`: what it was last told about a jail. */
-  let session: { id: string; cwd: string; told?: "jail" | "plain" } | null = null;
+  /** The session; `told`: the jail it was last told about (its key), or "plain". */
+  let session: { id: string; cwd: string; told?: string } | null = null;
   /** The running process: how it runs, its jail, and whether it can load a session. */
   let running: { key: string; jail: JailSpawn | null; canLoad: boolean } | null = null;
   /** A session to load in the next process (it was restarted for a change of jail). */
-  let carried: { id: string; cwd: string; told?: "jail" | "plain" } | null = null;
+  let carried: { id: string; cwd: string; told?: string } | null = null;
   let models: ModelState | null = null;
   /** A model picked before the session existed, applied when it opens. */
   let wantedModel: string | undefined;
@@ -409,7 +421,7 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
   const jailNote = (want: Want): string => {
     try {
       const info = call("sandbox:jail-instructions", {
-        cwd: want.dir, jail: want.jail, harness: name, shell: "Commands", suggest: "",
+        cwd: want.dir, jail: want.jail, readOnlyProject: want.readOnly === true, harness: name, shell: "Commands", suggest: "",
       }) as { text?: unknown } | null;
       return typeof info?.text === "string" ? info.text : "";
     } catch {
@@ -426,6 +438,7 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
     if (want.jail) {
       const made = call("sandbox:jail-spawn", {
         argv: command, cwd: want.dir, env: process.env, extraEnv: env, harness: name, jail: want.jail,
+        readOnlyProject: want.readOnly === true,
       }) as JailSpawn | { error: string } | null | undefined;
       if (!made || "error" in made) {
         throw new Error(`${name}: no jail: ${made && "error" in made ? made.error : "this agent-sh cannot build one"}`);
@@ -644,24 +657,26 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
         bus.emit("agent:reset-session", {});
         bus.emit("ui:info", { message: `(${name}: new session in ${dir})` });
       }
-      // A jail is fixed when the process starts: another one (j or w
+      // A jail is fixed when the process starts: another one (j, r or w
       // flipped, another project) restarts it, keeping the session.
-      const jailed = e.jail !== undefined && e.jail !== false;
-      const want: Want = jailed ? { key: JSON.stringify({ jail: e.jail, dir }), dir, jail: e.jail! } : plain(dir);
+      const wanted = jailWant(e.jail, e.readOnly);
+      const jailed = wanted !== null;
+      const want: Want = wanted ? { key: JSON.stringify({ ...wanted, dir }), dir, ...wanted } : plain(dir);
       if (running && running.key !== want.key) {
         carried = session;
         stopProcess();
-        bus.emit("ui:info", { message: `(${name}: restarting ${jailed ? "in a jail" : "outside the jail"})` });
+        const where = !wanted ? "outside the jail" : wanted.readOnly ? "in a jail, the project read-only" : "in a jail";
+        bus.emit("ui:info", { message: `(${name}: restarting ${where})` });
       }
       if (!session) await Promise.race([openSession(dir, want), current.failed]);
       const ctxText = String(call("query-context:build") ?? "").trim();
       // What the session was told about a jail, when that changed.
       let jailText = "";
-      if (jailed && session!.told !== "jail") jailText = jailNote(want);
-      else if (!jailed && session!.told === "jail") {
+      if (jailed && session!.told !== want.key) jailText = jailNote(want);
+      else if (!jailed && session!.told !== undefined && session!.told !== "plain") {
         jailText = "You no longer run in a jail: what was said about one before no longer applies.";
       }
-      if (jailText) session!.told = jailed ? "jail" : "plain";
+      if (jailText) session!.told = jailed ? want.key : "plain";
       const text = [jailText && `<agent-sh>\n${jailText}\n</agent-sh>`, ctxText, e.query].filter(Boolean).join("\n\n");
       const result = await Promise.race([
         peer!.request("session/prompt", { sessionId: session!.id, prompt: [{ type: "text", text }] }),
@@ -752,9 +767,11 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
 
   bus.emit("agent:register-backend", {
     name,
-    // The agent's own tools decide what runs; a jail holds the whole process.
+    // The agent's own tools decide what runs; a jail holds the whole
+    // process, and read-only is that jail with the project read-only.
     capabilities: {
       get jail() { return jailAvailable(); },
+      get readOnly() { return jailAvailable(); },
     },
     models: () => modelCache.slice(),
     start: async () => {

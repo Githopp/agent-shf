@@ -260,8 +260,8 @@ test("a mode's system prompt reaches pi's run: appended as a section, or replaci
   assert.deepEqual(run(), { sections: { other: "kept" }, result: undefined }, "a plain query adds nothing");
 
   const caps = core.handlers.call("backend:capabilities", "pi") as Record<string, boolean>;
-  assert.deepEqual({ ...caps }, { systemPrompt: true, jail: false },
-    "read-only and terminal-only stay refused on pi; no jail on a host that cannot build one");
+  assert.deepEqual({ ...caps }, { systemPrompt: true, jail: false, readOnly: false },
+    "no jail on a host that cannot build one, so no read-only either; terminal-only never");
 });
 
 test("pi gets suggest_command: it stages the command at the shell prompt", async () => {
@@ -355,12 +355,21 @@ test("j: pi restarts as a process of its own in the jail and back, the conversat
     assert.deepEqual(received().find((r) => r.type === "set_model"), { type: "set_model", provider: "p", modelId: "m2", id: received().find((r) => r.type === "set_model").id });
     assert.equal(spawns.length, 1, "the same jail: no restart");
 
+    // Read-only (r): a new jail with the project read-only, the conversation along.
+    bus.emit("agent:submit", { query: "look only", readOnly: true, jail: { web: false } } as never);
+    await waitFor(() => said.length === 3);
+    assert.equal(spawns.length, 2);
+    assert.equal(spawns[1].readOnlyProject, true);
+    assert.equal(spawns[0].readOnlyProject, false);
+    assert.ok(infos.some((i) => /pi: starting in a jail, the project read-only/.test(i.message)));
+    assert.equal(said[2]!.response, "jailed: look only [# Jailed mode (test)]");
+
     // Out of the jail: back in-process, opened on the jailed session's entries.
     const before = done.length;
     bus.emit("agent:submit", { query: "outside again" } as never);
     await waitFor(() => stub.__promptCalls().length === 2 && done.length >= before);
     const reopened = stub.__opened().at(-1) as Array<{ message?: { content: string } }>;
-    assert.deepEqual(reopened.filter((e) => e.message).map((e) => e.message!.content), ["first, in-process", "hi", "please suggest"]);
+    assert.deepEqual(reopened.filter((e) => e.message).map((e) => e.message!.content), ["first, in-process", "hi", "please suggest", "look only"]);
     assert.ok(infos.some((i) => /pi: back outside the jail/.test(i.message)));
   } finally {
     void core.handlers.call("backend:activate", "none");

@@ -41,6 +41,21 @@ import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { diffLines } from "diff";
 
+/** The jail a query asks for: its options, and whether the project is
+ *  read-only in it (r). */
+export interface JailWant {
+  jail: object | true;
+  readOnly: boolean;
+}
+
+/** From a submit's `jail` and `readOnly`: null runs unjailed. Read-only
+ *  always runs in a jail (with the mode's jail options, if it sent them). */
+export function jailWant(jail: unknown, readOnly: unknown): JailWant | null {
+  const options = typeof jail === "object" && jail !== null ? jail : jail === true ? true : null;
+  if (readOnly === true) return { jail: options ?? true, readOnly: true };
+  return options ? { jail: options, readOnly: false } : null;
+}
+
 /** What the host's `sandbox:jail-spawn` gives back (see agent-sh's jail-harness.ts). */
 interface JailSpawn {
   file: string;
@@ -586,8 +601,9 @@ export default function activate(ctx: ExtensionContext): void {
     }
   };
 
-  /** pi in a jail, going on from `carried` (a session file) when given. */
-  const startRpc = async (jail: object | true, carried: string | null): Promise<void> => {
+  /** pi in a jail (`readOnly`: the project read-only, for r), going on from
+   *  `carried` (a session file) when given. */
+  const startRpc = async (want: JailWant, carried: string | null): Promise<void> => {
     piDir ??= mkdtempSync(join(tmpdir(), "agent-sh-pi-"));
     const argv = [
       process.execPath, rpcEntry(),
@@ -596,8 +612,8 @@ export default function activate(ctx: ExtensionContext): void {
       "-e", RPC_EXTENSION,
     ];
     const made = call("sandbox:jail-spawn", {
-      argv, cwd, env: process.env, extraEnv: { AGENT_SH_PI_RUN: runFile() }, harness: "pi", jail,
-      own: [piDir], support: [dirname(RPC_EXTENSION)],
+      argv, cwd, env: process.env, extraEnv: { AGENT_SH_PI_RUN: runFile() }, harness: "pi",
+      jail: want.jail, readOnlyProject: want.readOnly, own: [piDir], support: [dirname(RPC_EXTENSION)],
     }) as JailSpawn | { error: string } | null | undefined;
     if (!made || "error" in made) throw new Error(`no jail: ${made && "error" in made ? made.error : "this agent-sh cannot build one"}`);
     const proc = spawn(made.file, made.args, { cwd, env: made.env, stdio: ["pipe", "pipe", "pipe"] });
@@ -625,7 +641,7 @@ export default function activate(ctx: ExtensionContext): void {
       }
     });
     rpc = client;
-    rpcKey = JSON.stringify(jail);
+    rpcKey = JSON.stringify(want);
     rpcJail = made;
     const state = await client.request<any>({ type: "get_state" }, 30_000);
     rpcModel = state?.model ? { id: state.model.id, provider: state.model.provider } : null;
@@ -654,8 +670,8 @@ export default function activate(ctx: ExtensionContext): void {
     return file;
   };
 
-  /** pi as `key` says: restarted in a jail or back in-process, the session kept. */
-  const switchTo = async (jail: object | true | null): Promise<void> => {
+  /** pi restarted in a jail, or back in-process (null), the session kept. */
+  const switchTo = async (want: JailWant | null): Promise<void> => {
     const carried = await carryOut();
     if (rpc) {
       const old = rpc;
@@ -671,7 +687,7 @@ export default function activate(ctx: ExtensionContext): void {
       modelRuntime = null;
     }
     forkCache = [];
-    if (jail) await startRpc(jail, carried);
+    if (want) await startRpc(want, carried);
     else {
       await boot(carried);
       if (!session) throw new Error("pi did not start");
@@ -690,7 +706,7 @@ export default function activate(ctx: ExtensionContext): void {
     typed.get(sent) ?? (sent.replace(/^(?:\s*<([A-Za-z_][\w-]*)\b[^>]*>[\s\S]*?<\/\1>)+\s*/, "").trim() || sent);
 
   const wireListeners = () => {
-    const onSubmit = async ({ query, systemPrompt, jail }: any) => {
+    const onSubmit = async ({ query, systemPrompt, jail, readOnly }: any) => {
       runPrompt = systemPrompt?.text ? systemPrompt : undefined;
       if (!session && !rpc && booting) {
         bus.emit("agent:error", { message: "pi is still starting up..." });
@@ -705,19 +721,21 @@ export default function activate(ctx: ExtensionContext): void {
         started = true;
       };
 
-      // A jail is fixed when pi starts: another one (j or w flipped, or
-      // none) restarts it, the conversation carried over.
-      const jailed = jail !== undefined && jail !== false;
-      const key = jailed ? JSON.stringify(jail) : "plain";
+      // A jail is fixed when pi starts: another one (j, r or w flipped, or
+      // none) restarts it, the conversation carried over. Read-only is a jail
+      // with the project read-only (pi's own tools are not sandboxed).
+      const want = jailWant(jail, readOnly);
+      const key = want ? JSON.stringify(want) : "plain";
       if (key !== runningKey()) {
         if (busy) {
           bus.emit("agent:error", { message: "pi: wait for the answer (or Ctrl-C) before changing its jail." });
           return;
         }
         start();
-        bus.emit("ui:info", { message: `(pi: ${jailed ? "starting in a jail" : "back outside the jail"})` });
+        const where = !want ? "back outside the jail" : want.readOnly ? "starting in a jail, the project read-only" : "starting in a jail";
+        bus.emit("ui:info", { message: `(pi: ${where})` });
         try {
-          await switchTo(jailed ? jail : null);
+          await switchTo(want);
         } catch (err) {
           bus.emit("agent:error", { message: `pi: ${err instanceof Error ? err.message : String(err)}` });
           bus.emit("agent:processing-done", {});
@@ -735,7 +753,7 @@ export default function activate(ctx: ExtensionContext): void {
         let jailText = "";
         try {
           const info = call("sandbox:jail-instructions", {
-            cwd, jail, harness: "pi", shell: "bash", suggest: "suggest_command",
+            cwd, jail: want!.jail, readOnlyProject: want!.readOnly, harness: "pi", shell: "bash", suggest: "suggest_command",
           }) as { text?: unknown } | null;
           if (typeof info?.text === "string") jailText = info.text;
         } catch { /* an older host: no notes */ }
@@ -941,12 +959,14 @@ export default function activate(ctx: ExtensionContext): void {
   bus.emit("agent:register-backend", {
     name: "pi",
     // Mode system prompts reach pi through before_agent_start; a jail holds
-    // the whole of pi (run in RPC). Read-only and terminal-only stay
-    // undeclared: pi's own tools are not sandboxed, so those modes are
-    // refused on pi rather than run unrestricted.
+    // the whole of pi (run in RPC), and read-only is that jail with the
+    // project read-only. Terminal-only stays undeclared: pi's own tools are
+    // not sandboxed, so it goes to ash rather than run unrestricted (as
+    // read-only does where no jail can be built).
     capabilities: {
       systemPrompt: true,
       get jail() { return jailAvailable(); },
+      get readOnly() { return jailAvailable(); },
     },
     // The list pi gave at its last boot or /model, also while another
     // backend is active (agent-sh's prompt picker: ← then ↑/↓).

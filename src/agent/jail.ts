@@ -524,8 +524,9 @@ export function jailCommand(
 
   // What is added back, parents before what lies inside them.
   const binds: Array<{ kind: "rw" | "ro"; src: string; dest: string }> = [];
+  // Read-only (r): nothing of yours is written, the `rw` folders included.
   binds.push({ kind: profile.readOnlyProject ? "ro" : "rw", src: profile.root, dest: profile.root });
-  for (const p of profile.rw) binds.push({ kind: "rw", src: p, dest: p });
+  for (const p of profile.rw) binds.push({ kind: profile.readOnlyProject ? "ro" : "rw", src: p, dest: p });
   for (const p of profile.ro) binds.push({ kind: "ro", src: p, dest: p });
   const shown = (p: string) => [...SYSTEM_RO, profile.root, ...profile.rw, ...profile.ro].some((dir) => within(p, dir));
   for (const p of profile.support) if (!shown(p)) binds.push({ kind: "ro", src: p, dest: p });
@@ -716,8 +717,9 @@ export function jailInstructionsText(
         "Do not try to; your edit tools fail with \"read-only file system\"."
       : `You can change files only under ${profile.root} (the project). Writes anywhere else are refused or vanish.`,
   ];
-  if (profile.rw.length > 0) lines.push(`Also writable: ${profile.rw.join(", ")}.`);
-  if (profile.ro.length > 0) lines.push(`Also readable: ${profile.ro.join(", ")}.`);
+  const readable = profile.readOnlyProject ? [...profile.rw, ...profile.ro] : profile.ro;
+  if (!profile.readOnlyProject && profile.rw.length > 0) lines.push(`Also writable: ${profile.rw.join(", ")}.`);
+  if (readable.length > 0) lines.push(`Also readable: ${readable.join(", ")}.`);
   lines.push(
     whole
       ? `You run whole in a sandbox built from nothing, with every command and tool: the system (/nix, /etc, /usr) is ` +
