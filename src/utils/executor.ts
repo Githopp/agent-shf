@@ -37,6 +37,46 @@ export function findBash(): string | null {
   return cachedBashPath;
 }
 
+/** How long output may still arrive after the process exited (a background
+ *  job holding the pipe open is not waited for longer). */
+const DRAIN_GRACE = 250;
+
+/**
+ * Settle a run once the process exited and its output was read: 'exit' can
+ * come before the last output, which would then be missing from the result.
+ * `onExit` runs at the exit, `finish` once both streams closed (or
+ * DRAIN_GRACE after the exit).
+ */
+function onExitDrained(
+  child: ChildProcess,
+  onExit: (code: number | null, signal: NodeJS.Signals | null) => void,
+  finish: () => void,
+): void {
+  let exited = false;
+  let finished = false;
+  let grace: NodeJS.Timeout | undefined;
+  const streams = [child.stdout, child.stderr].filter((s): s is NonNullable<typeof s> => !!s);
+  let open = streams.length;
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(grace);
+    finish();
+  };
+  for (const s of streams) {
+    s.once("close", () => {
+      open--;
+      if (exited && open <= 0) done();
+    });
+  }
+  child.on("exit", (code, signal) => {
+    exited = true;
+    onExit(code, signal);
+    if (open <= 0) done();
+    else grace = setTimeout(done, DRAIN_GRACE);
+  });
+}
+
 const DEFAULT_TIMEOUT = 60_000;
 const DEFAULT_MAX_OUTPUT = 256 * 1024; // 256KB
 
@@ -142,10 +182,11 @@ export function executeCommand(opts: {
     }
   }, timeout);
 
-  child.on("exit", (code, signal) => {
+  onExitDrained(child, (code, signal) => {
     clearTimeout(timer);
     cancelKill?.();
     session.exitCode = code ?? (signal ? -1 : null);
+  }, () => {
     session.done = true;
     session.process = null;
     session.resolve?.();
@@ -259,9 +300,10 @@ export function executeArgv(opts: {
     }
   }, timeout);
 
-  child.on("exit", (code, signal) => {
+  onExitDrained(child, (code, signal) => {
     clearTimeout(timer);
     session.exitCode = code ?? (signal ? -1 : null);
+  }, () => {
     session.done = true;
     session.process = null;
     session.resolve?.();
