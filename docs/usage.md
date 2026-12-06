@@ -963,7 +963,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `skillPaths` | `[]` | Extra directories to scan for skills (supports `~` expansion) |
 | `diagnose` | `false` | Enable the `diagnose` tool — lets the agent evaluate JS expressions against its own runtime state (introspection; agent already has bash, so this is convenience, not new capability) |
 | `startupBanner` | `true` | Show the startup banner (backend / model / extensions / skills) on launch |
-| `promptIndicator` | `true` | Show a subtle agent-sh indicator in the shell prompt |
+| `promptIndicator` | `true` | Mark the terminal's title with `ash` (`✳ ash` while the agent works), and let the shell show the folder there |
 | `agentModes` | `>` and `?` (explain) | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); `false` turns a built-in key off. `/backend` writes it for you; see [Agent modes and presets](#agent-modes-and-presets). |
 | `agentPresets` | `[]` | Backend/model choices cycled with ↑/↓ in agent modes (history moves to Ctrl-P/Ctrl-N); see [Agent modes and presets](#agent-modes-and-presets). |
 | `toolMode` | `"api"` | How tools are presented to the LLM. `"api"` sends all tool schemas. `"deferred"` bundles extension tools behind a `use_extension(name, args)` meta-tool (saves prompt tokens, loses schema fidelity). `"deferred-lookup"` keeps extension schemas dormant until the model calls `load_tool(names[])` — loaded tools then become first-class on the next turn with full schemas. `"inline"` describes tools as text. |

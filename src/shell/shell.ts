@@ -9,6 +9,7 @@ import { clearOpost } from "../utils/tty.js";
 import { findBash } from "../utils/executor.js";
 import { processTerminal, surfaceFromTerminal, type Terminal } from "./terminal.js";
 import { TuiInputView } from "./tui-input-view.js";
+import { WindowTitle } from "./window-title.js";
 import {
   pickStrategy,
   FALLBACK_STRATEGY,
@@ -39,6 +40,7 @@ export class Shell implements InputContext {
   private inputHandler: InputHandler;
   private outputParser: OutputParser;
   private terminal: Terminal;
+  private title: WindowTitle;
   private inputDispose: (() => void) | null = null;
   // hardMute is unconditional (overlay compositing); softMute is overridable
   // by unmute (terminal_keys, permission UI). Gate: hard wins; otherwise
@@ -96,6 +98,7 @@ export class Shell implements InputContext {
     // Per-instance tag so nested agent-sh hooks don't cross-trigger.
     const instanceTag = `id=${opts.instanceId}`;
     const settings = getSettings();
+    this.title = new WindowTitle({ enabled: settings.promptIndicator !== false });
     const spawnConfig = this.strategy.prepareSpawn({
       tmpDirRoot: os.tmpdir(),
       instanceTag,
@@ -312,18 +315,21 @@ export class Shell implements InputContext {
       this.bus.emit("shell:pty-data", { raw: data });
       this.outputParser.processData(data);
 
+      // The title pass runs even while muted so the shell's latest title is
+      // remembered for the next prompt; nothing is written then, as before.
+      const rendered = this.title.rewrite(data);
       if (this.isHostMuted()) return;
 
       if (this.pendingEchoSkips > 0) {
-        const nlIdx = data.indexOf("\n");
+        const nlIdx = rendered.indexOf("\n");
         if (nlIdx === -1) return;
         this.pendingEchoSkips--;
-        const rest = data.slice(nlIdx + 1);
+        const rest = rendered.slice(nlIdx + 1);
         if (rest) this.terminal.write(rest);
         return;
       }
 
-      this.terminal.write(data);
+      this.terminal.write(rendered);
     });
   }
 
@@ -345,6 +351,10 @@ export class Shell implements InputContext {
     this.handlers.define("shell:on-processing-start", () => {
       this.agentActive = true;
       agentTurnScope = this.acquireMute("agent-turn");
+      // Written straight to the terminal: the mute gates PTY output, not the
+      // title, so the sign appears the moment the turn starts.
+      const sign = this.title.setBusy(true);
+      if (sign) this.terminal.write(sign);
     });
 
     this.handlers.define("shell:on-processing-redraw", () => {
@@ -366,6 +376,8 @@ export class Shell implements InputContext {
       this.agentActive = false;
       agentTurnScope?.release();
       agentTurnScope = null;
+      const sign = this.title.setBusy(false);
+      if (sign) this.terminal.write(sign);
       this.handlers.call("shell:on-processing-redraw");
     });
 

@@ -128,7 +128,8 @@ async function main(): Promise<void> {
   if (process.env.DEBUG) {
     console.error('[agent-sh] Setting up interactive frontend...');
   }
-  process.stdout.write(`\x1b]0;agent-sh\x07`);
+  // Only when the title is agent-sh's: promptIndicator off leaves it to the shell.
+  if (getSettings().promptIndicator !== false) process.stdout.write(`\x1b]0;ash\x07`);
 
   const cols = process.stdout.columns || 80;
   const rows = process.stdout.rows || 24;

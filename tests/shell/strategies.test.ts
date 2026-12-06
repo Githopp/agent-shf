@@ -122,6 +122,19 @@ test("bash strategy omits the title indicator when showIndicator is false", () =
   }
 });
 
+test("bash strategy's title carries only the folder when showIndicator is true", () => {
+  const opts = makeOpts();
+  const cfg = bashStrategy.prepareSpawn(opts);
+  try {
+    const rc = fs.readFileSync(path.join(cfg.tmpDir!, ".bashrc"), "utf8");
+    assert.match(rc, /\]0;/);
+    assert.doesNotMatch(rc, /agent-sh:/);
+  } finally {
+    cleanup(cfg.tmpDir);
+    cleanup(opts.tmpDirRoot);
+  }
+});
+
 test("bash strategy substitutes a different instance tag per call (nested instances)", () => {
   const a = bashStrategy.prepareSpawn(makeOpts({ instanceTag: "id=aaaaaa" }));
   const b = bashStrategy.prepareSpawn(makeOpts({ instanceTag: "id=bbbbbb" }));
@@ -203,6 +216,19 @@ test("zsh strategy falls back to HOME when ZDOTDIR is unset", () => {
   }
 });
 
+test("zsh strategy's title carries only the folder when showIndicator is true", () => {
+  const opts = makeOpts();
+  const cfg = zshStrategy.prepareSpawn(opts);
+  try {
+    const rc = fs.readFileSync(path.join(cfg.tmpDir!, ".zshrc"), "utf8");
+    assert.match(rc, /\]0;/);
+    assert.doesNotMatch(rc, /agent-sh:/);
+  } finally {
+    cleanup(cfg.tmpDir);
+    cleanup(opts.tmpDirRoot);
+  }
+});
+
 test("zsh strategy chains onto an existing zle-line-init widget rather than clobbering it", () => {
   const cfg = zshStrategy.prepareSpawn(makeOpts());
   try {
@@ -275,6 +301,19 @@ test("fish strategy chains onto an existing fish_prompt rather than clobbering i
     assert.match(init, /__agent_sh_orig_fish_prompt/);
   } finally {
     cleanup(cfg.tmpDir);
+  }
+});
+
+test("fish strategy's title carries only the folder when showIndicator is true", () => {
+  const opts = makeOpts();
+  const cfg = fishStrategy.prepareSpawn(opts);
+  try {
+    const init = fs.readFileSync(path.join(cfg.tmpDir!, "init.fish"), "utf8");
+    assert.match(init, /\]0;/);
+    assert.doesNotMatch(init, /agent-sh:/);
+  } finally {
+    cleanup(cfg.tmpDir);
+    cleanup(opts.tmpDirRoot);
   }
 });
 

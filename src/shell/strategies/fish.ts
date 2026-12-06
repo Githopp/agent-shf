@@ -5,8 +5,11 @@ import type { ShellStrategy, PrepareSpawnOpts, ShellSpawnConfig } from "./types.
 // $hostname is set by fish itself — avoids shelling out to hostname(1), which
 // isn't installed everywhere (e.g. Arch without inetutils).
 const OSC7_CMD = 'printf "\\e]7;file://%s%s\\a" "$hostname" "$PWD"';
+// The title carries only the folder: agent-sh's WindowTitle adds the `ash`
+// mark (and the turn sign) as the sequence reaches the terminal. fish_title
+// overrides the title on its own anyway.
 const TITLE_CMD =
-  'printf "\\e]0;⚡ agent-sh: %s\\a" (string replace -- "$HOME" "~" "$PWD")';
+  'printf "\\e]0;%s\\a" (string replace -- "$HOME" "~" "$PWD")';
 
 export const fishStrategy: ShellStrategy = {
   name: "fish",
