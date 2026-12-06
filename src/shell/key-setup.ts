@@ -379,6 +379,32 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     save(entries, `${key} removed${freed.length > 0 ? `, and its aliases ${freed.join(" ")}` : ""}`);
   };
 
+  /** The ← picker in a mode's prompt kept its changes: save them to the
+   *  key's entry, as /backend would. The live mode already has them, so no
+   *  reload() — that would close the open mode. */
+  bus.on("agent-modes:save", (e) => {
+    const before = editable(e.key);
+    const cfg: Record<string, unknown> = { ...before };
+    if (e.access) Object.assign(cfg, withAccess(before, e.access, true));
+    if (e.history !== undefined) cfg.history = e.history ? undefined : false;
+    if (e.web !== undefined) {
+      const own: JailSettings = typeof cfg.jail === "object" && cfg.jail !== null ? { ...(cfg.jail as JailSettings) } : {};
+      own.web = e.web;
+      cfg.jail = Object.keys(own).length > 0 ? own : true;
+    }
+    if (e.model) {
+      Object.assign(cfg, {
+        backend: e.model.backend, model: e.model.id, provider: e.model.provider, preset: undefined,
+      });
+    }
+    if (e.preset) Object.assign(cfg, { preset: e.preset, backend: undefined, model: undefined, provider: undefined });
+    // Deprecated: the modes do not follow up by themselves any more.
+    cfg.followUp = undefined;
+    if (settings.update({ agentModes: { [e.key]: cfg } }) === false) {
+      error(`${e.key}: not saved: settings.json could not be written`);
+    }
+  });
+
   const summary = (): void => {
     const lines = orderedKeys()
       .filter((key) => stateOf(key).kind !== "free")

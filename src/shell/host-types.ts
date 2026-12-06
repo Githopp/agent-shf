@@ -84,6 +84,8 @@ export interface ModePicker {
   cycle(delta: -1 | 1): boolean;
   /** Restore every choice from before the picker opened. */
   cancel(): void;
+  /** The picker closed keeping its changes (not Esc): save them. */
+  commit?(): void;
   /** Choices besides the model, drawn left of it while the picker is open
    *  (`h:on  rw  [ash (strata/swift-1.5)]`). Without segments the picker
    *  has the model (or preset) only. */

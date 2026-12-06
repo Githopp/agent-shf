@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventBus } from "../../src/core/event-bus.js";
+import type { BusEvents } from "../../src/core/event-bus.js";
 import { mountAgentModes, registerAgentModes, resolveAgentModes, SAFE_TRIGGERS, TERMINAL_EXPLAINER_PROMPT, TERMINAL_HELPER_PROMPT } from "../../src/shell/agent-modes.js";
 import { modePromptIcon, styledIcon, triggerColour } from "../../src/shell/mode-style.js";
 import { palette as p } from "../../src/utils/palette.js";
@@ -18,8 +19,11 @@ function captureModes() {
    *  compare only what they are about. */
   const helped: string[] = [];
   const explained: string[] = [];
+  /** What the ← picker kept and asked key-setup to save. */
+  const saves: Array<BusEvents["agent-modes:save"]> = [];
   bus.on("input-mode:register", (mode) => modes.push(mode));
   bus.on("config:switch-model", (event) => switches.push(event));
+  bus.on("agent-modes:save", (event) => saves.push(event));
   bus.on("agent:submit", (event) => {
     const builtin = event.systemPrompt?.text;
     if (builtin === TERMINAL_HELPER_PROMPT || builtin === TERMINAL_EXPLAINER_PROMPT) {
@@ -30,7 +34,7 @@ function captureModes() {
       submits.push(event);
     }
   });
-  return { bus, modes, switches, submits, helped, explained };
+  return { bus, modes, switches, submits, helped, explained, saves };
 }
 
 test("no agentModes setting: > and the built-in ? that explains the terminal", () => {
@@ -1010,4 +1014,96 @@ test("typing in the model picker narrows ↑/↓ to the matching models and pick
   assert.equal(picker.search!("x"), false, "a switch other than the model is not searched");
   picker.cancel();
   assert.equal(agent!.promptInfo!(), undefined, "cancel restores the model from before");
+});
+
+// ── the picks are saved to settings.json ────────────────────────────
+
+test("← ↑/↓ on access then commit: the built-in ? is saved as read-write", () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const explain = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call })
+    .find((m) => m.trigger === "?")!;
+  const picker = explain.picker!()!;
+  picker.focus!(-1);
+  picker.cycle(1);                          // t → rw
+  picker.commit!();
+  assert.deepEqual(h.saves, [{ key: "?", access: "rw" }], "only the level that moved");
+});
+
+test("commit saves only what changed: history off; nothing when nothing moved; never after Esc", () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+
+  agent!.picker!()!.commit!();
+  assert.deepEqual(h.saves, [], "opened and closed without a change: nothing to write");
+
+  const picker = agent!.picker!()!;
+  picker.focus!(-1);
+  picker.focus!(-1);                        // h
+  picker.cycle(1);                          // h:off
+  picker.commit!();
+  assert.deepEqual(h.saves, [{ key: ">", history: false }]);
+
+  const undone = agent!.picker!()!;
+  undone.focus!(-1);
+  undone.focus!(-1);
+  undone.cycle(1);                          // back on
+  undone.cancel();
+  undone.commit!();
+  assert.deepEqual(h.saves, [{ key: ">", history: false }], "Esc restored it: nothing to save");
+});
+
+test("the jail's web is saved with the access level, and only while it is j", () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS, caps: { ash: { ...FULL, jail: true } } });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  const picker = agent!.picker!()!;
+  picker.focus!(-1);
+  picker.cycle(1);                          // rw → r
+  picker.cycle(1);                          // r → j, and w appears
+  picker.commit!();
+  assert.deepEqual(h.saves, [{ key: ">", access: "j" }], "web unchanged: left out");
+
+  const again = agent!.picker!()!;
+  again.focus!(-1);                         // w: j, so it sits left of the model
+  again.cycle(1);                           // web off
+  again.commit!();
+  assert.deepEqual(h.saves.at(-1), { key: ">", web: false }, "jailed, so the web goes too");
+
+  const left = agent!.picker!()!;
+  left.focus!(-1);                          // w
+  left.cycle(1);                            // web back on: a change
+  left.focus!(-1);                          // rw
+  left.cycle(1);                            // j → t: not jailed any more
+  left.commit!();
+  assert.deepEqual(h.saves.at(-1), { key: ">", access: "t" }, "with t the web change says nothing");
+});
+
+test("a model pick is saved with the backend it was picked on", () => {
+  const h = withBackends({ active: "pi", models: MODEL_LISTS });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  const picker = agent!.picker!()!;
+  picker.cycle(1);                          // pi's first model
+  picker.commit!();
+  assert.deepEqual(h.saves, [{ key: ">", model: { backend: "pi", id: "deepseek", provider: "mistral" } }]);
+});
+
+test("with presets, the preset the picker kept is saved by its label", () => {
+  const h = withBackends({ active: "ash" });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), {
+    presets: PRESETS, call: h.call,
+    initialIdentity: { name: "ash", model: "qwen", provider: "strata" },
+  });
+  const picker = agent!.picker!()!;
+  picker.cycle(1);                          // strata qwen → pi deepseek
+  picker.commit!();
+  assert.deepEqual(h.saves, [{ key: ">", preset: "pi deepseek" }]);
+});
+
+test("an alias key saves under the key it opens: # on >", () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({ agentModes: { "#": ">" } }), { presets: [], call: h.call });
+  const picker = agent!.picker!("#")!;
+  picker.focus!(-1);
+  picker.cycle(1);
+  picker.commit!();
+  assert.deepEqual(h.saves, [{ key: ">", access: "r" }], "the settings entry is the mode's own key");
 });

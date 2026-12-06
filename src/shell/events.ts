@@ -70,6 +70,16 @@ declare module "../core/event-bus.js" {
     /** Open the mode and submit `query` in it, as if typed. Ignored unless
      *  the shell prompt is idle and empty and no agent turn is running. */
     "input-mode:run": { id: string; query: string };
+    /** The ← picker in the prompt closed keeping its changes: write them to
+     *  settings.json (`agentModes[key]`), only the fields that changed. */
+    "agent-modes:save": {
+      key: string;
+      access?: "rw" | "r" | "j" | "t";
+      history?: boolean;
+      web?: boolean;
+      model?: { backend: string; id: string; provider?: string };
+      preset?: string;
+    };
     "input:keypress": { key: string };
     "input:intercept": { data: string; consumed: boolean };
     "input:redraw": Record<string, never>;

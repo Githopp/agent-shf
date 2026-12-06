@@ -635,6 +635,7 @@ test("another trigger as the first key switches mode; deleting back to one chara
 function pickerHarness() {
   const models = ["deepseek", "large", "qwen"];
   let index = 0;
+  let commits = 0;
   const log: string[] = [];
   const h = makeHarness({
     mode: {
@@ -649,11 +650,12 @@ function pickerHarness() {
             return true;
           },
           cancel() { index = before; log.push("cancel"); },
+          commit() { commits++; },
         };
       },
     },
   });
-  return { ...h, log, model: () => models[index] };
+  return { ...h, log, model: () => models[index], commits: () => commits };
 }
 
 test("← on the empty input highlights the model, ↑/↓ step it, Enter keeps it and sends nothing", () => {
@@ -706,6 +708,7 @@ function segmentHarness() {
   const segs = ["h:on", "rw"];
   let focus = segs.length;                    // the model
   const values: Record<string, string> = { "h:on": "h:on", rw: "rw" };
+  let commits = 0;
   const h = makeHarness({
     mode: {
       promptInfo: () => "ash (strata/swift)",
@@ -717,6 +720,7 @@ function segmentHarness() {
           return true;
         },
         cancel() { values["h:on"] = "h:on"; values.rw = "rw"; },
+        commit() { commits++; },
         segments: () => segs.map((key, i) => ({ text: values[key]!, focused: i === focus })),
         focus(delta: -1 | 1) {
           const next = focus + delta;
@@ -728,7 +732,7 @@ function segmentHarness() {
       }),
     },
   });
-  return { ...h, values };
+  return { ...h, values, commits: () => commits };
 }
 
 test("segments: ← walks left through them, ↑/↓ change the focused one, → past the model ends", () => {
@@ -782,6 +786,51 @@ test("segments: Esc restores every segment", async () => {
   h.handler.handleInput("\x1b");
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(h.values.rw, "rw");
+});
+
+test("the picker saves what it keeps — Enter, → past the model, a key typed, ⌫ — and nothing on Esc", async () => {
+  const enter = segmentHarness();
+  enter.handler.handleInput(">");
+  enter.handler.handleInput("\x1b[D");
+  enter.handler.handleInput("\x1b[D");
+  enter.handler.handleInput("\x1b[B");             // rw → r
+  enter.handler.handleInput("\r");                 // the card: the pick stays
+  assert.equal(enter.commits(), 1, "Enter keeps the pick and saves it, once");
+
+  const right = segmentHarness();
+  right.handler.handleInput(">");
+  right.handler.handleInput("\x1b[D");
+  right.handler.handleInput("\x1b[D");
+  right.handler.handleInput("\x1b[B");
+  right.handler.handleInput("\x1b[C");
+  right.handler.handleInput("\x1b[C");             // past the model: back to the input
+  assert.equal(right.commits(), 1, "→ past the rightmost saves it, once");
+
+  const typed = pickerHarness();
+  typed.handler.handleInput(">");
+  typed.handler.handleInput("\x1b[D");
+  typed.handler.handleInput("\x1b[B");
+  type(typed, "ok");
+  assert.equal(typed.commits(), 1, "the first key typed closes the picker and saves it, once");
+
+  const backspace = pickerHarness();
+  backspace.handler.handleInput(">");
+  backspace.handler.handleInput("\x1b[D");
+  backspace.handler.handleInput("\x1b[B");
+  backspace.handler.handleInput("\x7f");           // ⌫ on the empty input
+  assert.equal(backspace.commits(), 1, "⌫ on the empty input saves it, once");
+
+  const esc = pickerHarness();
+  esc.handler.handleInput(">");
+  esc.handler.handleInput("\x1b[D");
+  esc.handler.handleInput("\x1b[B");
+  esc.handler.handleInput("\x03");                 // Ctrl-C
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  esc.handler.handleInput("\x1b[D");
+  esc.handler.handleInput("\x1b[B");
+  esc.handler.handleInput("\x1b");                 // Esc
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(esc.commits(), 0, "Esc and Ctrl-C restore instead: nothing is saved");
 });
 
 test("← moves through the text first; a mode without a picker keeps ← and ↑ as before", () => {

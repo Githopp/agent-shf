@@ -47,13 +47,18 @@ async function setup(agentModes: Record<string, unknown> = {}) {
   core.bus.on("ui:info", ({ message }) => infos.push(message));
   core.bus.on("ui:error", ({ message }) => errors.push(message));
   const modes = mountAgentModes(core.bus, () => settings.get(), { call: ctx.call });
-  registerKeySetup({ bus: core.bus, call: ctx.call, advise: ctx.advise, settings, modes });
+  /** How often /backend registered the modes again (the picker must not). */
+  const reloads: number[] = [];
+  registerKeySetup({
+    bus: core.bus, call: ctx.call, advise: ctx.advise, settings,
+    modes: { ...modes, reload: () => { reloads.push(1); modes.reload(); } },
+  });
   const menu = (args: string) => core.bus.emitPipe("autocomplete:request", {
     buffer: `/backend ${args}`, command: "/backend", commandArgs: args, items: [],
   }).items.map((item) => ({ ...item, name: item.name.slice("/backend ".length) }));
   const run = (args: string) => core.bus.emit("command:execute", { name: "/backend", args });
   const keys = () => settings.get().agentModes as Record<string, unknown>;
-  return { core, settings, live, infos, errors, menu, run, keys };
+  return { core, settings, live, infos, errors, menu, run, keys, reloads };
 }
 
 test("/backend lists your backend, then every key: its own ones, aliases, free ones", async () => {
@@ -214,4 +219,48 @@ test("a jailed key has a web field: on, off, or the jail settings' default; it s
   assert.match(s.errors.at(-1)!, /only for a jailed key/);
   s.run("@ web maybe");
   assert.match(s.errors.at(-1)!, /on, off or default/);
+});
+
+// ── the ← picker's changes, saved to settings.json ──────────────────
+
+test("the picker's access change is saved as /backend saves it, without reloading the modes", async () => {
+  const s = await setup();
+  s.core.bus.emit("agent-modes:save", { key: "?", access: "rw" });
+  assert.deepEqual(s.keys()["?"], { label: "explain" }, "read-write: no terminalOnly left");
+  assert.deepEqual(s.reloads, [], "the live mode has it already: a reload would close it");
+  assert.deepEqual(s.errors, [], "nothing said on success");
+});
+
+test("a saved key drops the deprecated followUp", async () => {
+  const s = await setup({ ">": { followUp: "interactive", backend: "pi" } });
+  s.core.bus.emit("agent-modes:save", { key: ">", history: false });
+  assert.deepEqual(s.keys()[">"], { backend: "pi", history: false });
+});
+
+test("a model picked in the prompt is saved with its backend, provider, and no preset", async () => {
+  const s = await setup({ ">": { preset: "claude opus" } });
+  s.core.bus.emit("agent-modes:save", { key: ">", model: { backend: "pi", id: "large", provider: "mistral" } });
+  assert.deepEqual(s.keys()[">"], { backend: "pi", model: "large", provider: "mistral" });
+});
+
+test("a preset picked in the prompt replaces the key's backend and model", async () => {
+  const s = await setup({ ">": { backend: "pi", model: "large", provider: "mistral" } });
+  s.core.bus.emit("agent-modes:save", { key: ">", preset: "claude opus" });
+  assert.deepEqual(s.keys()[">"], { preset: "claude opus" });
+});
+
+test("the jail's web picked in the prompt lands in the key's jail, with the access level", async () => {
+  const s = await setup({ "@": { label: "fix", backend: "ash" } });
+  s.core.bus.emit("agent-modes:save", { key: "@", access: "j", web: false });
+  assert.deepEqual(s.keys()["@"], { label: "fix", backend: "ash", jail: { web: false } });
+  s.core.bus.emit("agent-modes:save", { key: "@", access: "rw" });
+  assert.deepEqual(s.keys()["@"], { label: "fix", backend: "ash" }, "read-write drops the jail");
+});
+
+test("a settings.json that cannot be written is reported, and the live mode keeps its pick", async () => {
+  const s = await setup();
+  s.settings.update = () => false;
+  s.core.bus.emit("agent-modes:save", { key: ">", access: "r" });
+  assert.deepEqual(s.errors, [">: not saved: settings.json could not be written"]);
+  assert.equal(">" in s.keys(), false);
 });

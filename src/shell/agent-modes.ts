@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { BackendCapabilities, EventBus } from "../core/event-bus.js";
+import type { BackendCapabilities, BusEvents, EventBus } from "../core/event-bus.js";
 import {
   JAIL_WEB_DEFAULT, mergeJailSettings,
   type AgentModeConfig, type AgentModeSetting, type AgentPreset, type JailSettings, type Settings,
@@ -584,9 +584,11 @@ export function registerAgentModes(
     }
 
     const pinned = pinnedTarget(mode, presets);
-    /** This mode's switches, changed with ← in the prompt: they hold for the
-     *  rest of the session, settings stay untouched. The access level
-     *  (read-write, read-only, jailed, terminal-only) is these three. */
+    /** This mode's switches, changed with ← in the prompt: while the picker
+     *  is open they live here, and when it closes keeping them they are
+     *  saved to settings.json (`agentModes`, see agent-modes:save). The
+     *  access level (read-write, read-only, jailed, terminal-only) is these
+     *  three. */
     const state = {
       readOnly: mode.readOnly, jail: mode.jail, terminalOnly: mode.terminalOnly,
       history: mode.history,
@@ -595,8 +597,8 @@ export function registerAgentModes(
     /** The next query runs jailed (read-only and terminal-only win). */
     const jailedNow = (): boolean => state.jail && !state.readOnly && !state.terminalOnly;
     /** The model picked in this mode's prompt (← then ↑/↓) and the backend
-     *  it was picked on: it answers this mode's queries there for the rest
-     *  of the session, settings stay untouched. */
+     *  it was picked on: it answers this mode's queries there, and the
+     *  picker saves it to settings.json when it closes keeping it. */
     let picked: (ModelRef & { backend: string }) | null = null;
     /** Who the mode asks, before the fallback: its pin, the preset picked
      *  with ↑/↓, or your backend. */
@@ -705,10 +707,14 @@ export function registerAgentModes(
       return !r.from && r.missing.some((need) => need === "readOnly" || need === "jail");
     };
 
+    /** The access level these switches are now, as /backend names it. */
+    const accessLevel = (s: typeof state): "rw" | "r" | "j" | "t" =>
+      s.terminalOnly ? "t" : s.readOnly ? "r" : s.jail ? "j" : "rw";
+
     const segmentText = (segment: Segment): string => {
       switch (segment) {
         case "h": return state.history ? "h:on" : "h:off";
-        case "rw": return state.terminalOnly ? "t" : state.readOnly ? "r" : state.jail ? "j" : "rw";
+        case "rw": return accessLevel(state);
         case "w": return state.web ? "w:on" : "w:off";
         default: return "";
       }
@@ -799,10 +805,21 @@ export function registerAgentModes(
     };
 
     /** ← in the prompt: h and rw left of the model (or preset); ←/→ pick
-     *  one, ↑/↓ change it, Esc restores them all, Enter prints the card. */
+     *  one, ↑/↓ change it, Esc restores them all, Enter prints the card.
+     *  Closing with the picks kept saves the ones that changed. */
     const segmentPicker = (key?: string): ModePicker => {
       const main = !pinned && presets.length > 0 ? selector.picker() : modelPicker();
       const before = { ...state };
+      const pickedBefore = picked;
+      /** The preset ↑/↓ steps in a mode that follows your backend, undefined
+       *  when it has none (a pinned mode steps the models instead). */
+      const presetNow = (): string | undefined =>
+        pinned || presets.length === 0 ? undefined : selector.current()?.label;
+      const presetBefore = presetNow();
+      /** The same model on the same backend (a search can remake a pick). */
+      const samePick = (a: typeof picked, b: typeof picked): boolean =>
+        a === b || (a !== null && b !== null
+          && a.backend === b.backend && a.id === b.id && a.provider === b.provider);
       let focus: Segment = "model";
       // w (the jail's web) sits right of rw while that shows j.
       const order = (): Segment[] => [
@@ -833,6 +850,23 @@ export function registerAgentModes(
         cancel() {
           Object.assign(state, before);
           main?.cancel();
+        },
+        /** Enter, → past the model or typing kept the picks: save the ones
+         *  that changed to settings.json (key-setup writes them). Nothing
+         *  changed, nothing written. */
+        commit() {
+          const patch: Partial<BusEvents["agent-modes:save"]> & { key: string } = { key: mode.trigger };
+          const access = accessLevel(state);
+          if (access !== accessLevel(before)) patch.access = access;
+          if (state.history !== before.history) patch.history = state.history;
+          // The jail's web only means something while the mode is jailed.
+          if (access === "j" && state.web !== before.web) patch.web = state.web;
+          if (picked && !samePick(picked, pickedBefore)) {
+            patch.model = { backend: picked.backend, id: picked.id, provider: picked.provider };
+          }
+          const preset = presetNow();
+          if (preset && preset !== presetBefore) patch.preset = preset;
+          if (Object.keys(patch).length > 1) bus.emit("agent-modes:save", patch);
         },
         segments: () => order()
           .filter((segment) => segment !== "model")

@@ -811,10 +811,14 @@ export class InputHandler {
         if (key === "prev" || key === "next") picker.cycle(key === "prev" ? -1 : 1);
         else if (key === "left") picker.focus?.(-1);
         // → moves right through the segments; from the rightmost it returns
-        // to the input, keeping every pick.
-        else if (key === "right" && !picker.focus?.(1)) this.picking = null;
+        // to the input, keeping and saving every pick.
+        else if (key === "right" && !picker.focus?.(1)) {
+          this.picking = null;
+          picker.commit?.();
+        }
         else if (key === "enter") {
           this.picking = null;
+          picker.commit?.();
           const card = picker.card?.(this.view.columns) ?? [];
           if (card.length > 0) {
             this.printCard(card);
@@ -865,10 +869,11 @@ export class InputHandler {
       if (this.picking) {
         // Esc and Ctrl-C leave the picker with the choice from before ←;
         // Backspace on the empty input only leaves it. Any other key keeps
-        // the pick and does what it does without the picker.
+        // the pick, saves it, and does what it does without the picker.
         const picker = this.picking;
         this.picking = null;
         if (act.action === "cancel") picker.cancel();
+        else picker.commit?.();
         this.redrawModePrompt();
         if (act.action === "cancel" || act.action === "delete-empty") return;
       }
