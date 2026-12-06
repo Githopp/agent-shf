@@ -74,7 +74,7 @@ test("a key's menu lists its fields; a field's menu its values, with what each b
   const s = await setup();
   assert.deepEqual(s.menu("? ").map((i) => [i.name, !!i.edit]), [
     ["? backend", false], ["? model", false], ["? access", false], ["? history", false],
-    ["? follow-up", false], ["? label", true], ["? remove", false],
+    ["? label", true], ["? remove", false],
   ]);
   assert.deepEqual(s.menu("> ").map((i) => i.name).includes("> remove"), false, "> stays");
   const access = s.menu("? access ");
@@ -102,10 +102,9 @@ test("setting a field saves it and registers the keys again at once", async () =
   assert.deepEqual(s.keys()["?"], { label: "why", readOnly: true, backend: "claude-code", history: false });
   assert.equal(s.live.get("?")!.label, "why");
   s.run("? history on");
-  s.run("? follow-up interactive");
-  assert.deepEqual(s.keys()["?"], { label: "why", readOnly: true, backend: "claude-code", followUp: "interactive" });
+  assert.deepEqual(s.keys()["?"], { label: "why", readOnly: true, backend: "claude-code" });
   s.run("? backend default");
-  assert.deepEqual(s.keys()["?"], { label: "why", readOnly: true, followUp: "interactive" });
+  assert.deepEqual(s.keys()["?"], { label: "why", readOnly: true });
   assert.deepEqual(s.errors, []);
 });
 
@@ -180,7 +179,7 @@ test("wrong values are refused with what is allowed, and nothing is saved", asyn
   assert.deepEqual(s.errors, [
     "/backend ? access: one of rw, r, j, t",
     "No backend \"nope\" (available: ash, claude-code, pi)",
-    "/backend ?: set one of backend, model, access, web, history, follow-up, label, remove",
+    "/backend ?: set one of backend, model, access, web, history, label, remove",
   ]);
   assert.equal("?" in s.keys(), false);
 });

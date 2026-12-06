@@ -1,8 +1,8 @@
 /**
  * /backend sets up the keys that open agent modes, without editing
  * settings.json: which backend and model each key asks, what it may do
- * (read-write, read-only, jailed, terminal only), a jail's web, history,
- * follow-up, its label; new keys from the free ones, and removing keys. Every change is
+ * (read-write, read-only, jailed, terminal only), a jail's web, history, its
+ * label; new keys from the free ones, and removing keys. Every change is
  * saved to settings.json (agentModes) and the modes are registered again at
  * once, so it applies to the next query.
  *
@@ -32,7 +32,7 @@ import {
 } from "./agent-modes.js";
 
 /** The fields of a key, in the order its menu lists them. */
-const FIELDS = ["backend", "model", "access", "web", "history", "follow-up", "label", "remove"] as const;
+const FIELDS = ["backend", "model", "access", "web", "history", "label", "remove"] as const;
 type Field = (typeof FIELDS)[number];
 
 const ACCESS = {
@@ -150,7 +150,6 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     const parts = [labelOf(key, cfg), backendText(cfg), ACCESS[accessOf(cfg)].split(":")[0]!];
     if (accessOf(cfg) === "j" && webOf(cfg).startsWith("off")) parts.push("web off");
     if (cfg.history === false) parts.push("history off");
-    else if (cfg.followUp === "interactive") parts.push("follow-up interactive");
     const aliases = aliasesOf(key);
     if (aliases.length > 0) parts.push(`also ${aliases.join(" ")}`);
     return parts.join(" · ");
@@ -194,14 +193,6 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     rows.push(
       { value: "history", description: cfg.history === false ? "off — a folder agent, no terminal history" : "on — your recent commands reach the agent" },
     );
-    if (cfg.history !== false) {
-      rows.push({
-        value: "follow-up",
-        description: cfg.followUp === "interactive"
-          ? "interactive — the agent comes back after a command runs"
-          : "direct — a command runs and you stay at the shell",
-      });
-    }
     rows.push({ value: "label", description: `${labelOf(key, cfg)} — type a new one`, edit: true });
     if (state.kind === "alias") rows.push({ value: "remove", description: `${key} stops opening ${state.target}` });
     else if (state.kind === "own" && key !== ">") rows.push({ value: "remove", description: `take ${key} away` });
@@ -274,11 +265,6 @@ export function registerKeySetup(deps: KeySetupDeps): void {
         return [
           { value: "on", description: "your recent commands and their output reach the agent", active: cfg.history !== false },
           { value: "off", description: "a folder agent: a fresh coding agent here, no terminal history", active: cfg.history === false },
-        ];
-      case "follow-up":
-        return [
-          { value: "direct", description: "a command runs and you stay at the shell", active: cfg.followUp !== "interactive" },
-          { value: "interactive", description: "the agent comes back to explain the result", active: cfg.followUp === "interactive" },
         ];
       default:
         return [];
@@ -361,10 +347,6 @@ export function registerKeySetup(deps: KeySetupDeps): void {
         if (value !== "on" && value !== "off") return error(`/backend ${key} history: on or off`);
         cfg.history = value === "off" ? false : undefined;
         break;
-      case "follow-up":
-        if (value !== "direct" && value !== "interactive") return error(`/backend ${key} follow-up: direct or interactive`);
-        cfg.followUp = value === "interactive" ? "interactive" : undefined;
-        break;
       case "label":
         cfg.label = value || undefined;
         break;
@@ -378,7 +360,6 @@ export function registerKeySetup(deps: KeySetupDeps): void {
       access: () => ACCESS[accessOf(after)].split(":")[0]!,
       web: () => webOf(after),
       history: () => (after.history === false ? "off" : "on"),
-      "follow-up": () => after.followUp ?? "direct",
       label: () => labelOf(key, after),
       remove: () => "",
     };

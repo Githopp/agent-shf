@@ -125,7 +125,7 @@ export class InputHandler {
    *  which the prompt shows as the icon. */
   private modeKey = "";
   /** The key each mode was last opened with, kept when it reopens by itself
-   *  (after a response, a follow-up): the sign you keep seeing is yours. */
+   *  (after a response): the sign you keep seeing is yours. */
   private openedWith = new Map<string, string>();
   private pendingReturnMode: string | null = null;
   private modes = new Map<string, InputModeConfig>();

@@ -529,25 +529,25 @@ test("the active backend's live list wins; a backend that lists nothing has no m
   assert.ok(rp.segments!().length > 0, "the h and rw segments are still there");
 });
 
-// ── ← segments: rw, h, f and the card ─────────────────────────────
+// ── ← segments: rw, h and the card ────────────────────────────────
 
 const segmentTexts = (picker: ModePicker): string[] =>
   picker.segments!().map((s) => (s.focused ? `[${s.text}]` : s.text) + (s.muted ? "!" : ""));
 
-test("← segments: f h rw left of the model; ← and → move the focus, → past the model ends", () => {
+test("← segments: h rw left of the model; ← and → move the focus, ← past h ends", () => {
   const h = withBackends({ active: "ash", models: MODEL_LISTS });
   const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
   const picker = agent!.picker!()!;
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "rw"], "the model is focused first");
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw"], "the model is focused first");
   assert.equal(picker.focus!(1), false, "→ on the model leaves the picker");
   assert.equal(picker.focus!(-1), true);
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[rw]"]);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "[rw]"]);
   picker.focus!(-1);
   picker.focus!(-1);
-  assert.deepEqual(segmentTexts(picker), ["[f:direct]", "h:on", "rw"]);
-  assert.equal(picker.focus!(-1), false, "f is the leftmost");
+  assert.deepEqual(segmentTexts(picker), ["[h:on]", "rw"]);
+  assert.equal(picker.focus!(-1), false, "h is the leftmost");
   picker.cycle(1);
-  assert.deepEqual(segmentTexts(picker), ["[f:interactive]", "h:on", "rw"]);
+  assert.deepEqual(segmentTexts(picker), ["[h:off]", "rw"], "↑/↓ changes the focused switch in place");
 });
 
 test("rw ⇄ r switches read-only for the session; the indicator follows; Esc restores", async () => {
@@ -558,7 +558,7 @@ test("rw ⇄ r switches read-only for the session; the indicator follows; Esc re
   const picker = agent!.picker!()!;
   picker.focus!(-1);
   picker.cycle(1);
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[r]"]);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "[r]"]);
   assert.equal(agent!.indicator, "○");
   agent!.onSubmit("look", h.bus);
   await flush();
@@ -578,7 +578,7 @@ test("the access switch goes rw → r → j (jailed) → rw; ◐ marks the jail;
   picker.focus!(-1);
   picker.cycle(1);
   picker.cycle(1);
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[j]", "w:on"], "with j, the jail's web shows right of it");
+  assert.deepEqual(segmentTexts(picker), ["h:on", "[j]", "w:on"], "with j, the jail's web shows right of it");
   assert.equal(agent!.indicator, "◐");
   assert.match(picker.card!(80).map(strip).join("\n"), /access\s+jailed — files change only in this project/);
   assert.match(picker.card!(80).map(strip).join("\n"), /web\s+on — the internet; nothing on this machine is reachable/);
@@ -590,9 +590,9 @@ test("the access switch goes rw → r → j (jailed) → rw; ◐ marks the jail;
   const again = agent!.picker!()!;
   again.focus!(-2);
   again.cycle(1);
-  assert.deepEqual(segmentTexts(again), ["f:direct", "h:on", "[rw]"], "j wraps to rw, and w goes");
+  assert.deepEqual(segmentTexts(again), ["h:on", "[rw]"], "j wraps to rw, and w goes");
   again.cycle(-1);
-  assert.deepEqual(segmentTexts(again), ["f:direct", "h:on", "[j]", "w:on"], "↑ goes back");
+  assert.deepEqual(segmentTexts(again), ["h:on", "[j]", "w:on"], "↑ goes back");
 });
 
 test("w turns the jail's web off and on for the session; the card says what each means", async () => {
@@ -606,13 +606,13 @@ test("w turns the jail's web off and on for the session; the card says what each
   }), { presets: [], call: h.call });
   const picker = agent!.picker!()!;
   picker.focus!(-1);
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "j", "[w:on]"]);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "j", "[w:on]"]);
   const card = picker.card!(80).map(strip).join("\n");
   assert.match(card, /web\s+on — shares this machine's network \(pasta is not installed\)/);
   assert.match(card, /writable\s+the project, ~\/\.cache\/shared \(missing, left out\)/);
   assert.match(card, /readable\s+\/srv\/docs/);
   picker.cycle(1);
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "j", "[w:off]"]);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "j", "[w:off]"]);
   assert.match(picker.card!(80).map(strip).join("\n"), /web\s+off — loopback only \(nix still downloads through its daemon\)/);
   assert.doesNotMatch(picker.card!(80).map(strip).join("\n"), /\bapi\b/, "ash asks its API from outside the jail");
   agent!.onSubmit("q", h.bus);
@@ -621,10 +621,10 @@ test("w turns the jail's web off and on for the session; the card says what each
 
   const again = agent!.picker!()!;
   again.focus!(-1);
-  assert.deepEqual(segmentTexts(again), ["f:direct", "h:on", "j", "[w:off]"], "it holds for the session");
+  assert.deepEqual(segmentTexts(again), ["h:on", "j", "[w:off]"], "it holds for the session");
   again.cycle(1);
   again.cancel();
-  assert.deepEqual(segmentTexts(agent!.picker!()!), ["f:direct", "h:on", "j", "w:off"], "Esc undoes it");
+  assert.deepEqual(segmentTexts(agent!.picker!()!), ["h:on", "j", "w:off"], "Esc undoes it");
 });
 
 test("a backend that runs whole in the jail: with web off the card says it still reaches its API", () => {
@@ -644,7 +644,7 @@ test("a jail on a backend that cannot hold one is marked and the query refused",
   assert.equal(agent!.indicator, "◐");
   const picker = agent!.picker!()!;
   picker.focus!(-2);
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[j]!", "w:on"]);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "[j]!", "w:on"]);
   picker.cancel();
   agent!.onSubmit("q", h.bus);
   await flush();
@@ -669,7 +669,7 @@ test("read-only picked on a backend that cannot enforce it answers on ash; rw go
   const picker = agent!.picker!()!;
   picker.focus!(-1);
   picker.cycle(1);
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[r]"]);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "[r]"]);
   assert.equal(strip(agent!.promptInfo!()!), "ash");
   agent!.onSubmit("q", h.bus);
   await flush();
@@ -688,9 +688,9 @@ test("read-only on a backend that holds it with a jail (pi): it answers, given t
   const picker = agent!.picker!()!;
   picker.focus!(-1);
   picker.focus!(-1);
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[j]", "w:off"]);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "[j]", "w:off"]);
   picker.cycle(-1);
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "h:on", "[r]"]);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "[r]"]);
   assert.equal(agent!.promptInfo!(), undefined, "pi itself answers: no ash in its place");
   agent!.onSubmit("q", h.bus);
   await flush();
@@ -705,7 +705,7 @@ test("h:off: a folder agent — no shell history, and a new conversation each ti
   }), { presets: [], call: h.call });
 
   const picker = agent!.picker!()!;
-  assert.deepEqual(segmentTexts(picker), ["h:off", "rw"], "no f without history");
+  assert.deepEqual(segmentTexts(picker), ["h:off", "rw"]);
   agent!.onSubmit("one", h.bus);
   agent!.onSubmit("two", h.bus);
   assert.deepEqual(h.history, ["skip", "submit", "skip", "submit"]);
@@ -713,12 +713,12 @@ test("h:off: a folder agent — no shell history, and a new conversation each ti
   picker.focus!(-1);
   picker.focus!(-1);
   picker.cycle(1);
-  assert.deepEqual(segmentTexts(picker), ["f:direct", "[h:on]", "rw"]);
+  assert.deepEqual(segmentTexts(picker), ["[h:on]", "rw"]);
   agent!.onSubmit("three", h.bus);
   assert.deepEqual(h.history.slice(4), ["reset", "submit"], "history back on: fresh conversation, with history");
 });
 
-test("Enter's card names backend, model, access, history, follow-up and instructions", () => {
+test("Enter's card names backend, model, access, history and instructions", () => {
   const h = withBackends({ active: "ash", models: MODEL_LISTS });
   const [, helper] = registerAgentModes(h.bus, resolveAgentModes({
     agentModes: {
@@ -734,7 +734,6 @@ test("Enter's card names backend, model, access, history, follow-up and instruct
   assert.match(text, /model\s+strata\/qwen/);
   assert.match(text, /access\s+read-only/);
   assert.match(text, /history\s+on/);
-  assert.match(text, /follow-up\s+direct/);
   assert.match(text, /You are a terminal helper\./);
   assert.match(text, /One command at a time\./);
 });
@@ -810,7 +809,7 @@ test("the terminal helper is left out, not refused, on a backend without system 
   assert.deepEqual(h.refusals, []);
 });
 
-test("f:interactive: a command the mode's agent staged comes back to the agent when it finishes; f:direct does not", async () => {
+test("followUp: interactive in settings no longer opens the mode by itself after a command", async () => {
   const h = withBackends({ active: "ash" });
   const runs: Array<{ id: string; query: string }> = [];
   h.bus.on("input-mode:run", (e) => runs.push(e));
@@ -821,26 +820,18 @@ test("f:interactive: a command the mode's agent staged comes back to the agent w
 
   const ranStaged = async (mode: InputModeConfig, command: string) => {
     mode.onSubmit("what next?", h.bus);
+    // What the removed follow-up watched: a command staged by the mode's
+    // agent, then typed as !command, its end, and the prompt drawn again.
     h.bus.emit("shell:queue-command", { command });
     h.bus.emit("agent:processing-done", {} as never);
+    h.bus.emit("input-mode:shell-command", { id: mode.id, command });
     h.bus.emit("shell:command-done", { command, output: "", outputRaw: "", cwd: "/", exitCode: 0 });
     h.bus.emit("shell:prompt-ready", {});
     await flush();
   };
   await ranStaged(learn!, "df -h");
-  assert.deepEqual(runs.map((r) => r.id), [learn!.id]);
-  assert.match(runs[0]!.query, /`df -h` \(exit 0\)/);
-
   await ranStaged(direct!, "du -sh .");
-  assert.equal(runs.length, 1, "f:direct leaves you at the shell");
-
-  // f:interactive with history off would explain output it never sees.
-  const picker = learn!.picker!()!;
-  picker.focus!(-1);
-  picker.focus!(-1);
-  picker.cycle(1);                                     // h:on → h:off
-  await ranStaged(learn!, "free -m");
-  assert.equal(runs.length, 1);
+  assert.deepEqual(runs, [], "a finished command leaves you at the shell, whatever the settings say");
 });
 
 test("every safe key has a colour of its own; > takes the palette's accent (cyan), and no other key is cyan", () => {

@@ -11,7 +11,6 @@ import { modelDisplayName } from "../utils/model-label.js";
 import { renderBoxFrame } from "../utils/box-frame.js";
 import type { InputModeConfig, ModePicker } from "./host-types.js";
 import { modePromptIcon, styledIcon } from "./mode-style.js";
-import { watchFollowUps } from "./follow-up.js";
 
 /** One entry of a backend's model list. */
 export interface ModelRef {
@@ -19,8 +18,8 @@ export interface ModelRef {
   provider: string;
 }
 
-/** The parts of the ← picker, left to right: follow-up, history, access, model. */
-type Segment = "f" | "h" | "rw" | "w" | "model";
+/** The parts of the ← picker, left to right: history, access, model. */
+type Segment = "h" | "rw" | "w" | "model";
 
 /** Lines of a mode's own instructions the card shows before "… more lines". */
 const CARD_INSTRUCTION_LINES = 5;
@@ -163,7 +162,6 @@ export interface ResolvedAgentMode extends AgentModeConfig {
    *  for a key that is not jailed, for ← → j). */
   jailOptions: JailSettings;
   history: boolean;
-  followUp: "direct" | "interactive";
   /** The indicator came from settings, so toggling read-only keeps it. */
   indicatorSet: boolean;
 }
@@ -180,7 +178,6 @@ function defaultMode(trigger: string): ResolvedAgentMode {
     jail: false,
     jailOptions: {},
     history: true,
-    followUp: "direct",
     indicatorSet: false,
   };
 }
@@ -209,7 +206,6 @@ function resolveOne(trigger: string, raw: AgentModeConfig | boolean, jail?: Jail
     jail: jailed && !restricted,
     jailOptions: mergeJailSettings(jail, typeof cfg.jail === "object" && cfg.jail !== null ? cfg.jail : undefined),
     history: cfg.history !== false,
-    followUp: cfg.followUp === "interactive" ? "interactive" : "direct",
     indicatorSet: typeof cfg.indicator === "string",
   };
 }
@@ -496,10 +492,6 @@ export function registerAgentModes(
     offs.push(() => bus.off(event, fn));
   };
 
-  /** Per mode id: does a finished command bring the agent back (f:interactive)? */
-  const interactive = new Map<string, () => boolean>();
-  const followUps = watchFollowUps(bus, (id) => interactive.get(id)?.() ?? false);
-
   const memory: AgentModeMemory = deps.memory ?? { identity: null, identities: new Map(), home: null };
   if (deps.initialIdentity && !memory.identity) memory.identity = deps.initialIdentity;
   const identities = memory.identities;
@@ -595,7 +587,7 @@ export function registerAgentModes(
     /** This mode's switches, changed with ← in the prompt: they hold for the
      *  rest of the session, settings stay untouched. */
     const state = {
-      readOnly: mode.readOnly, jail: mode.jail, history: mode.history, followUp: mode.followUp,
+      readOnly: mode.readOnly, jail: mode.jail, history: mode.history,
       web: mode.jailOptions.web ?? JAIL_WEB_DEFAULT,
     };
     /** The next query runs jailed (read-only and terminal-only win). */
@@ -700,8 +692,6 @@ export function registerAgentModes(
     /** The history switch of this mode's last query: turning it over starts
      *  a new conversation (a folder agent should not carry terminal chatter). */
     let sentHistory: boolean | null = null;
-    // Follow-up needs your shell history: a folder agent never sees the output.
-    interactive.set(modeId(mode.trigger), () => state.history && state.followUp === "interactive");
 
     /** The access switch asks for something no backend here can hold, so
      *  queries are refused (the picker marks it with `!`). */
@@ -712,7 +702,6 @@ export function registerAgentModes(
 
     const segmentText = (segment: Segment): string => {
       switch (segment) {
-        case "f": return `f:${state.followUp}`;
         case "h": return state.history ? "h:on" : "h:off";
         case "rw": return mode.terminalOnly ? "t" : state.readOnly ? "r" : state.jail ? "j" : "rw";
         case "w": return state.web ? "w:on" : "w:off";
@@ -778,11 +767,6 @@ export function registerAgentModes(
           ? "on — your recent commands and output reach the agent"
           : "off — folder agent, no terminal history"],
       ];
-      if (state.history) {
-        rows.push(["follow-up", state.followUp === "interactive"
-          ? "interactive — the agent comes back after a command runs"
-          : "direct — a command runs and you stay at the shell"]);
-      }
       const content = rows.map(([key, value]) => `${p.dim}${key.padEnd(10)}${p.reset} ${value}`);
 
       let instructions: string[];
@@ -809,7 +793,7 @@ export function registerAgentModes(
       });
     };
 
-    /** ← in the prompt: f, h and rw left of the model (or preset); ←/→ pick
+    /** ← in the prompt: h and rw left of the model (or preset); ←/→ pick
      *  one, ↑/↓ change it, Esc restores them all, Enter prints the card. */
     const segmentPicker = (key?: string): ModePicker => {
       const main = !pinned && presets.length > 0 ? selector.picker() : modelPicker();
@@ -817,7 +801,7 @@ export function registerAgentModes(
       let focus: Segment = "model";
       // w (the jail's web) sits right of rw while that shows j.
       const order = (): Segment[] => [
-        ...(state.history ? ["f" as const] : []), "h", "rw", ...(jailedNow() ? ["w" as const] : []), "model",
+        "h", "rw", ...(jailedNow() ? ["w" as const] : []), "model",
       ];
       return {
         cycle(delta) {
@@ -838,9 +822,6 @@ export function registerAgentModes(
               return true;
             case "h":
               state.history = !state.history;
-              return true;
-            case "f":
-              state.followUp = state.followUp === "direct" ? "interactive" : "direct";
               return true;
           }
         },
@@ -906,7 +887,6 @@ export function registerAgentModes(
         sentHistory = state.history;
         // A folder agent gets <cwd> but none of your shell commands.
         if (!state.history) call?.("shell:skip-history-once");
-        followUps.turn(modeId(mode.trigger));
         b.emit("agent:submit", {
           query,
           ...(state.readOnly ? { readOnly: true } : {}),
@@ -1054,7 +1034,6 @@ export function registerAgentModes(
       if (disposed) return;
       disposed = true;
       for (const off of offs.splice(0)) off();
-      followUps.dispose();
       for (const config of registered) bus.emit("input-mode:unregister", { id: config.id });
     },
   });

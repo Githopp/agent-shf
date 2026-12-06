@@ -135,12 +135,7 @@ export interface AgentModeConfig {
    * shell history. Toggled for the session with ← in the prompt (`h`).
    */
   history?: boolean;
-  /**
-   * What happens after a command from this mode runs in your terminal
-   * (only with history on): "direct" (default) leaves you at the shell;
-   * "interactive" brings the agent back to explain the result and suggest
-   * the next command. Toggled for the session with ← in the prompt (`f`).
-   */
+  /** @deprecated No longer used and ignored: a terminal-only key answers and hands you back to the shell, the others stay open. */
   followUp?: "direct" | "interactive";
 }
 
