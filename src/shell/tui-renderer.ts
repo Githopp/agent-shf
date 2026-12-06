@@ -93,6 +93,14 @@ interface RenderState {
   isThinking: boolean;
   showThinkingText: boolean;
   thinkingPending: boolean;
+
+  // ── Steering (typing while the turn runs) ──
+  /** What you typed during the turn, waiting for Enter (input:steer-draft). */
+  steerDraft: string;
+  /** Steers ash queued, minus the ones it has taken up again. */
+  steers: number;
+  /** Queries the input handler queued: no backend took them. */
+  queued: number;
 }
 
 function createRenderState(): RenderState {
@@ -119,6 +127,9 @@ function createRenderState(): RenderState {
     isThinking: false,
     showThinkingText: false,
     thinkingPending: false,
+    steerDraft: "",
+    steers: 0,
+    queued: 0,
   };
 }
 
@@ -530,6 +541,9 @@ export default function activate(ctx: ExtensionContext): void {
   bus.on("agent:processing-done", () => {
     if (!shouldRender()) return;
     s.isThinking = false;
+    s.steerDraft = "";
+    s.steers = 0;
+    s.queued = 0;
     stopCurrentSpinner();
     endAgentResponse();
   });
@@ -549,6 +563,35 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.on("input:keypress", (e) => {
     if (e.key === "\x14") toggleThinkingDisplay(); // Ctrl+T
+  });
+
+  // ── Steering: typing while the turn runs ──────────────────────
+  // What you type waits in the spinner's line; Enter hands it to the agent.
+  bus.on("input:steer-draft", (e) => {
+    s.steerDraft = e.text;
+    s.queued = e.queued;
+    redrawSpinnerLine();     // the next frame is 80 ms away: typing shows now
+  });
+  bus.on("agent:steer-queued", () => {
+    s.steers += 1;
+    redrawSpinnerLine();
+  });
+  bus.on("agent:steer-consumed", () => {
+    s.steers = Math.max(0, s.steers - 1);
+    redrawSpinnerLine();
+  });
+  bus.on("agent:steer-dropped", ({ texts, reason }) => {
+    if (!shouldRender()) return;
+    // One steer called back leaves the others waiting; the turn's end drops
+    // them all.
+    s.steers = reason === "cancelled" ? Math.max(0, s.steers - texts.length) : 0;
+    // The turn was cancelled with messages still waiting: say they were never
+    // sent, or they would vanish without a word.
+    if (reason === "aborted" && texts.length > 0) {
+      stopCurrentSpinner();
+      for (const text of texts) showInfo(`not sent (cancelled): ${text}`);
+    }
+    redrawSpinnerLine();
   });
   // Interactive tool UI — stop spinner while tool has control
   bus.on("tool:interactive-start", () => { stopCurrentSpinner(); });
@@ -938,6 +981,43 @@ export default function activate(ctx: ExtensionContext): void {
     return true;
   }
 
+  /**
+   * The spinner's hint: whatever else it was given, then your steer draft in
+   * the turn's colour and how many messages wait for the agent. `used` is
+   * the width the frame, the label and the timer already take, so the draft
+   * can be cut from the left: the line never wraps, you see its end.
+   */
+  function spinnerHint(used: number): string | undefined {
+    const head = s.spinnerOpts.hint ?? "";
+    const waiting = s.steers + s.queued;
+    const tail = waiting > 0 ? `${waiting} queued` : "";
+    if (!s.steerDraft) return [head, tail].filter(Boolean).join(" · ") || undefined;
+    const parts = (head ? 1 : 0) + 1 + (tail ? 1 : 0);
+    // "❯ " and the separators take their share; what is left is the draft.
+    // One column is kept free, so the line never lands on the last one.
+    const room = out().columns - used - 2 - 3 * (parts - 1) - head.length - tail.length - 2;
+    let draft = s.steerDraft;
+    const chars = [...draft];
+    if (chars.length > room) draft = room > 1 ? `…${chars.slice(-(room - 1)).join("")}` : chars.slice(-1).join("");
+    const marked = `${p.reset}${turnColour()}❯ ${draft}${p.reset}${p.dim}`;
+    return [head, marked, tail].filter(Boolean).join(" · ");
+  }
+
+  /** Draw the spinner line in place: the frame, the label, the timer, the hint. */
+  function drawSpinnerLine(frame: string, elapsed: string): void {
+    const used = 2 + 1 + 1 + s.spinnerLabel.length + 3 + (elapsed ? 1 + elapsed.length : 0);
+    const line: string = ctx.call("tui:render-spinner", s.spinnerLabel, frame, elapsed, spinnerHint(used));
+    out().write(`\r  ${line}\x1b[K`);
+  }
+
+  /** Redraw the spinner line as it stands, without advancing the frame: what
+   *  you type shows at once instead of at the next 80 ms tick. */
+  function redrawSpinnerLine(): void {
+    if (!s.spinner) return;
+    const frame = SPINNER_FRAMES[s.spinner.frame % SPINNER_FRAMES.length]!;
+    drawSpinnerLine(frame, formatElapsed(Date.now() - s.spinner.startTime));
+  }
+
   function startThinkingSpinner(): void {
     if (!s.spinnerStartTime) s.spinnerStartTime = Date.now();
     stopCurrentSpinner();
@@ -949,9 +1029,7 @@ export default function activate(ctx: ExtensionContext): void {
       if (s.spinner) {
         const frame = SPINNER_FRAMES[s.spinner.frame % SPINNER_FRAMES.length]!;
         s.spinner.frame++;
-        const elapsed = formatElapsed(Date.now() - s.spinner.startTime);
-        const line: string = ctx.call("tui:render-spinner", s.spinnerLabel, frame, elapsed, s.spinnerOpts.hint);
-        out().write(`\r  ${line}\x1b[K`);
+        drawSpinnerLine(frame, formatElapsed(Date.now() - s.spinner.startTime));
       }
     }, 80);
   }

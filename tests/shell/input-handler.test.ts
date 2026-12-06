@@ -1253,3 +1253,97 @@ test("Ctrl-C during an agent turn cancels the turn and leaves the mode alone", (
   h.handler.handleInput("\r");
   assert.deepEqual(h.submitted, ["half a thought still here"], "and the draft is kept");
 });
+
+// ── Typing while the agent works (steering) ──────────────────────
+
+/** A turn asked in the `>` mode; `active` says the agent is still working. */
+function askAndRun(): { h: Harness; drafts: Array<{ text: string; queued: number }>; cancel: () => void } {
+  const turn = { active: false };
+  const h = makeHarness({ agentActive: () => turn.active });
+  const drafts: Array<{ text: string; queued: number }> = [];
+  h.bus.on("input:steer-draft", (e) => drafts.push(e));
+  h.handler.handleInput(">");
+  type(h, "first");
+  h.handler.handleInput("\r");
+  turn.active = true;
+  return { h, drafts, cancel: () => { turn.active = false; } };
+}
+
+test("typing during a turn waits in a steer draft; Backspace takes a letter back, Enter sends it", () => {
+  const { h, drafts } = askAndRun();
+  const steers: string[] = [];
+  h.bus.on("agent:steer", (e) => steers.push(e.text));
+
+  h.handler.handleInput("hi");
+  h.handler.handleInput("\x7f");
+  h.handler.handleInput("o");
+  assert.deepEqual(drafts.at(-1), { text: "ho", queued: 0 }, "the draft is what you typed, Backspace included");
+  assert.deepEqual(steers, [], "nothing is sent before Enter");
+
+  h.handler.handleInput("\r");
+  assert.deepEqual(steers, ["ho"]);
+  assert.deepEqual(drafts.at(-1), { text: "", queued: 1 }, "no backend took it: it waits for the turn's end");
+});
+
+test("a steer ash takes is not kept here", () => {
+  const { h, drafts } = askAndRun();
+  const steers: string[] = [];
+  h.bus.on("agent:steer", ({ text }) => {
+    steers.push(text);
+    h.bus.emit("agent:steer-queued", { text, depth: 1 });
+  });
+  type(h, "more");
+  h.handler.handleInput("\r");
+  assert.deepEqual(steers, ["more"]);
+  assert.deepEqual(drafts.at(-1), { text: "", queued: 0 }, "ash has it: nothing waits here");
+});
+
+test("a query no backend took is asked as the next query of the same mode when the turn ends", () => {
+  const { h, drafts, cancel } = askAndRun();
+  assert.deepEqual(h.submitted, ["first"]);
+  type(h, "also this");
+  h.handler.handleInput("\r");
+  assert.deepEqual(drafts.at(-1), { text: "", queued: 1 });
+
+  cancel();
+  assert.equal(h.handler.handleProcessingDone(), true, "the mode opens again for it");
+  assert.deepEqual(h.submitted, ["first", "also this"]);
+  assert.deepEqual(drafts.at(-1), { text: "", queued: 0 });
+});
+
+test("a draft never sent waits in the reopened mode's input, over a staged command", () => {
+  const { h, drafts, cancel } = askAndRun();
+  type(h, "not sent");
+  cancel();
+  assert.equal(h.handler.handleProcessingDone("!ls -la"), true);
+
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["first", "not sent"], "the draft wins over the staged command");
+  assert.deepEqual(drafts.at(-1), { text: "", queued: 0 }, "the input has it now");
+});
+
+test("Ctrl-C during a turn drops the steer draft and still cancels", () => {
+  const { h, drafts, cancel } = askAndRun();
+  const cancels: number[] = [];
+  h.bus.on("agent:cancel-request", () => cancels.push(1));
+  type(h, "half");
+  h.handler.handleInput("\x03");
+  assert.equal(cancels.length, 1, "the turn is cancelled");
+  assert.deepEqual(drafts.at(-1), { text: "", queued: 0 });
+  type(h, "z");
+  assert.deepEqual(drafts.at(-1), { text: "z", queued: 0 }, "typing after the cancel starts over");
+  cancel();
+});
+
+test("Ctrl-O in an open mode reaches its listener and is not typed into the input", () => {
+  const h = makeHarness();
+  const keys: string[] = [];
+  h.bus.on("input:keypress", (e) => keys.push(e.key));
+  h.handler.handleInput(">");
+  type(h, "hi");
+  h.handler.handleInput("\x0f");
+  assert.deepEqual(keys, ["\x0f"]);
+  h.handler.handleInput("!");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["hi!"], "Ctrl-O left the line alone");
+});

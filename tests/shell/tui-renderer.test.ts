@@ -265,3 +265,27 @@ test("output:mode switches what is drawn from then on", () => {
   assert.match(h.written.join(""), /because of the rule/, "full shows the thinking text");
   h.kill();
 });
+
+// ── Steering: typing while the turn runs ─────────────────────────
+
+test("what you type during a turn shows in the spinner line; what waits for the agent is counted", () => {
+  const h = harness();
+  h.bus.emit("input-mode:query", { id: "agent-23", promptIcon: "❯", color: "\x1b[35m" });
+  h.bus.emit("agent:query", { query: "check X" });
+  h.written.length = 0;
+  h.bus.emit("input:steer-draft", { text: "also check X", queued: 0 });
+  const drawn = h.written.join("");
+  assert.ok(drawn.includes("\x1b[35m❯ also check X"), `the draft in the spinner's line:\n${JSON.stringify(drawn)}`);
+
+  // A steer ash queued: one message waits for it.
+  h.written.length = 0;
+  h.bus.emit("agent:steer-queued", { text: "also check X", depth: 1 });
+  assert.match(h.written.join(""), /1 queued/);
+
+  // Cancelled with the message still waiting: it was never sent, and says so.
+  h.written.length = 0;
+  h.bus.emit("agent:steer-dropped", { texts: ["x"], reason: "aborted" });
+  assert.match(h.written.join(""), /not sent \(cancelled\): x/);
+  h.bus.emit("agent:processing-done", {});
+  h.kill();
+});

@@ -58,6 +58,15 @@ const META_LINE_KEEPING = new Set(["f", "b", "d", "c", "u", "l", "t", ">", "\x7f
  */
 const KITTY_KEY = /^\x1b\[(\d+)[\d:]*(?:;(\d+)[\d:]*)?(?:;[\d:]*)?u$/;
 
+/** The markers a bracketed paste is wrapped in (ESC[200~ … ESC[201~). */
+const PASTE_MARKERS = /\x1b\[20[01]~/g;
+
+/** Text as it joins the steer draft: no paste markers, and a line break (a
+ *  paste's, since Enter sends the draft) becomes a space. */
+function steerText(data: string): string {
+  return data.replace(PASTE_MARKERS, "").replace(/[\r\n]+/g, " ");
+}
+
 /**
  * The legacy bytes a kitty-protocol key stands for: Ctrl-C → "\x03",
  * Esc → "\x1b", Alt-. → "\x1b.". Undefined when `data` is not one kitty
@@ -128,6 +137,16 @@ export class InputHandler {
    *  (after a response): the sign you keep seeing is yours. */
   private openedWith = new Map<string, string>();
   private pendingReturnMode: string | null = null;
+  /** The mode the running turn was asked in, and the key it was opened with:
+   *  a query queued during the turn is asked there when it ends. */
+  private turnMode: { id: string; key: string } | null = null;
+  /** What was typed while the turn ran: Enter hands it to the agent as a
+   *  steer (see sendSteer); the turn's end drops it or reopens it in the
+   *  mode's input. */
+  private steerDraft = "";
+  /** Queries Enter sent during the turn that no backend took: asked as the
+   *  next queries of the mode, one per turn end. */
+  private queuedQueries: string[] = [];
   /** The mode to open again once a `!command` typed in it is done: its id
    *  and the key it was opened with (see reopenAfterShellCommand). */
   private afterShellCommand: { id: string; key: string } | null = null;
@@ -365,21 +384,19 @@ export class InputHandler {
     const key = typeof legacy === "string" ? legacy : data;
 
     if (this.ctx.isAgentActive()) {
-      if (key === "\x03") {
-        this.bus.emit("agent:cancel-request", {});
-      } else if (key.length === 1 && key.charCodeAt(0) < 32) {
-        this.bus.emit("input:keypress", { key });
-      }
+      this.handleSteerKey(data, key);
       return;
     }
 
-    if (key.length === 1 && key.charCodeAt(0) < 32 && !this.activeMode) {
+    if (key.length === 1 && key.charCodeAt(0) < 32) {
       const code = key.charCodeAt(0);
-      if (code === 0x14 || code === 0x0f) { // Ctrl+T, Ctrl+O
+      // Ctrl-T (thinking on/off) and Ctrl-O (output mode) are keys of
+      // agent-sh even with a mode open: never typed into its line.
+      if (code === 0x14 || code === 0x0f) {
         this.bus.emit("input:keypress", { key });
         return;
       }
-      if (code !== 0x0d && code !== 0x03 && code !== 0x04 && code !== 0x09) {
+      if (!this.activeMode && code !== 0x0d && code !== 0x03 && code !== 0x04 && code !== 0x09) {
         this.bus.emit("input:keypress", { key });
       }
     }
@@ -456,6 +473,79 @@ export class InputHandler {
         this.ctx.writeToPty(ch);
       }
     }
+  }
+
+  /**
+   * A key typed while a turn runs: text waits in `steerDraft`, Enter hands it
+   * to the agent (see sendSteer), Backspace and Esc take it back, Ctrl-C
+   * drops it with the turn. Nothing reaches the shell or a mode's editor.
+   */
+  private handleSteerKey(data: string, key: string): void {
+    if (key === "\x03") {
+      this.clearSteerDraft();
+      this.bus.emit("agent:cancel-request", {});
+      return;
+    }
+    if (key === "\r" || key === "\n") {
+      const text = this.steerDraft.trim();
+      if (text) this.sendSteer(text);
+      return;
+    }
+    if (key === "\x7f" || key === "\b") {
+      if (this.steerDraft === "") return;
+      this.steerDraft = this.steerDraft.slice(0, -1);
+      this.emitSteerDraft();
+      return;
+    }
+    if (key === "\x1b") {
+      // A lone Esc, also as the kitty protocol reports it: the draft goes.
+      this.clearSteerDraft();
+      return;
+    }
+    if (data.startsWith("\x1b") && !data.includes("\x1b[200~")) {
+      // ←, ↑, Home, Alt-<key>, a terminal's reply: a key, never text.
+      if (key.length === 1 && key.charCodeAt(0) < 32) this.bus.emit("input:keypress", { key });
+      return;
+    }
+    if (key.length === 1 && key.charCodeAt(0) < 32) {
+      // Any other control key does here what it does elsewhere (e.g. Ctrl-T).
+      this.bus.emit("input:keypress", { key });
+      return;
+    }
+    // Typed text, many keys in one chunk, or a paste.
+    const text = steerText(data);
+    if (!text) return;
+    this.steerDraft += text;
+    this.emitSteerDraft();
+  }
+
+  /** Enter during a turn: the draft goes to the agent as a steer. A backend
+   *  that takes it (ash) says agent:steer-queued inside the emit; one that
+   *  ignores agent:steer leaves the text queued here, asked when the turn
+   *  ends (see handleProcessingDone). */
+  private sendSteer(text: string): void {
+    this.steerDraft = "";
+    let taken = false;
+    const onQueued = (): void => { taken = true; };
+    this.bus.on("agent:steer-queued", onQueued);
+    try {
+      this.bus.emit("agent:steer", { text });
+    } finally {
+      this.bus.off("agent:steer-queued", onQueued);
+    }
+    if (!taken) this.queuedQueries.push(text);
+    this.emitSteerDraft();
+  }
+
+  private emitSteerDraft(): void {
+    this.bus.emit("input:steer-draft", { text: this.steerDraft, queued: this.queuedQueries.length });
+  }
+
+  /** Drop the draft (sent, cancelled, or with the turn) and say so. */
+  private clearSteerDraft(): void {
+    if (this.steerDraft === "") return;
+    this.steerDraft = "";
+    this.emitSteerDraft();
   }
 
   /** Mirror what one legacy key does to the shell's line (lineBuffer, lineUnknown). */
@@ -594,6 +684,9 @@ export class InputHandler {
     } else if (query) {
       this.pendingReturnMode = currentMode.returnToSelf && !currentMode.leaveAfterAnswer?.()
         ? currentMode.id : null;
+      // What you type while this turn runs belongs to this mode, and a query
+      // queued during it is asked here (see handleProcessingDone).
+      this.turnMode = { id: currentMode.id, key: currentKey };
       // What is drawn for the query (its box) carries the prompt's sign.
       this.bus.emit("input-mode:query", {
         id: currentMode.id,
@@ -620,21 +713,43 @@ export class InputHandler {
   /** Called when agent processing completes. Returns true if the input
    *  handler re-entered a mode (so caller should skip shell prompt). With
    *  `prefill`, the mode's input holds that text, cursor at the end, as if
-   *  typed (a staged command: `!command`, Enter runs it). */
+   *  typed (a staged command: `!command`, Enter runs it). What you typed
+   *  during the turn wins over `prefill`, and a query queued during it is
+   *  asked now instead (the command then has no line to wait in). */
   handleProcessingDone(prefill?: string): boolean {
+    const turn = this.turnMode;
+    this.turnMode = null;
+    // A query Enter sent during the turn that the backend did not take: ask
+    // it now, in the mode the turn came from — even a terminal-only one.
+    const next = this.queuedQueries[0];
+    const queuedMode = next === undefined ? undefined : this.modesById.get(turn?.id ?? this.pendingReturnMode ?? "");
+    if (next !== undefined && queuedMode) {
+      this.queuedQueries.shift();
+      this.pendingReturnMode = null;
+      this.steerDraft = "";
+      this.enterMode(queuedMode, turn?.key);
+      this.emitSteerDraft();
+      this.submitQuery(next);
+      return true;
+    }
+    const draft = this.steerDraft;
     if (this.pendingReturnMode) {
       const mode = this.modesById.get(this.pendingReturnMode);
       this.pendingReturnMode = null;
       if (mode) {
         this.enterMode(mode);
-        if (prefill) {
-          this.editor.setText(prefill);
-          this.modeTextBefore = prefill;
+        this.clearSteerDraft();
+        const text = draft || prefill;
+        if (text) {
+          this.editor.setText(text);
+          this.modeTextBefore = text;
           this.drawPrompt();
         }
         return true;
       }
     }
+    // Nowhere to put it: the draft goes with the turn.
+    this.clearSteerDraft();
     return false;
   }
 

@@ -81,6 +81,10 @@ declare module "../core/event-bus.js" {
       preset?: string;
     };
     "input:keypress": { key: string };
+    /** Text typed while an agent turn runs: what Enter would hand to the
+     *  agent as a steer (`text`), and how many queries no backend took and
+     *  wait here for the end of the turn (`queued`). */
+    "input:steer-draft": { text: string; queued: number };
     "input:intercept": { data: string; consumed: boolean };
     "input:redraw": Record<string, never>;
 
