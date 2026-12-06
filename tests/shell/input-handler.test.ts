@@ -313,6 +313,28 @@ test("a query announces the mode and its sign (input-mode:query); the mode comes
   assert.deepEqual(queries, []);
 });
 
+test("a mode that leaves after the answer does not open again; one that stays does", () => {
+  /** Ask "hi" in a mode built with `leaveAfterAnswer`, and report whether
+   *  the mode re-opened when the turn ended. */
+  const ask = (leaveAfterAnswer: () => boolean): { reopened: boolean; submitted: string[] } => {
+    const h = makeHarness({ mode: { returnToSelf: true, leaveAfterAnswer } });
+    h.handler.handleInput(">");
+    for (const ch of "hi") h.handler.handleInput(ch);
+    h.handler.handleInput("\r");
+    const reopened = h.handler.handleProcessingDone();
+    return { reopened, submitted: h.submitted };
+  };
+
+  // Terminal-only modes answer and hand you back to the shell.
+  const leaving = ask(() => true);
+  assert.deepEqual(leaving.submitted, ["hi"], "the query still went to the agent");
+  assert.equal(leaving.reopened, false);
+
+  const staying = ask(() => false);
+  assert.deepEqual(staying.submitted, ["hi"]);
+  assert.equal(staying.reopened, true, "the mode is asked again");
+});
+
 /** A /pick command whose argument has three choices, "b" being current. */
 function withPickChoices(h: Harness): void {
   h.bus.onPipe("autocomplete:request", (p) => {

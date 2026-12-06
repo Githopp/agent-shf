@@ -944,6 +944,9 @@ export function registerAgentModes(
       promptIcon: mode.promptIcon,
       indicator: mode.indicator,
       returnToSelf: true,
+      /** Terminal-only modes answer and hand you back to the shell (with a
+       *  command staged, if any) instead of opening again. */
+      leaveAfterAnswer: () => mode.terminalOnly,
       shellEscape: true,
       onSubmit(query, b) {
         const asked = chosenTarget();

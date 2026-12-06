@@ -72,6 +72,11 @@ interface RenderState {
 
   // ── Tool output ──
   openTool: { callId: string; title: string; kind?: string; displayDetail?: string } | null;
+  /** suggest_command calls drawn as a staged line: their events draw nothing
+   *  more (no ✓, no ⎿) — no tool ran. */
+  swallowedSuggestCalls: Set<string>;
+  /** Commands already drawn as staged in this turn; a repeat draws nothing. */
+  suggestedCommands: Set<string>;
   /** Tools whose start line was closed before their complete fired —
    *  their ✓ renders as a labeled ⎿ line instead of inline. */
   pendingToolCompletes: Map<string, { title: string; kind?: string; displayDetail?: string }>;
@@ -100,6 +105,8 @@ function createRenderState(): RenderState {
     spinnerInterval: null,
     spinnerStartTime: 0,
     openTool: null,
+    swallowedSuggestCalls: new Set(),
+    suggestedCommands: new Set(),
     pendingToolCompletes: new Map(),
     currentToolKind: undefined,
     toolStartTime: 0,
@@ -255,6 +262,8 @@ export default function activate(ctx: ExtensionContext): void {
     }
     if (!shouldRender()) return;
     s.spinnerStartTime = 0;
+    s.swallowedSuggestCalls.clear();
+    s.suggestedCommands.clear();
     showUserQuery(e.query);
     startAgentResponse();
     startThinkingSpinner();
@@ -373,6 +382,28 @@ export default function activate(ctx: ExtensionContext): void {
     s.currentToolKind = e.kind;
     s.toolStartTime = Date.now();
 
+    // A staged command is not a tool run: it is one line saying the command
+    // awaits you at the shell prompt, and the call draws nothing else — no ✓,
+    // no ⎿, as if the agent had typed it for you.
+    const toolName = e.name ?? e.title;
+    if (toolName === "suggest_command" || toolName.endsWith("__suggest_command")) {
+      if (e.toolCallId) s.swallowedSuggestCalls.add(e.toolCallId);
+      const raw = (e.rawInput as any)?.command;
+      const command = typeof raw === "string" ? raw.trim().replace(/\n/g, " ") : "";
+      if (!command || s.suggestedCommands.has(command)) return;
+      s.suggestedCommands.add(command);
+      stopCurrentSpinner();
+      finalizeAllGroups();
+      closeToolLine();
+      if (!s.renderer) startAgentResponse();
+      contentGap("tool");
+      s.renderer!.flush();
+      s.renderer!.writeLine(`  ${p.muted}→${p.reset} ${p.dim}at your prompt:${p.reset} ${command}`);
+      drain();
+      startThinkingSpinner();
+      return;
+    }
+
     if (e.title === "user_shell") {
       stopCurrentSpinner();
       finalizeAllGroups();
@@ -406,6 +437,13 @@ export default function activate(ctx: ExtensionContext): void {
   bus.on("agent:tool-completed", (e) => {
     if (!shouldRender()) return;
     s.toolExitCode = e.exitCode;
+    // A staged command completed: nothing ran, and its line already showed it.
+    if (e.toolCallId && s.swallowedSuggestCalls.delete(e.toolCallId)) {
+      s.currentToolKind = undefined;
+      s.spinnerStartTime = 0;
+      startThinkingSpinner();
+      return;
+    }
     const resultDisplay = e.resultDisplay;
     const kind = e.kind ?? "execute";
     const group = batchGroups.get(kind);
@@ -437,7 +475,11 @@ export default function activate(ctx: ExtensionContext): void {
     // Backstop for a group whose members didn't all complete (e.g. errored).
     finalizeAllGroups();
   });
-  bus.on("agent:tool-output-chunk", (e) => { if (shouldRender()) writeCommandOutput(e.chunk); });
+  bus.on("agent:tool-output-chunk", (e) => {
+    if (!shouldRender()) return;
+    if (e.toolCallId && s.swallowedSuggestCalls.has(e.toolCallId)) return;
+    writeCommandOutput(e.chunk);
+  });
   bus.on("agent:tool-output", () => { if (shouldRender()) flushCommandOutput(); });
 
   bus.on("agent:cancelled", () => {

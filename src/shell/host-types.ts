@@ -51,6 +51,10 @@ export interface InputModeConfig {
   indicator: string;       // status indicator shown before the icon, e.g. "❓", "●"
   onSubmit(query: string, bus: EventBus): void;
   returnToSelf: boolean;   // re-enter this mode after agent processing?
+  /** True when the mode closes after a query's answer instead of opening
+   *  again (a terminal-only mode: it answers, stages a command, and you are
+   *  back at the shell). */
+  leaveAfterAnswer?(): boolean;
   /** `!command` in this mode runs the command at the shell prompt instead
    *  of submitting it (as in coding agents); input-mode:shell-command says so. */
   shellEscape?: boolean;

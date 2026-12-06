@@ -569,7 +569,8 @@ export class InputHandler {
         this.ctx.freshPrompt();
       }
     } else if (query) {
-      this.pendingReturnMode = currentMode.returnToSelf ? currentMode.id : null;
+      this.pendingReturnMode = currentMode.returnToSelf && !currentMode.leaveAfterAnswer?.()
+        ? currentMode.id : null;
       // What is drawn for the query (its box) carries the prompt's sign.
       this.bus.emit("input-mode:query", {
         id: currentMode.id,

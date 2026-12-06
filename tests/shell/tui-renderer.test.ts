@@ -103,3 +103,87 @@ test("a mode whose query is refused leaves no sign behind for the next query", (
   h.bus.emit("agent:processing-done", {});
   h.kill();
 });
+
+// ── Staged commands (suggest_command) ────────────────────────────
+
+type Harness = ReturnType<typeof harness>;
+
+/** One full tool call: started with `rawInput`, then completed. */
+function toolCall(
+  h: Harness,
+  call: { id: string; name: string; title?: string; kind?: string; rawInput?: unknown },
+): void {
+  h.bus.emit("agent:tool-started", {
+    title: call.title ?? call.name,
+    name: call.name,
+    toolCallId: call.id,
+    kind: call.kind ?? "execute",
+    rawInput: call.rawInput,
+  });
+  h.bus.emit("agent:tool-completed", { toolCallId: call.id, exitCode: 0 });
+}
+
+/** The lines drawn for a command staged at the prompt. */
+function stagedLines(drawn: string): string[] {
+  return drawn.split("\n").filter((line) => line.includes("at your prompt:"));
+}
+
+test("a staged command reads as a line at your prompt, not as a tool run", () => {
+  const h = harness();
+  h.bus.emit("agent:query", { query: "list the files here" });
+  toolCall(h, { id: "call-1", name: "suggest_command", rawInput: { command: "ls -la" } });
+
+  const drawn = h.written.join("");
+  const staged = stagedLines(drawn);
+  assert.equal(staged.length, 1, `one staged line was drawn:\n${JSON.stringify(drawn)}`);
+  assert.match(staged[0]!, /at your prompt:.*ls -la/);
+  assert.doesNotMatch(drawn, /✓/, "no ✓: nothing ran");
+  assert.doesNotMatch(drawn, /⎿/, "no ⎿: there is no tool run to continue");
+  h.bus.emit("agent:processing-done", {});
+  h.kill();
+});
+
+test("the same command staged twice in one turn is drawn once", () => {
+  const h = harness();
+  h.bus.emit("agent:query", { query: "list the files here" });
+  toolCall(h, { id: "call-1", name: "suggest_command", rawInput: { command: "ls -la" } });
+  assert.equal(stagedLines(h.written.join("")).length, 1);
+
+  toolCall(h, { id: "call-2", name: "suggest_command", rawInput: { command: "ls -la" } });
+  const drawn = h.written.join("");
+  assert.equal(stagedLines(drawn).length, 1, `still one:\n${JSON.stringify(drawn)}`);
+  assert.doesNotMatch(drawn, /✓/);
+  assert.doesNotMatch(drawn, /⎿/);
+
+  // A different command in the same turn is drawn.
+  toolCall(h, { id: "call-3", name: "suggest_command", rawInput: { command: "ls -a" } });
+  assert.equal(stagedLines(h.written.join("")).length, 2);
+  h.bus.emit("agent:processing-done", {});
+  h.kill();
+});
+
+test("an empty staged command draws nothing, and an MCP-prefixed name is staged the same way", () => {
+  const h = harness();
+  h.bus.emit("agent:query", { query: "reload the shell" });
+  toolCall(h, { id: "call-0", name: "suggest_command", rawInput: { command: "" } });
+  assert.equal(stagedLines(h.written.join("")).length, 0, "a clear draws nothing");
+
+  toolCall(h, { id: "call-1", name: "mcp__agent-sh__suggest_command", rawInput: { command: "exec zsh" } });
+  const staged = stagedLines(h.written.join(""));
+  assert.equal(staged.length, 1, "bridges prefix MCP tools with the server's name");
+  assert.match(staged[0]!, /at your prompt:.*exec zsh/);
+  assert.doesNotMatch(h.written.join(""), /✓/);
+  h.bus.emit("agent:processing-done", {});
+  h.kill();
+});
+
+test("a tool that really ran still draws its ✓", () => {
+  const h = harness();
+  h.bus.emit("agent:query", { query: "echo hi" });
+  toolCall(h, { id: "call-1", name: "bash", title: "bash", rawInput: { command: "echo hi" } });
+  const drawn = h.written.join("");
+  assert.match(drawn, /✓/, `the tool ran:\n${JSON.stringify(drawn)}`);
+  assert.doesNotMatch(drawn, /at your prompt:/);
+  h.bus.emit("agent:processing-done", {});
+  h.kill();
+});

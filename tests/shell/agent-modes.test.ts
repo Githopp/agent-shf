@@ -299,6 +299,13 @@ test("? on pi: the card says ash answers and why; ← ↑↓ steps ash's models,
   assert.deepEqual(h.submits, [{ query: "q", terminalOnly: true }]);
 });
 
+test("a terminal-only mode leaves after the answer; > opens again", () => {
+  const modes = registerAgentModes(captureModes().bus, resolveAgentModes({}));
+  const mode = (trigger: string) => modes.find((m) => m.trigger === trigger)!;
+  assert.equal(mode("?").leaveAfterAnswer?.(), true, "the built-in ? answers and hands you back to the shell");
+  assert.equal(mode(">").leaveAfterAnswer?.(), false, "> stays open for the next message");
+});
+
 test("terminalOnly and system prompts reach agent:submit; a prompt file is re-read on every query", () => {
   const h = withBackends({ active: "ash" });
   const dir = mkdtempSync(join(tmpdir(), "agent-modes-prompt-"));
