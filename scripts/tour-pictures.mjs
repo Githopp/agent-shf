@@ -7,7 +7,7 @@
 //
 //   nix develop -c node scripts/tour-pictures.mjs [scene…]
 //
-// Scenes: start ask vibe picker card follow-up jail keys colours backend
+// Scenes: start ask vibe picker card jail keys colours backend
 // (default: all).
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -316,13 +316,15 @@ const scenes = {
     await s.settle(400);
     const rows = [{ keys: ">", runs: s.cursorLine(), caption: "the agent prompt: backend (model), access" }];
     for (const [keys, key, caption] of [
-      ["←", LEFT, "↑↓ picks the model"],
-      ["← ←", LEFT, "↑↓ access: rw read-write …"],
+      ["←", LEFT, "↑↓ thinking level"],
+      ["    ↓", DOWN, "… the next level"],
+      ["← ←", LEFT, "↑↓ picks the model"],
+      ["← ← ←", LEFT, "↑↓ access: rw read-write …"],
       ["    ↓", DOWN, "… r read-only …"],
       ["    ↓", DOWN, "… j jailed in this project"],
+      ["    ↓", DOWN, "… t terminal only: no tools"],
       ["    ↓", DOWN, null],
-      ["← ← ←", LEFT, "↑↓ terminal history on / off"],
-      ["← ← ← ←", LEFT, "↑↓ follow-up: direct / interactive"],
+      ["← ← ← ←", LEFT, "↑↓ terminal history on / off"],
     ]) {
       await s.key(key);
       if (caption) rows.push({ keys, runs: s.cursorLine(), caption });
@@ -334,7 +336,7 @@ const scenes = {
   },
 
   async card(model) {
-    const s = await opened(model, { settings: { agentModes: { ">": { followUp: "interactive" } } } });
+    const s = await opened(model);
     await clear(s);
     await s.type(">");
     await s.settle(400);
@@ -342,24 +344,6 @@ const scenes = {
     await s.key("\r");
     await s.settle(800);
     shot("card", s);
-    await s.close();
-  },
-
-  async "follow-up"(model) {
-    model.script([
-      call("suggest_command", { command: "npm install --save-dev typescript" },
-        "The build script runs `tsc`, but TypeScript is not installed in this project, so the shell " +
-        "could not find it (exit 127). Install it as a dev dependency, then build again:"),
-      { content: "Staged: press Enter to install it." },
-    ]);
-    const s = await opened(model, { settings: { agentModes: { ">": { followUp: "interactive" } } } });
-    await clear(s);
-    await s.type(">");
-    await s.settle(400);
-    await s.type("!npm run build");
-    await s.key("\r");
-    await s.settle(1500, 30_000);
-    shot("follow-up", s);
     await s.close();
   },
 

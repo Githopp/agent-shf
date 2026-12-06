@@ -22,6 +22,7 @@
 <text x="47.6" y="201" fill="#6e7681">⎿</text>
 <text x="64.4" y="201" fill="#c9d1d9" textLength="403.2" lengthAdjust="spacingAndGlyphs" opacity="0.6">$ nix run nixpkgs#jq -- -r .version package.json</text>
 <text x="476.0" y="201" fill="#3fb950">✓</text>
+<text x="492.8" y="201" fill="#c9d1d9" textLength="16.8" lengthAdjust="spacingAndGlyphs" opacity="0.6">1s</text>
 <text x="30.8" y="219" fill="#d29922">✎</text>
 <text x="47.6" y="219" fill="#c9d1d9" textLength="117.6" lengthAdjust="spacingAndGlyphs" opacity="0.6">write ~/.npmrc</text>
 <text x="173.6" y="219" fill="#ff7b72" textLength="67.2" lengthAdjust="spacingAndGlyphs">✗ exit 1</text>

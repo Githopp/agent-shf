@@ -45,9 +45,9 @@
 <text x="14.0" y="507" fill="#d29922" textLength="873.6" lengthAdjust="spacingAndGlyphs">╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
 <text x="30.8" y="525" fill="#d29922" textLength="848.4" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────────────</text>
 <text x="14.0" y="543" fill="#c9d1d9" textLength="873.6" lengthAdjust="spacingAndGlyphs">  Name the file and only it is committed, whatever else is staged:                                      </text>
-<text x="30.8" y="579" fill="#d29922">⏎</text>
-<text x="47.6" y="579" fill="#c9d1d9" textLength="504.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">git commit -m "slugify: strip dashes at the start and end...</text>
-<text x="560.0" y="579" fill="#3fb950">✓</text>
+<text x="47.6" y="579" fill="#6e7681">→</text>
+<text x="64.4" y="579" fill="#c9d1d9" textLength="126.0" lengthAdjust="spacingAndGlyphs" opacity="0.6">at your prompt:</text>
+<text x="190.4" y="579" fill="#c9d1d9" textLength="697.2" lengthAdjust="spacingAndGlyphs"> git commit -m "slugify: strip dashes at the start and end" src/slugify.js         </text>
 <text x="14.0" y="615" fill="#c9d1d9" textLength="873.6" lengthAdjust="spacingAndGlyphs">  Staged at your prompt.                                                                                </text>
 <text x="30.8" y="651" fill="#c9d1d9" textLength="268.8" lengthAdjust="spacingAndGlyphs" opacity="0.6">⬆ 1840  ⬇ 96  ctx: 1.8k/60k (3%)</text>
 <text x="30.8" y="669" fill="#d29922" textLength="848.4" lengthAdjust="spacingAndGlyphs" opacity="0.6">─────────────────────────────────────────────────────────────────────────────────────────────────────</text>
