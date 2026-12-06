@@ -471,9 +471,11 @@ With `j` the card adds what the jail reaches: `web`, `api` (a whole agent
 with the web off), and the `writable` and `readable` folders of your
 settings.
 
-Like the model, the switches hold for the rest of the session and nothing is
-saved; set them for good with the mode options `readOnly`, `jail`, `history` and
-`followUp`.
+The switches and the model are saved to `agentModes` in `settings.json`, on the
+key you opened, when the picker closes keeping them (Enter, →, or any other
+key); Esc undoes every change instead. `/backend <key>` sets the same fields
+from a menu, and the mode options `readOnly`, `jail` and `history` set them by
+hand.
 
 #### `!command`: run a command, and let the agent follow up
 
@@ -513,8 +515,8 @@ The list is what `/model` lists for the backend the mode answers on: pi's
 models, ash's providers, or claude-code's `models` setting. A mode pinned to
 another backend (`"-": { "backend": "claude-code" }`) lists that backend's
 models, also before it ever ran. The pick belongs to the mode: its queries
-switch to it first, without saving anything, for the rest of the session, and
-a pinned mode keeps its other options (`readOnly` stays read-only). A
+switch to it first, and the picker saves it to the key when it closes keeping
+it; a pinned mode keeps its other options (`readOnly` stays read-only). A
 `/model` or `/backend` command, which saves, replaces the pick of the modes
 that follow your backend. With `agentPresets` set, ← then ↑/↓ steps through
 the presets instead.

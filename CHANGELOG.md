@@ -177,6 +177,21 @@ Releases before this file are recorded in the git tags and GitHub releases.
   with (its trigger or an alias), and `tui:render-user-query` gets that
   key's styled sign and its colour as fourth and fifth arguments (the default
   `❯` and the palette's accent when no input mode is behind the query).
+- What you change in the ← picker is saved to settings.json (`agentModes`, on
+  the key you opened; an alias saves its target key): access, history, the
+  jail's web, the model. It is written when the picker closes keeping it
+  (Enter, →, typing); Esc still undoes every change. Before, a pick lasted
+  only for the session.
+- `t` is the fourth level of the ← ← access switch: `rw → r → j → t → rw`,
+  ↑ the other way. Any key can be switched to it and back; going between `t`
+  and the other levels starts a new conversation, as history off does.
+- The terminal's window title carries agent-sh's mark: `ash · <the shell's own
+  title>`, and `✳ ash · …` while a turn runs, so a window or tab shows where
+  agent-sh runs and whether its agent works. Every title the shell writes is
+  kept (fish rewrites it on each prompt, a theme in bash or zsh too) and given
+  the mark on its way to the terminal; the rc agent-sh writes into bash, zsh
+  and fish now sets only the folder. `promptIndicator: false` leaves the
+  title to the shell.
 
 ### Changed
 
@@ -209,6 +224,17 @@ Releases before this file are recorded in the git tags and GitHub releases.
   `~/.agent-sh/extensions/` (the `agent-sh install` path remains for
   npm-managed hosts).
 - The `rolling-history` built-in is stock-disabled: no backend activates it. The persistent turn store, cross-session history, the `conversation_recall` tool, the `/history` command, and the built-in compaction strategy are inert by default; existing `~/.agent-sh/rolling-history/` files stay untouched on disk. Consequences stock: the auto-compact trigger and `/compact` find no strategy (the live conversation grows to the provider's context limit), and no prior-session history is prefetched at launch. The extension remains for hosts that opt in (see `docs/context-management.md`).
+- A terminal-only key such as `?` answers, stages at most one command at your
+  shell prompt and closes: you are back at the shell, not in the agent
+  prompt. Its staged command shows once as `→ at your prompt: <command>`,
+  not as a tool run with `✓`.
+
+### Removed
+
+- The `f` switch: follow-up (`f:direct` / `f:interactive`, the `followUp`
+  option in settings.json). The agent never comes back by itself after a
+  command. `followUp` is ignored if it is still in settings.json, and
+  `/backend` no longer has a follow-up field.
 
 ### Fixed
 
@@ -257,6 +283,9 @@ Releases before this file are recorded in the git tags and GitHub releases.
 - Bash sessions on NixOS are no longer replaced by fish when `/etc/bashrc`
   loads: the guard variable is set in the child environment before `--rcfile`
   runs, then removed after the user's config has loaded.
+- Replies from a provider that sends content as a list of parts (Mistral's
+  API) showed `[object Object]`; their text shows, and their thinking goes to
+  the thinking display.
 
 ## [0.17.0] - 2026-11-05
 

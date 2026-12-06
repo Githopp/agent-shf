@@ -65,8 +65,7 @@ Inside the shell:
   ? <question>        Explain what the terminal shows (it sees only its text)
   > /backend          Set up the keys: each one's backend, model, access …
   > /help             Show available slash commands
-  > !<command>        Run the command in your shell (f:interactive: the agent
-                      then explains the result and suggests the next one)
+  > !<command>        Run the command in your shell
   ↑ / ↓               In an agent mode: pick a model preset (settings agentPresets);
                       without presets, browse query history
   Ctrl-P / Ctrl-N     In an agent mode: browse query history
@@ -76,14 +75,13 @@ Inside the shell:
   exit, Ctrl-D        Leave agent-sh (also: agent-sh exit, > /exit)
 
 The ← picker, in an agent mode with the cursor at the start of the input:
-  ←         f:direct  h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
-  ← ←       f:direct  h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j   read-only, jailed
+  ←         h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
+  ← ←       h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j → t   read-only, jailed, terminal only
             in j, w comes first:  h:on  j  [w:on]  ash … ◐ ❯   ↑↓  the jail's web on ⇄ off
-  ← ← ←     f:direct  [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
-  ← ← ← ←   [f:direct]  h:on  rw  ash (strata/swift) ↕ ● ❯   ↑↓  direct ⇄ interactive
+  ← ← ←     [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
   type  with the model highlighted: search the models (deeps → every deepseek)
   →  back to the right (past the model: back to typing)
-  ⏎  show the mode card · Esc  undo every change · picks last for the session
+  ⏎  show the mode card · Esc  undo every change · changes are saved to settings.json
 
 Settings are read at startup: after editing ~/.agent-sh/settings.json, leave
 agent-sh and start it again. See also: man agent-sh
