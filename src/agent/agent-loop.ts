@@ -34,6 +34,7 @@ import { jailRunStarts, stopJailWorkers } from "./jail-worker.js";
 import { expandHome } from "./tools/expand-home.js";
 import * as fs from "node:fs";
 import { DEFAULT_REASONING_LEVELS, REASONING_LEVELS, effectiveReasoningLevel } from "../core/reasoning-levels.js";
+import { splitContent } from "./content-parts.js";
 
 type PendingToolCall = ProtocolPendingToolCall;
 
@@ -2013,14 +2014,22 @@ export class AgentLoop implements AgentBackend {
       const delta = choice.delta;
 
       if (delta?.content) {
-        text += delta.content;
-        const displayText = streamFilter
-          ? streamFilter.feed(delta.content)
-          : delta.content;
-        if (displayText) {
-          this.bus.emitTransform("agent:response-chunk", {
-            blocks: [{ type: "text", text: displayText }],
-          });
+        const content = splitContent(delta.content);
+        if (content.text) {
+          text += content.text;
+          const displayText = streamFilter
+            ? streamFilter.feed(content.text)
+            : content.text;
+          if (displayText) {
+            this.bus.emitTransform("agent:response-chunk", {
+              blocks: [{ type: "text", text: displayText }],
+            });
+          }
+        }
+        // Mistral's thinking parts stay out of reasoningField: that name is echoed back to the API, and this one is not the API's.
+        if (content.thinking) {
+          reasoning += content.thinking;
+          this.bus.emit("agent:thinking-chunk", { text: content.thinking });
         }
       }
 

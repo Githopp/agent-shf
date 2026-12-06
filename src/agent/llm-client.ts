@@ -6,6 +6,7 @@
  * (command suggestions, completions).
  */
 import OpenAI from "openai";
+import { splitContent } from "./content-parts.js";
 import type {
   ChatCompletionMessageParam,
   ChatCompletionTool,
@@ -121,7 +122,7 @@ export class LlmClient {
       max_tokens: max_tokens ?? 1024,
     };
     const response = await this.requireClient().chat.completions.create(body as ChatCompletionCreateParamsNonStreaming);
-    return response.choices[0]?.message?.content ?? "";
+    return splitContent(response.choices[0]?.message?.content).text;
   }
 }
 
