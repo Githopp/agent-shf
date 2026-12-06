@@ -30,7 +30,7 @@ Releases before this file are recorded in the git tags and GitHub releases.
   turns it off; a `"?"` entry replaces it.
 - `/backend` sets up the keys: a menu of your backend and every key (its
   own ones, aliases, free ones) with what each asks and may do; a key's
-  fields (backend, model, access rw/r/j/t, history, follow-up, label,
+  fields (backend, model, access rw/r/j/t, history, label,
   remove); a field's values, each backend marked with what it cannot enforce
   for that key. Every level can be typed (`/backend ? backend claude-code`).
   Changes are saved to `agentModes` and the keys are registered again at
@@ -48,15 +48,14 @@ Releases before this file are recorded in the git tags and GitHub releases.
   shown as `provider/id` (`ash (strata/swift-1.5)`), so two providers serving
   the same id can be told apart.
 - The ← picker in agent prompts has switches left of the model: each further
-  ← reaches one, ↑/↓ flips it for the session: `rw` ⇄ `r` (read-only; the
-  ●/○ indicator follows, `r!` where the backend cannot enforce it),
-  `h:on` ⇄ `h:off` (terminal history; off is a folder agent that sees none of
-  your commands, and turning it over starts a new conversation) and, with
-  history on, `f:direct` ⇄ `f:interactive` (follow-up). → moves back, Esc
-  undoes every change, Enter prints a mode card (backend, model, access,
-  history, follow-up, the mode's instructions). New mode options `history`
-  and `followUp` set them for good; `--help`, the startup banner and the man
-  page show the keys as arrow pictograms. Core handler
+  ← reaches one, ↑/↓ flips it: `rw` ⇄ `r` (read-only; the ●/○ indicator
+  follows, `r!` where the backend cannot enforce it) and `h:on` ⇄ `h:off`
+  (terminal history; off is a folder agent that sees none of your commands,
+  and turning it over starts a new conversation). → moves back, Esc undoes
+  every change, Enter prints a mode card (backend, model, access, history,
+  the mode's instructions). New mode option `history` sets it for good;
+  `--help`, the startup banner and the man page show the keys as arrow
+  pictograms. Core handler
   `backend:capabilities` answers what any registered backend enforces.
 - acp-bridge (`examples/extensions/acp-bridge/`): agents that speak the
   Agent Client Protocol as backends, Mistral Vibe (`vibe`, registered when
@@ -70,10 +69,7 @@ Releases before this file are recorded in the git tags and GitHub releases.
   flake package `acp-bridge`. `--backend vibe` without it suggests
   `agent-sh install acp-bridge`.
 - `!command` in an agent prompt runs the command at the shell prompt, as in
-  coding agents. With `f:interactive` (and history on), the mode opens again
-  when it finishes and asks the agent to explain the result and suggest the
-  next command; a command the agent staged with `suggest_command` and you ran
-  comes back the same way. Only the very next command counts. New
+  coding agents. New
   `InputModeConfig.shellEscape`, and public events `input-mode:shell-command`,
   `input-mode:run` (open a mode and submit in it, only from an idle, empty
   prompt) and `shell:prompt-ready`.
@@ -179,9 +175,9 @@ Releases before this file are recorded in the git tags and GitHub releases.
   `❯` and the palette's accent when no input mode is behind the query).
 - What you change in the ← picker is saved to settings.json (`agentModes`, on
   the key you opened; an alias saves its target key): access, history, the
-  jail's web, the model. It is written when the picker closes keeping it
-  (Enter, →, typing); Esc still undoes every change. Before, a pick lasted
-  only for the session.
+  jail's web, the model, a preset. It is written when the picker closes
+  keeping it (Enter, →, typing); Esc still undoes every change. Before, a
+  pick lasted only for the session.
 - `t` is the fourth level of the ← ← access switch: `rw → r → j → t → rw`,
   ↑ the other way. Any key can be switched to it and back; going between `t`
   and the other levels starts a new conversation, as history off does.
@@ -192,6 +188,21 @@ Releases before this file are recorded in the git tags and GitHub releases.
   the mark on its way to the terminal; the rc agent-sh writes into bash, zsh
   and fish now sets only the folder. `promptIndicator: false` leaves the
   title to the shell.
+- Type while the agent works: the text waits at the end of the spinner line
+  (`❯ your text`) and Enter sends it. ash takes it into the running turn at
+  its next step (its own query box; `1 queued` until then), while
+  claude-code, pi, opencode and ACP agents ask it as the next query of the
+  same key when the turn ends. Backspace edits it, Esc clears it, Ctrl-C
+  cancels the turn and says what was never taken
+  (`not sent (cancelled): …`). Text left unsent goes back into the mode's
+  input when the turn ends.
+- Output modes: `outputMode` says how much of a turn is drawn, and
+  `/output quiet|normal|full` sets and saves it (alone, it says which one is
+  on); Ctrl-O cycles `normal` → `full` → `quiet` at the shell prompt, in an
+  agent prompt and while an agent works. `quiet` draws the question and the
+  answer only (no thinking, no tool lines or tool output, no usage line; a
+  staged command still shows), `full` everything: the thinking text, and
+  more detail as it is added. Ctrl-T still toggles the thinking text.
 
 ### Changed
 
@@ -228,13 +239,15 @@ Releases before this file are recorded in the git tags and GitHub releases.
   shell prompt and closes: you are back at the shell, not in the agent
   prompt. Its staged command shows once as `→ at your prompt: <command>`,
   not as a tool run with `✓`.
-
-### Removed
-
-- The `f` switch: follow-up (`f:direct` / `f:interactive`, the `followUp`
-  option in settings.json). The agent never comes back by itself after a
-  command. `followUp` is ignored if it is still in settings.json, and
-  `/backend` no longer has a follow-up field.
+- The keys that are not terminal-only (`>`, `#`, …) stay open after an
+  answer: the prompt comes back, empty, until Backspace on the empty input or
+  Ctrl-C (with a picker or a menu open, Ctrl-C backs out of that first; Esc
+  steps back as before). While an agent works, Ctrl-C cancels the turn and
+  the mode stays open. A command the agent stages with `suggest_command`
+  waits in the mode's line as `!command`: Enter runs it in your shell, as if
+  typed, and when it is done the mode opens again by itself, the same key and
+  an empty input, without asking the agent anything; the output reaches the
+  agent with your next query. A `followUp` left in settings.json is ignored.
 
 ### Fixed
 

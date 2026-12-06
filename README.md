@@ -34,11 +34,17 @@ Your own shell starts, with your rc files, aliases and prompt. The banner is the
 
 A command failed. Type `>` and the prompt turns into the agent prompt, which names the agent and the model that will answer (`ash (local/qwen3-coder) ● ❯`). Ask in plain words: the agent already sees the command you ran and what it printed.
 
-When the answer is a command, the agent does not run it: it puts it at your shell prompt. Read it, change it if you like, press Enter.
+When the answer is a command, the agent does not run it: it waits in the prompt as `!command`. Read it, change it if you like, press Enter.
 
 ![git push fails; asked why, the agent explains and stages git remote add at the prompt](assets/tour/ask.svg)
 
 **Esc** steps back one level at a time: it clears what you typed, then lists your earlier prompts (**Enter** goes back to the one you pick, with its text in the input to change and send again; the answers after it are forgotten), then leaves the agent prompt. **Ctrl-C** stops an answer, and `exit` leaves agent-sh.
+
+`>` and the other keys stay open after each answer, empty, until you leave: **Backspace** on the empty input, or **Ctrl-C** (while the agent works, Ctrl-C cancels the turn and the mode stays open). `?` is the other way round: it answers and closes, and you are back at your shell (step 8).
+
+While an agent works you can type. The text shows at the end of the spinner line (`❯ your text`) and **Enter** sends it: `ash` takes it into the running turn at its next step (it shows `1 queued` until then), while claude-code, pi, opencode and the ACP agents ask it as the next question of the same key when the turn ends. **⌫** edits it, **Esc** clears it, **Ctrl-C** cancels the turn and text not sent goes back into the input.
+
+**Ctrl-O** changes how much of a turn is drawn: `normal` (as before), `full` (everything: the thinking text, and more detail as it is added) and `quiet` (the question and the answer only). `/output quiet` picks one and saves it as `outputMode`; **Ctrl-T** still toggles just the thinking text.
 
 ### 3. ← picks the model, and the mode's switches
 
@@ -49,25 +55,22 @@ In the agent prompt, press **←**. The model is highlighted; **↑/↓** step t
 | Switch | What ↑/↓ changes |
 |---|---|
 | model | the model, or a preset (backend + model) |
-| `rw` → `r` → `j` | what the agent may change: `●` read-write, `○` read-only, `◐` only this project (jailed, step 6) |
+| `rw` → `r` → `j` → `t` | what the agent may do: `●` read-write, `○` read-only, `◐` only this project (jailed, step 6), `t` no tools, the terminal alone (step 8) |
 | `h:on` ⇄ `h:off` | terminal history: on, the agent sees your recent commands; off, a fresh *folder agent* that sees none |
-| `f:direct` ⇄ `f:interactive` | follow-up: with interactive, the agent comes back after a command ran (step 5) |
 
-With the model highlighted, **type** to search: `deeps` lists every model whose name or provider contains it (the matched letters in white), picks the first, and **↑/↓** step through just those; **⌫** takes a letter back. **→** moves back, **Esc** undoes every change, and any other key keeps the picks and lets you type. Picks last for the session; set them for good in `settings.json`.
+With the model highlighted, **type** to search: `deeps` lists every model whose name or provider contains it (the matched letters in white), picks the first, and **↑/↓** step through just those; **⌫** takes a letter back. **→** moves back, **Esc** undoes every change, and any other key keeps the picks and lets you type. What you keep here is saved to `settings.json` when the picker closes.
 
 ### 4. Enter: the mode at a glance
 
-**Enter** in the picker prints the mode card: backend, model, access, history, follow-up, and the instructions the agent gets. Nothing is sent.
+**Enter** in the picker prints the mode card: backend, model, access, history, and the instructions the agent gets. Nothing is sent.
 
 ![the mode card](assets/tour/card.svg)
 
-### 5. `!command`: run it, and let the agent follow up
+### 5. `!command`: run it from the prompt
 
-In the agent prompt, `!` runs the rest of the line in your shell, as if you had typed it there. With `f:interactive` the agent comes back on its own when the command is done: it reads the output and the exit code, explains, and stages the next command.
+In the agent prompt, `!` runs the rest of the line in your shell, as if you had typed it there. A command the agent stages waits the same way, as `!command` in the mode's line. Press Enter and it runs in your shell.
 
-![!npm run build fails with exit 127; the agent comes back and stages npm install](assets/tour/follow-up.svg)
-
-Press Enter on the staged command and the agent looks at that result too. With `f:direct` you stay at the shell; the output reaches the agent with your next question.
+When it is done the mode opens again by itself: the same key, an empty input, waiting. The agent is not asked anything, and the command's output reaches it with your next question.
 
 ### 6. Let it work, inside a jail
 
@@ -109,7 +112,7 @@ More in [Make it yours](#make-it-yours) and [Agent modes and presets](docs/usage
 
 ### 9. `/backend`: set up the keys
 
-`> /backend` lists your backend and every key with what it asks and may do. Pick a key, then a field (backend, model, access, history, follow-up, label, remove), then a value: it is saved to `settings.json` and works at once, no restart. A free key becomes a new key the same way. Here `@ → access → r` made `@` a read-only key, and the menu, opened again, lists it:
+`> /backend` lists your backend and every key with what it asks and may do. Pick a key, then a field (backend, model, access, history, label, remove), then a value: it is saved to `settings.json` and works at once, no restart. A free key becomes a new key the same way. Here `@ → access → r` made `@` a read-only key, and the menu, opened again, lists it:
 
 ![/backend after @ was set up: the saved line, then the menu with your backend, each key and the free ones](assets/tour/backend.svg)
 
@@ -121,13 +124,12 @@ Every level can be typed too: `/backend ? backend claude-code`, `/backend @ mode
 
 ```
 The ← picker, in an agent mode with the cursor at the start of the input:
-  ←         f:direct  h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
-  ← ←       f:direct  h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j   read-only, jailed
+  ←         h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
+  ← ←       h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j → t   read-only, jailed, terminal only
             in j, w comes first:  h:on  j  [w:on]  ash … ◐ ❯   ↑↓  the jail's web on ⇄ off
-  ← ← ←     f:direct  [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
-  ← ← ← ←   [f:direct]  h:on  rw  ash (strata/swift) ↕ ● ❯   ↑↓  direct ⇄ interactive
+  ← ← ←     [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
   →  back to the right (past the model: back to typing)
-  ⏎  show the mode card · Esc  undo every change · picks last for the session
+  ⏎  show the mode card · Esc  undo every change · changes are saved to settings.json
 ```
 
 ### Make it yours
@@ -168,7 +170,7 @@ A key is how a query runs: who answers (backend and model), what it may do (acce
 | `+` | VM tests | Jailed with the web off and `/dev/kvm`: `nix build .#checks.<system>.<name>` and `nixos-rebuild build-vm` work, since the nix daemon downloads what is missing from outside; the guests have no network. |
 | `?` | built in | Explains what your terminal shows, from its text alone. |
 
-The same keys can be set up without editing the file: `/backend - backend claude-code`, `/backend - access j`, `/backend - web off`, `/backend # access r`. In any key, ← ← and ↑/↓ change the access for the session, and Enter in the picker prints the key's card: backend, model, access, what the jail reaches, and the instructions the agent gets. More options in [Agent modes and presets](docs/usage.md#agent-modes-and-presets) and [Jailed mode](docs/usage.md#jailed-mode-the-agent-in-a-sandbox).
+The same keys can be set up without editing the file: `/backend - backend claude-code`, `/backend - access j`, `/backend - web off`, `/backend # access r`. In any key, ← ← and ↑/↓ change the access, and the pick is saved to `settings.json`; Enter in the picker prints the key's card: backend, model, access, what the jail reaches, and the instructions the agent gets. More options in [Agent modes and presets](docs/usage.md#agent-modes-and-presets) and [Jailed mode](docs/usage.md#jailed-mode-the-agent-in-a-sandbox).
 
 ## Quick Start
 

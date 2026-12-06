@@ -368,7 +368,6 @@ current one marked:
    model      ash's current model     r    read-only …
    access     terminal only           j    jailed …
    history    on — …                  t    terminal only … (active)
-   follow-up  direct — …
    label      explain — type a new one
    remove     take ? away
 ```
@@ -380,7 +379,6 @@ current one marked:
 | `access` | `rw`, `r` (read-only), `j` (jailed), `t` (terminal only) |
 | `web` | only with access `j`: `on`, `off` (the key's own `jail.web`) or `default` (the `jail` section's) |
 | `history` | `on`, `off` (a folder agent) |
-| `follow-up` | `direct`, `interactive` (only with history on) |
 | `label` | Enter leaves `/backend ? label ` in the input: type the name |
 | `remove` | takes the key away; a built-in key (`?`) is turned off (`"?": false`), and the aliases of a removed key go with it. `>` stays |
 
@@ -405,6 +403,9 @@ output (`<shell_events>`); it has no tools to read files, list folders or run
 commands, only `suggest_command` to stage one at your prompt. Its
 instructions say so, and tell it to explain what the terminal shows, quote
 the lines that matter, and name the command that would show what is missing.
+Unlike the other keys it closes after the answer: you are back at the shell,
+with at most one command staged at your prompt. A command it stages is drawn
+once as `→ at your prompt: <command>`, not as a tool run with `✓`.
 
 ```
 fish> ls /srv/data
@@ -429,11 +430,10 @@ is highlighted, and the mode's switches appear on its left. Every further
 **←** moves one switch to the left, **↑/↓** change what is highlighted:
 
 ```
- ←          f:direct  h:on  rw  [ash (strata/swift-1.5)] ↕ ● ❯     ↑↓  model (or preset)
- ← ←        f:direct  h:on  [rw]  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  rw → r → j  read-only, jailed
- in j: ← ←  f:direct  h:on  j  [w:on]  ash (strata/swift-1.5) ↕ ◐ ❯  ↑↓  w:on ⇄ w:off  the jail's web (← ← ←: access)
- ← ← ←      f:direct  [h:on]  rw  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  h:on ⇄ h:off  terminal history
- ← ← ← ←    [f:direct]  h:on  rw  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  direct ⇄ interactive
+ ←          h:on  rw  [ash (strata/swift-1.5)] ↕ ● ❯     ↑↓  model (or preset)
+ ← ←        h:on  [rw]  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  rw → r → j → t  read-only, jailed, terminal only
+ in j: ← ←  h:on  j  [w:on]  ash (strata/swift-1.5) ↕ ◐ ❯  ↑↓  w:on ⇄ w:off  the jail's web (← ← ←: access)
+ ← ← ←      [h:on]  rw  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  h:on ⇄ h:off  terminal history
 ```
 
 | Key | While the picker is open |
@@ -449,10 +449,9 @@ The switches:
 
 | Switch | Values | Effect |
 |---|---|---|
-| `rw` | `rw` → `r` → `j` | read-write, read-only (as the `readOnly` option) or jailed (as the `jail` option: files change only in the project, see [Jailed mode](#jailed-mode-the-agent-in-a-sandbox)). The indicator follows: `●` read-write, `○` read-only, `◐` jailed. Where no jail can be built (no bubblewrap) pi, opencode and ACP agents cannot hold `r`, so ash answers instead and the prompt names it; the switch shows `r!` / `j!` only when no backend here can, and then queries are refused, never run unrestricted. A `terminalOnly` mode shows `t` here. |
+| `rw` | `rw` → `r` → `j` → `t` | read-write, read-only (as the `readOnly` option), jailed (as the `jail` option: files change only in the project, see [Jailed mode](#jailed-mode-the-agent-in-a-sandbox)) or terminal only (as the `terminalOnly` option: no tools, the answer from the terminal's text; the key closes after it). The indicator follows: `●` read-write, `○` read-only, `◐` jailed. Going between `t` and the other levels starts a new conversation. Where no jail can be built (no bubblewrap) pi, opencode and ACP agents cannot hold `r`, so ash answers instead and the prompt names it; the switch shows `r!` / `j!` only when no backend here can, and then queries are refused, never run unrestricted. |
 | `w` | `w:on` ⇄ `w:off` | only with `j`, right of it: the jail's web (as the `jail` option's `web`). On: the internet, nothing on your machine. Off: loopback only; nix still downloads through its daemon, and a whole agent still reaches its own API. |
 | `h` | `h:on` ⇄ `h:off` | terminal history (as the `history` option). On: your recent commands and their output reach the agent, a terminal helper. Off: a **folder agent**, a fresh coding agent in the current directory that sees none of your commands. Turning it over starts a new conversation. |
-| `f` | `f:direct` ⇄ `f:interactive` | only with history on (as the `followUp` option): whether the agent comes back after a command from this mode ran in your terminal (see `!command` below). |
 
 Enter prints the mode at a glance above the prompt:
 
@@ -462,7 +461,6 @@ Enter prints the mode at a glance above the prompt:
 │ model      strata/swift-1.5                                                  │
 │ access     read-only                                                         │
 │ history    on — your recent commands and output reach the agent              │
-│ follow-up  interactive — the agent comes back after a command runs           │
 │ prompt     the backend's own (CLAUDE.md, AGENTS.md, skills)                  │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
@@ -472,12 +470,19 @@ with the web off), and the `writable` and `readable` folders of your
 settings.
 
 The switches and the model are saved to `agentModes` in `settings.json`, on the
-key you opened, when the picker closes keeping them (Enter, →, or any other
-key); Esc undoes every change instead. `/backend <key>` sets the same fields
-from a menu, and the mode options `readOnly`, `jail` and `history` set them by
-hand.
+key you opened (an alias saves the key it opens), when the picker closes
+keeping them (Enter, →, or any other key); a preset picked there is saved as
+that key's `preset`. Esc undoes every change instead. `/backend <key>` sets the
+same fields from a menu, and the mode options `readOnly`, `jail`,
+`terminalOnly` and `history` set them by hand.
 
-#### `!command`: run a command, and let the agent follow up
+#### `!command`: run a command from the agent prompt
+
+A key that is not terminal-only (`rw`, `r` or `j`: `>` among them) stays open
+after each answer: the prompt comes back, empty, for the next question.
+Backspace on the empty input leaves it, and so does Ctrl-C; with a picker, a
+menu or the list of earlier prompts open, Ctrl-C backs out of that first.
+While an agent works, Ctrl-C cancels the turn and the mode stays open.
 
 In an agent prompt, `!` runs the rest of the line in your shell, as in coding
 agents: you are back at the shell prompt and it runs there, as if typed.
@@ -488,28 +493,21 @@ one@host ~/project> make test
 …
 ```
 
-What happens next is the `f` switch:
+A command the agent stages waits in the mode's own line, the same way:
 
-- **`f:direct`** (default): nothing more. You stay at the shell; the agent
-  sees the command and its output with your next query.
-- **`f:interactive`**: when the command finishes, the mode opens again by
-  itself and asks the agent to explain the result and suggest the next
-  command:
+```
+agent ● ❯ !make LIBFOO=/opt/foo test      ⏎   runs in your shell
+one@host ~/project> make LIBFOO=/opt/foo test
+…
+```
 
-  ```
-  ╭ ❯ ────────────────────────────────────────────────── ash/strata/swift-1.5 ╮
-  │ I ran `make test` (exit 2). Explain the result and suggest the next        │
-  │ command.                                                                   │
-  ╰────────────────────────────────────────────────────────────────────────────╯
-    The linker cannot find libfoo …
-  one@host ~/project> make LIBFOO=/opt/foo test                       ← staged
-  ```
+Enter runs it in your shell, as if you had typed it there. When it is done,
+the mode opens again by itself: the same key, an empty input, waiting. The
+agent is not asked anything; the command's output reaches it with your next
+query, with history on.
 
-  The suggested command waits at your prompt; Enter runs it, and the agent
-  comes back again: a learning loop, one command at a time. A command the
-  agent staged counts as well as one you typed with `!`. Only the very next
-  command counts: run something else, or start typing, and the agent stays
-  away. Follow-up needs history on (the agent reads the output from it).
+A terminal-only key (`t`, `?`) has no mode to come back to: its answer stages
+at most one command, and you are back at the shell.
 
 The list is what `/model` lists for the backend the mode answers on: pi's
 models, ash's providers, or claude-code's `models` setting. A mode pinned to
@@ -531,6 +529,45 @@ the picker and the title of the query box:
 "modelLabels": { "strata/swift-1.5": "swift", "deepseek-v4-1-flash-1017": "ds-flash" }
 ```
 
+#### Typing while the agent works
+
+While an agent works you can type: nothing of it reaches the shell. What you
+type waits at the end of the spinner line, after `❯`:
+
+```
+⠋ Thinking... 6s ❯ also fix the deploy script
+```
+
+Enter sends it. ash takes the text into the running turn at its next step: it
+shows there as its own query box, and the spinner counts what waits
+(`1 queued`) until then. claude-code, pi, opencode and ACP agents cannot take
+it mid-turn; they ask it as the next query of the same key when the turn
+ends.
+
+Backspace edits the text, Esc clears it, and Ctrl-C cancels the turn. A
+message cancelled before the agent took it is said out loud, so it does not
+vanish: `not sent (cancelled): also fix the deploy script`. Text still in the
+line when the turn ends goes back into the mode's input. While the answer
+itself is streaming, what you type is collected but not shown; the spinner
+line carries it again as soon as the answer is done.
+
+#### Output modes: how much of a turn is drawn
+
+`outputMode` says how much of a turn is drawn:
+
+| Mode | What is drawn |
+|---|---|
+| `normal` | the default, as before: the query box, the thinking, the tool lines and their output, the answer, the usage line |
+| `quiet` | the question and the answer only: no thinking, no tool lines or tool output, no usage line; a staged command still shows |
+| `full` | everything: the thinking text, and more detail as it is added |
+
+`/output quiet`, `/output normal` and `/output full` set it and save it to
+`settings.json`; `/output` alone says which one is on. Ctrl-O cycles them
+without a command — `normal` → `full` → `quiet` → `normal` — at the shell
+prompt, in an agent prompt and while an agent works. Ctrl-T still toggles just
+the thinking text; `full` turns it on, and leaving `full` puts it back as it
+was.
+
 #### Esc: go back to an earlier prompt
 
 In an agent prompt, Esc steps back one level each time you press it:
@@ -541,6 +578,10 @@ In an agent prompt, Esc steps back one level each time you press it:
    prompt and every answer after it are forgotten, and its text is put in the
    input to change and send again. Typing closes the list.
 3. In that list (or with nothing to go back to): you are back at the shell.
+
+Backspace on the empty input leaves the mode as well, and so does Ctrl-C; with
+a picker, a menu or that list open, Ctrl-C backs out of it first, as Esc does.
+While the agent works, Ctrl-C cancels the turn and the mode stays open.
 
 It works on ash, pi (pi's own session tree, as Esc Esc in pi) and
 claude-code (the next query resumes a fork of the session at that point, so
@@ -559,9 +600,11 @@ shows the pick (`claude opus ↕ ● ❯`). Query history moves to **Ctrl-P/Ctrl
 without presets, ↑/↓ browse history as before. The selection starts at the
 preset that matches the running backend/model, is shared by every mode that
 isn't pinned, and applies when you send a query: agent-sh switches backend
-and/or model first, then submits. It lasts for the session and is never
-written to `settings.json` (a `/backend` or `/model` command still saves, and
-re-syncs the selector).
+and/or model first, then submits. A preset kept in the ← picker is saved to
+that key as its `preset` when the picker closes keeping it; Esc undoes it. The
+key then holds that preset (↑/↓ browse history in it), and a `/backend` or
+`/model` command, which saves, re-syncs the selector to the new backend and
+model.
 
 Each preset needs a `label` and a `backend`, `model`, or both. `provider`
 is only needed when a model id exists on more than one ash provider; pi and
@@ -584,7 +627,7 @@ refuses the query rather than answering with the previous model.
 | `systemPromptFile` | Same, from a file (`~` expands), read again on every query so you can edit it between questions. Used when `systemPrompt` is unset. |
 | `systemPromptMode` | `"append"` (default): added to the backend's system prompt. `"replace"`: only your text (plus the read-only/terminal-only rules, if set). |
 | `history` | `true` (default): your recent commands and their output reach the agent. `false`: a folder agent that sees none of them (`<cwd>` still comes). Switch it with ← ← ← in the prompt. |
-| `followUp` | `"direct"` (default) or `"interactive"`: with history on, whether the agent comes back after a command from this mode ran in your terminal. Switch it with ← ← ← ← in the prompt. |
+| `followUp` | Deprecated and ignored: the agent no longer comes back after a command from this mode ran in your terminal. A value left in `settings.json` is dropped when `/backend` or the ← picker saves the key. |
 | `preset` | Pin the mode to one `agentPresets` label; ↑/↓ then browse history in it. |
 | `backend`, `provider`, `model` | Pin the mode to a backend and/or model directly. |
 | `label`, `promptIcon`, `indicator` | Prompt cosmetics; default `agent <trigger>`, the trigger itself, and `●` (`○` for read-only/terminal-only, `◐` for jailed). |
@@ -831,8 +874,8 @@ mode (above).
 ##### What stays outside the jail
 
 - **What you run**: a command the agent stages at your prompt, and
-  `!command` from the agent prompt (and the follow-up that comes after it),
-  run in your own shell when you press Enter. Read them first.
+  `!command` from the agent prompt, run in your own shell when you press
+  Enter. Read them first.
 - **The display**: agent-sh draws every answer, outside.
 - **ash** and its API calls, and ash's extension tools (above).
 - With `w:off`: what the nix daemon downloads for the jail, and a whole
@@ -965,6 +1008,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `skillPaths` | `[]` | Extra directories to scan for skills (supports `~` expansion) |
 | `diagnose` | `false` | Enable the `diagnose` tool — lets the agent evaluate JS expressions against its own runtime state (introspection; agent already has bash, so this is convenience, not new capability) |
 | `startupBanner` | `true` | Show the startup banner (backend / model / extensions / skills) on launch |
+| `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before), `quiet` (the question and the answer only: no thinking, no tool lines or their output, no usage line) or `full` (everything: the thinking text, and more detail as it is added). `/output` sets it and saves it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
 | `promptIndicator` | `true` | Mark the terminal's title with `ash` (`✳ ash` while the agent works), and let the shell show the folder there |
 | `agentModes` | `>` and `?` (explain) | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); `false` turns a built-in key off. `/backend` writes it for you; see [Agent modes and presets](#agent-modes-and-presets). |
 | `agentPresets` | `[]` | Backend/model choices cycled with ↑/↓ in agent modes (history moves to Ctrl-P/Ctrl-N); see [Agent modes and presets](#agent-modes-and-presets). |
@@ -981,7 +1025,7 @@ On launch, agent-sh displays a structured startup banner showing:
 - **Model** — current model with provider in brackets (e.g. `deepseek-v4-flash [deepseek]`)
 - **Extensions** — loaded extensions (from CLI `-e`, settings, or `~/.agent-sh/extensions/`)
 - **Skills** — discovered skills (global + project)
-- **Keys** — the characters that open an agent mode, the ← picker as pictograms (`← ↑↓ model · ←← ↑↓ rw→r→j · ←←← ↑↓ history · ⏎ mode card · Esc undo`), and the **configurable keys**: the safe keys still free for `agentModes` (see [Choosing trigger characters](#choosing-trigger-characters))
+- **Keys** — the characters that open an agent mode, the ← picker as pictograms (`← ↑↓ model · ←← ↑↓ rw→r→j→t · ←←← ↑↓ history · ⏎ mode card · Esc undo`), and the **configurable keys**: the safe keys still free for `agentModes` (see [Choosing trigger characters](#choosing-trigger-characters))
 
 Set `startupBanner: false` in settings to disable.
 
@@ -1001,9 +1045,10 @@ This means you can run a failing command, then type `> fix this` and the agent k
 |---|---|
 | `/help` | Show available commands |
 | `/model [name]` | Pick a model from a menu; with a name, switch to it directly |
-| `/backend [name]` | In the shell: set up the keys (backend, model, access, history, follow-up, label; new keys, remove) from menus, saved and live; see [`/backend`](#backend-set-up-the-keys). With a backend name, or `default <name>`, switch your backend. Other frontends: pick a backend from a menu |
+| `/backend [name]` | In the shell: set up the keys (backend, model, access, history, label; new keys, remove) from menus, saved and live; see [`/backend`](#backend-set-up-the-keys). With a backend name, or `default <name>`, switch your backend. Other frontends: pick a backend from a menu |
 | `/theme [name]` | Switch the colour theme and save it: alone, to the next one (with `default` and `vibe`, a toggle); with a name, to that one |
 | `/thinking [level]` | Pick a reasoning effort from a menu, or set one directly (off, low, medium, high) |
+| `/output [quiet\|normal\|full]` | How much of a turn is drawn; alone, the mode that is on. With a mode it is set and saved as `outputMode`; Ctrl-O cycles them |
 | `/compact` | Fire the compaction handler (a no-op stock — no strategy installed; active only with an installed `conversation:compact` advisor) |
 | `/context` | Show context budget usage (active tokens vs. budget) |
 | `/history [on\|off\|status]` | Only with an active `rolling-history` strategy: pause/resume cross-session history writes for this session (no cache invalidation). Stock, the command isn't registered |

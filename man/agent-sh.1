@@ -32,7 +32,8 @@ Enter the agent prompt. Other characters can be configured as further modes
 In an agent prompt:
 .TP
 .B Enter
-Send the query.
+Send the query. The mode stays open after the answer, empty, for the next
+query; a terminal-only one closes.
 .TP
 .B Up / Down
 Choose the agent preset (backend and model) that answers, when
@@ -55,7 +56,7 @@ Enter prints the mode card (backend, model, access, history, instructions);
 Esc undoes every change made since Left.
 A pick kept when the picker closes (Enter, Right, typing) is saved to
 \fBagentModes\fR in settings.json, on the key you opened (an alias: its target
-key); before, it lasted for the session only.
+key), a preset as that key's \fBpreset\fR.
 Going between \fBt\fR and the other levels starts a new conversation.
 .nf
 .sp
@@ -76,17 +77,46 @@ earlier prompts of the conversation (newest first; Enter goes back to just
 before the one picked and puts its text in the input, the answers after it
 are forgotten); in that list, leave the agent prompt.
 .TP
+.B Backspace
+On the empty input, leave the mode: back at the shell prompt.
+.TP
 .B Ctrl-C
-Cancel a running answer.
+Cancel a running answer; the mode stays open. With a picker, a menu or the
+list of earlier prompts open, it backs out of that first, as Esc does;
+otherwise it leaves the mode. At the shell prompt it signals the shell as
+usual.
+.TP
+.B Ctrl-O
+Cycle how much of a turn is drawn, at the shell prompt, in an agent prompt and
+while an agent works: \fBnormal\fR, \fBfull\fR (everything: the thinking text,
+and more detail as it is added), \fBquiet\fR (the question and the answer
+only). Saved as the \fBoutputMode\fR setting.
+.TP
+.B Ctrl-T
+Show or hide the thinking text.
 .TP
 .BI / command
 Run a slash command, e.g. \fB/help\fR, \fB/model\fR, \fB/backend\fR (set up the
-keys, see \fBMODES AND PRESETS\fR), \fB/exit\fR,
+keys, see \fBMODES AND PRESETS\fR), \fB/output\fR (how much of a turn is drawn:
+\fBquiet\fR, \fBnormal\fR or \fBfull\fR; alone it says which, with a mode it sets
+and saves it), \fB/exit\fR,
 or \fB/theme\fR (the colour theme: alone it toggles between \fBdefault\fR and
 \fBvibe\fR, with a name it picks one; saved as the \fBtheme\fR setting).
 .TP
 .BI ! command
-Run the command at the shell prompt, as if typed.
+Run the command at the shell prompt, as if typed. In a mode that stays open,
+a command the agent stages waits in its line as \fB!command\fR: Enter runs it
+there, likewise. When a \fB!command\fR is done, typed or staged, the mode
+opens again by itself, the same key and an empty input, and the agent is not
+asked anything; the output reaches it with your next query.
+.PP
+Text typed while an agent works does not reach the shell: it waits at the end
+of the spinner line and Enter hands it to the agent. ash takes it into the
+running turn at its next step (the spinner counts what waits, \fB1 queued\fR);
+claude-code, pi, opencode and ACP agents ask it as the next query of the same
+key when the turn ends. Backspace edits it, Esc clears it, Ctrl-C cancels the
+turn and says what was never taken (\fBnot sent (cancelled):\fR \fItext\fR).
+Text left unsent goes back into the mode's input when the turn ends.
 .SH LEAVING AND RESTARTING
 Type \fBexit\fR or press \fBCtrl-D\fR at the shell prompt, run \fBagent-sh exit\fR,
 or send \fB/exit\fR from an agent prompt.
@@ -187,7 +217,8 @@ Pin this mode to one preset (by label) or backend/model; Up/Down then browses hi
 starts a new conversation.
 .TP
 .B followUp
-Deprecated and ignored: the agent no longer comes back after a command.
+Deprecated and ignored: the agent no longer comes back after a command. A
+value left in settings.json is dropped when the key is saved.
 .PP
 A mode with \fBreadOnly\fR, \fBterminalOnly\fR, \fBjail\fR or a system prompt only
 runs on a backend that enforces it (ash and claude-code enforce all four; pi
