@@ -128,6 +128,13 @@ export class InputHandler {
    *  (after a response): the sign you keep seeing is yours. */
   private openedWith = new Map<string, string>();
   private pendingReturnMode: string | null = null;
+  /** The mode to open again once a `!command` typed in it is done: its id
+   *  and the key it was opened with (see reopenAfterShellCommand). */
+  private afterShellCommand: { id: string; key: string } | null = null;
+  /** A shell:command-done was seen since afterShellCommand was set: the next
+   *  shell:prompt-ready is the one that brings the mode back. */
+  private shellCommandEnded = false;
+  private shellCommandTimer: ReturnType<typeof setTimeout> | null = null;
   private modes = new Map<string, InputModeConfig>();
   private modesById = new Map<string, InputModeConfig>();
   /** Per mode id: takes its submit handler back (input-mode:unregister). */
@@ -182,6 +189,18 @@ export class InputHandler {
 
     this.bus.on("input-mode:run", ({ id, query }) => {
       this.runInMode(id, query);
+    });
+
+    // `!command` from a mode runs at the shell prompt; its end, then the
+    // prompt drawn again, bring the mode back (see reopenAfterShellCommand).
+    this.bus.on("shell:command-done", () => {
+      if (this.afterShellCommand) this.shellCommandEnded = true;
+    });
+
+    this.bus.on("shell:prompt-ready", () => {
+      const reopen = this.shellCommandEnded ? this.afterShellCommand : null;
+      this.shellCommandEnded = false;
+      if (reopen) this.reopenAfterShellCommand(reopen);
     });
   }
 
@@ -550,6 +569,10 @@ export class InputHandler {
     const shellCommand = currentMode.shellEscape && query.startsWith("!") && !query.includes("\n")
       ? query.slice(1).trim() : "";
     if (shellCommand) {
+      // The mode comes back when the command is over; a terminal-only one
+      // leaves you at the shell, as after an answer.
+      this.afterShellCommand = currentMode.leaveAfterAnswer?.()
+        ? null : { id: currentMode.id, key: currentKey };
       // Back at the shell prompt, the command runs there as if typed.
       this.printPrompt();
       this.bus.emit("input-mode:shell-command", { id: currentMode.id, command: shellCommand });
@@ -594,23 +617,46 @@ export class InputHandler {
     this.submitQuery(query.trim());
   }
 
-  /** Drop a pending return-to-mode request (e.g. when staging a command). */
-  cancelPendingReturnMode(): void {
-    this.pendingReturnMode = null;
-  }
-
   /** Called when agent processing completes. Returns true if the input
-   *  handler re-entered a mode (so caller should skip shell prompt). */
-  handleProcessingDone(): boolean {
+   *  handler re-entered a mode (so caller should skip shell prompt). With
+   *  `prefill`, the mode's input holds that text, cursor at the end, as if
+   *  typed (a staged command: `!command`, Enter runs it). */
+  handleProcessingDone(prefill?: string): boolean {
     if (this.pendingReturnMode) {
       const mode = this.modesById.get(this.pendingReturnMode);
       this.pendingReturnMode = null;
       if (mode) {
         this.enterMode(mode);
+        if (prefill) {
+          this.editor.setText(prefill);
+          this.modeTextBefore = prefill;
+          this.drawPrompt();
+        }
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * The shell drew its prompt again after a `!command` typed in a mode: the
+   * mode opens again, with the key it was opened with, on an empty input.
+   * 50 ms, so the rest of the prompt (right prompt, cursor moves) reaches the
+   * terminal first. Nothing is sent to the agent. Forgotten if anything else
+   * happened meanwhile: you typed at the shell prompt, opened a mode, or a
+   * command runs there.
+   */
+  private reopenAfterShellCommand(mode: { id: string; key: string }): void {
+    if (this.shellCommandTimer) clearTimeout(this.shellCommandTimer);
+    this.shellCommandTimer = setTimeout(() => {
+      this.shellCommandTimer = null;
+      this.afterShellCommand = null;
+      this.shellCommandEnded = false;
+      const config = this.modesById.get(mode.id);
+      if (!config || this.activeMode || this.lineBuffer !== "" || this.lineUnknown || this.inPaste
+        || this.ctx.isForegroundBusy() || this.ctx.isAgentActive()) return;
+      this.enterMode(config, mode.key);
+    }, 50);
   }
 
   private renderModeInput(): void {
@@ -797,6 +843,14 @@ export class InputHandler {
     if (this.escapeTimer) {
       clearTimeout(this.escapeTimer);
       this.escapeTimer = null;
+    }
+
+    // Ctrl-C (also as the kitty protocol reports it) leaves the mode and drops
+    // what was typed. With a picker, a menu or the past prompts open it steps
+    // back one level instead, as before; Esc steps back either way.
+    if ((legacyKey(data) ?? data) === "\x03" && !this.picking && !this.autocompleteActive && !this.rewindMenu) {
+      this.exitMode();
+      return;
     }
 
     if (this.picking) {

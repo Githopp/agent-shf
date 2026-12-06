@@ -361,9 +361,12 @@ export class Shell implements InputContext {
       if (this.queuedCommand) {
         const command = this.queuedCommand;
         this.queuedCommand = null;
-        this.inputHandler.cancelPendingReturnMode();
-        // Newline first: it redraws the shell prompt, then the command fills
-        // the line so the user only has to review it and press Enter.
+        // In a mode that opens again, the command waits in its line as
+        // `!command`: Enter runs it there, and the mode stays open.
+        if (this.inputHandler.handleProcessingDone(`!${command}`)) return;
+        // Elsewhere the command goes to the shell: newline first, which
+        // redraws the shell prompt, then the command fills the line so the
+        // user only has to review it and press Enter.
         this.ptyProcess.write("\n" + command);
         return;
       }

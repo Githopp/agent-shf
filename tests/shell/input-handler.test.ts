@@ -1122,3 +1122,134 @@ test("typing while the model is picked searches: the matches are listed, ⌫ tak
   h.handler.handleInput("\r");
   assert.deepEqual(h.submitted, ["q"], "typing after the picker types into the input again");
 });
+
+// ── A mode stays open until you leave it ─────────────────────────
+
+/** The modes you keep talking in (access rw, r, j): answer, stay, take !command. */
+const stayingMode = { shellEscape: true, leaveAfterAnswer: () => false };
+
+/** A shell:command-done as the output parser emits it. */
+function commandDone(h: Harness, command: string): void {
+  h.bus.emit("shell:command-done", { command, output: "", outputRaw: "", cwd: "/tmp", exitCode: 0 });
+}
+
+test("a staged command waits in the mode's line as !command; Enter runs it there, nothing is sent to the agent", () => {
+  const h = makeHarness({ mode: stayingMode });
+  h.handler.handleInput(">");
+  type(h, "what now?");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["what now?"]);
+
+  h.screen.length = 0;
+  const written = h.ptyWrites.length;
+  assert.equal(h.handler.handleProcessingDone("!ls -la"), true, "the mode is open again");
+  assert.ok(h.screen.join("").includes("!ls -la"), "the command is drawn in its line, as if typed");
+  assert.deepEqual(h.ptyWrites.slice(written).filter((w) => w !== "\x15"), [], "nothing went to the shell prompt");
+
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.ptyWrites.slice(-1), ["ls -la\r"], "Enter ran it at the shell prompt, without the !");
+  assert.deepEqual(h.submitted, ["what now?"], "the command is not a query");
+});
+
+test("a terminal-only mode has no line to return to: handleProcessingDone(\"!…\") says so", () => {
+  const h = makeHarness({ mode: { shellEscape: true, leaveAfterAnswer: () => true } });
+  h.handler.handleInput(">");
+  type(h, "hi");
+  h.handler.handleInput("\r");
+  assert.equal(h.handler.handleProcessingDone("!ls"), false, "the command has to take the shell's prompt");
+
+  // No query at all: nothing to return to either.
+  const k = makeHarness();
+  assert.equal(k.handler.handleProcessingDone("!df -h"), false);
+});
+
+test("!ls typed in a mode runs at the shell and the mode comes back, on its own key, once the prompt is drawn", async () => {
+  const h = makeHarness({ aliases: ["#"], mode: stayingMode });
+  h.handler.handleInput("#");
+  type(h, "!ls");
+  h.handler.handleInput("\r");
+  assert.equal(h.ptyWrites.at(-1), "ls\r", "the command went to the shell, without the !");
+  assert.deepEqual(h.submitted, []);
+
+  commandDone(h, "ls");
+  h.screen.length = 0;
+  h.bus.emit("shell:prompt-ready", {});
+  assert.equal(h.ptyWrites.at(-1), "ls\r", "not at once: the rest of the prompt reaches the terminal first");
+  await new Promise((r) => setTimeout(r, 80));
+  assert.match(h.screen.join(""), /\x1b\[35m\x1b\[1m# /, "open again, with the alias it was opened with");
+  const written = h.ptyWrites.length;
+  type(h, "and then?");
+  assert.equal(h.ptyWrites.length, written, "typing goes to the mode, not the shell");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["and then?"], "the conversation goes on; the command was not a query");
+});
+
+test("a terminal-only mode does not come back after !command", async () => {
+  const h = makeHarness({ mode: { shellEscape: true, leaveAfterAnswer: () => true } });
+  h.handler.handleInput(">");
+  type(h, "!ls");
+  h.handler.handleInput("\r");
+  commandDone(h, "ls");
+  h.bus.emit("shell:prompt-ready", {});
+  await new Promise((r) => setTimeout(r, 80));
+  h.handler.handleInput("x");
+  assert.equal(h.ptyWrites.at(-1), "x", "back at the shell, as after an answer");
+});
+
+test("typing at the shell prompt while the !command runs keeps the mode closed", async () => {
+  const h = makeHarness({ mode: stayingMode });
+  h.handler.handleInput(">");
+  type(h, "!make");
+  h.handler.handleInput("\r");
+  h.handler.handleInput("m");              // typed at the shell prompt meanwhile
+  commandDone(h, "make");
+  h.bus.emit("shell:prompt-ready", {});
+  await new Promise((r) => setTimeout(r, 80));
+  h.handler.handleInput("y");
+  assert.equal(h.ptyWrites.at(-1), "y", "still at the shell: your typing was not taken over");
+  assert.deepEqual(h.submitted, []);
+});
+
+test("Ctrl-C leaves an open mode, dropping what was typed; the kitty form too", () => {
+  const empty = makeHarness();
+  empty.handler.handleInput(">");
+  empty.handler.handleInput("\x03");
+  empty.handler.handleInput("x");
+  assert.equal(empty.ptyWrites.at(-1), "x", "the mode is closed");
+
+  const typed = makeHarness();
+  typed.handler.handleInput(">");
+  type(typed, "half a question");
+  typed.handler.handleInput("\x03");
+  typed.handler.handleInput("x");
+  assert.equal(typed.ptyWrites.at(-1), "x", "closed, and typing reaches the shell again");
+  typed.handler.handleInput("\x15");       // the shell's line cleared
+  typed.handler.handleInput(">");
+  typed.handler.handleInput("\r");
+  assert.deepEqual(typed.submitted, [], "the mode opens on an empty input: the draft is gone");
+
+  const kitty = makeHarness();
+  kitty.handler.handleInput(">");
+  type(kitty, "draft");
+  kitty.handler.handleInput("\x1b[99;5u");
+  kitty.handler.handleInput("z");
+  assert.equal(kitty.ptyWrites.at(-1), "z", "Ctrl-C from the kitty protocol leaves too");
+});
+
+test("Ctrl-C during an agent turn cancels the turn and leaves the mode alone", () => {
+  const cancels: number[] = [];
+  let active = false;
+  const h = makeHarness({ agentActive: () => active });
+  h.bus.on("agent:cancel-request", () => cancels.push(1));
+  h.handler.handleInput(">");
+  type(h, "half a thought");
+  active = true;
+  h.handler.handleInput("\x03");
+  assert.equal(cancels.length, 1, "the turn is cancelled");
+  active = false;
+  const written = h.ptyWrites.length;
+  type(h, " still here");
+  assert.equal(h.ptyWrites.length, written, "the mode is still open: nothing reached the shell");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["half a thought still here"], "and the draft is kept");
+});
