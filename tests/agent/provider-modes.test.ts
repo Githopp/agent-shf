@@ -7,6 +7,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { AgentLoop } from "../../src/agent/agent-loop.js";
+import type { LlmClient } from "../../src/agent/llm-client.js";
+import { EventBus } from "../../src/core/event-bus.js";
+import { HandlerRegistry } from "../../src/utils/handler-registry.js";
 
 const DRIVER = fileURLToPath(new URL("../fixtures/provider-mode-driver.ts", import.meta.url));
 
@@ -34,6 +38,8 @@ interface DriverResult {
   headerProbes?: HeaderProbe[];
   llmClient?: { enabled: boolean; apiKey: string };
   thinking?: { level: string; levels: string[]; supported: boolean; model: string; params?: Record<string, unknown> };
+  /** The thinkingLevel settings.json holds after the steps (null: none). */
+  thinkingSaved?: string | null;
   stderr: string;
   stdout: string;
   exitCode: number | null;
@@ -41,7 +47,7 @@ interface DriverResult {
 
 async function runDriver(
   settings: Record<string, unknown>,
-  scenario: { config?: Record<string, unknown>; capture: string[]; dumpModels?: boolean; probeCacheTokens?: unknown[]; probeRequestHeaders?: unknown[]; probeLlmClient?: boolean; probeThinking?: boolean; steps: unknown[] },
+  scenario: { config?: Record<string, unknown>; capture: string[]; dumpModels?: boolean; probeCacheTokens?: unknown[]; probeRequestHeaders?: unknown[]; probeLlmClient?: boolean; probeThinking?: boolean; probeThinkingSaved?: boolean; steps: unknown[] },
   envOverride: Record<string, string> = {},
 ): Promise<DriverResult> {
   const home = mkdtempSync(join(tmpdir(), "agent-sh-pmodes-"));
@@ -75,8 +81,8 @@ async function runDriver(
         clearTimeout(timer);
         try {
           const line = stdout.trim().split(/\r?\n/).pop() ?? "";
-          const parsed = JSON.parse(line) as { events: CapturedEvent[]; models?: any[]; cacheProbes?: CacheProbe[]; headerProbes?: HeaderProbe[]; llmClient?: { enabled: boolean; apiKey: string }; thinking?: DriverResult["thinking"] };
-          resolve({ events: parsed.events, models: parsed.models, cacheProbes: parsed.cacheProbes, headerProbes: parsed.headerProbes, llmClient: parsed.llmClient, thinking: parsed.thinking, stderr, stdout, exitCode: code });
+          const parsed = JSON.parse(line) as { events: CapturedEvent[]; models?: any[]; cacheProbes?: CacheProbe[]; headerProbes?: HeaderProbe[]; llmClient?: { enabled: boolean; apiKey: string }; thinking?: DriverResult["thinking"]; thinkingSaved?: string | null };
+          resolve({ events: parsed.events, models: parsed.models, cacheProbes: parsed.cacheProbes, headerProbes: parsed.headerProbes, llmClient: parsed.llmClient, thinking: parsed.thinking, thinkingSaved: parsed.thinkingSaved, stderr, stdout, exitCode: code });
         } catch (err) {
           reject(new Error(`driver output not JSON.\nexit=${code}\nstdout:\n${stdout}\nstderr:\n${stderr}\nparse error: ${(err as Error).message}`));
         }
@@ -421,6 +427,106 @@ test("settings.json can declare levels per provider and per model", async () => 
   });
   assert.deepEqual(r.thinking!.levels, ["off", "low", "medium", "high", "xhigh"]);
   assert.deepEqual(r.thinking!.params, { reasoning_effort: "xhigh" }, "declared xhigh is sent, not clamped");
+});
+
+test("a level set with persist: false outranks settings.json, and a persisted level clears it", async () => {
+  const base = [
+    { kind: "providers.register", payload: levelsProvider },
+    { kind: "core:extensions-loaded" },
+    { kind: "activate-backend", name: "ash" },
+  ];
+  const session = await runDriver({ thinkingLevel: "off" }, {
+    probeThinking: true, probeThinkingSaved: true, capture: [],
+    steps: [...base, { kind: "set-thinking", level: "high", persist: false }],
+  });
+  assert.equal(session.thinking!.level, "high", "the session level wins over settings.json's off");
+  assert.deepEqual(session.thinking!.params, { reasoning_effort: "high" });
+  assert.equal(session.thinkingSaved, "off", "settings.json still says off");
+
+  const saved = await runDriver({ thinkingLevel: "off" }, {
+    probeThinking: true, probeThinkingSaved: true, capture: [],
+    steps: [...base, { kind: "set-thinking", level: "high", persist: false }, { kind: "set-thinking", level: "low" }],
+  });
+  assert.equal(saved.thinking!.level, "low", "the persisted level replaces the session one");
+  assert.deepEqual(saved.thinking!.params, { reasoning_effort: "low" });
+  assert.equal(saved.thinkingSaved, "low");
+});
+
+/** A submit's own level can't be probed through the driver (the backend would
+ *  reach a real endpoint), so the same ash loop runs over a fake client. */
+async function submitRequests(
+  settings: Record<string, unknown>,
+  submits: Array<{ query: string; thinking?: string }>,
+): Promise<any[]> {
+  const handlers = new HandlerRegistry();
+  const bus = new EventBus();
+  const requests: any[] = [];
+  const configured: Record<string, unknown> = { ...settings };
+  handlers.define("cwd", () => "/tmp/provider-modes");
+  handlers.define("dynamic-context:build", () => "");
+  handlers.define("agent:file-read-cache", () => new Map());
+  handlers.define("config:settings", () => ({
+    get: () => ({ toolMode: "api", autoCompact: false, ...configured }),
+    update: (patch: Record<string, unknown>) => { Object.assign(configured, patch); return true; },
+  }));
+  const llmClient = {
+    model: "fake-model",
+    async stream(request: any) {
+      requests.push(structuredClone({ ...request, signal: undefined }));
+      return (async function* () {
+        yield { choices: [{ delta: { content: "ok" } }] };
+        yield { choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } };
+      })();
+    },
+  } as unknown as LlmClient;
+  const loop = new AgentLoop({ handlers, bus, llmClient, ambientContext: false });
+  loop.wire();
+  for (const submit of submits) {
+    const done = new Promise<void>((resolve) => {
+      const fn = () => { bus.off("agent:processing-done", fn); resolve(); };
+      bus.on("agent:processing-done", fn);
+    });
+    bus.emit("agent:submit", { query: submit.query, ...(submit.thinking ? { thinking: submit.thinking } : {}) });
+    await done;
+  }
+  assert.equal(configured.thinkingLevel, settings.thinkingLevel, "a run's level is never saved");
+  await loop.dispose();
+  return requests;
+}
+
+test("agent:submit thinking applies to that run only, on top of settings.json", async () => {
+  const requests = await submitRequests({ thinkingLevel: "off" }, [
+    { query: "think hard", thinking: "high" },
+    { query: "just answer" },
+  ]);
+  assert.equal(requests[0]!.reasoning_effort, "high", "the run's own level");
+  assert.equal(requests[1]!.reasoning_effort, undefined, "settings.json's off is back for the next run");
+});
+
+test("an unknown agent:submit thinking level is ignored, not an error", async () => {
+  const requests = await submitRequests({ thinkingLevel: "off" }, [{ query: "huh", thinking: "banana" }]);
+  assert.equal(requests[0]!.reasoning_effort, undefined, "falls back to the normal level");
+});
+
+test("a level set with persist: false holds for the session; settings.json keeps none", async () => {
+  const base = [
+    { kind: "providers.register", payload: levelsProvider },
+    { kind: "core:extensions-loaded" },
+    { kind: "activate-backend", name: "ash" },
+  ];
+  const session = await runDriver({}, {
+    probeThinking: true, probeThinkingSaved: true, capture: [],
+    steps: [...base, { kind: "set-thinking", level: "high", persist: false }],
+  });
+  assert.equal(session.thinking!.level, "high", "this session's queries use it");
+  assert.deepEqual(session.thinking!.params, { reasoning_effort: "high" });
+  assert.equal(session.thinkingSaved, null, "the preference is not overwritten");
+
+  const saved = await runDriver({}, {
+    probeThinkingSaved: true, capture: [],
+    steps: [...base, { kind: "set-thinking", level: "high" }],
+  });
+  assert.equal(saved.thinkingSaved, "high", "/thinking still saves it");
 });
 
 test("native DeepSeek offers off/high/max and sends max", async () => {

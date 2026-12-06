@@ -196,9 +196,10 @@ async function main(): Promise<void> {
       `${p.muted}Type ${triggers}${p.muted} to ask AI · ${p.warning}>/help${p.muted} for commands · ${p.warning}exit${p.muted} leaves${p.reset}`,
       // The ← picker as pictograms: each extra ← reaches one more switch.
       [
-        agentPresets.length > 0 ? `${p.warning}↑↓${p.muted} preset` : `${p.warning}← ↑↓${p.muted} model`,
-        `${p.warning}←← ↑↓${p.muted} rw→r→j→t`,
-        `${p.warning}←←← ↑↓${p.muted} history`,
+        `${p.warning}← ↑↓${p.muted} thinking`,
+        agentPresets.length > 0 ? `${p.warning}←← ↑↓${p.muted} preset` : `${p.warning}←← ↑↓${p.muted} model`,
+        `${p.warning}←←← ↑↓${p.muted} rw→r→j→t`,
+        `${p.warning}←←←← ↑↓${p.muted} history`,
         `${p.warning}⏎${p.muted} mode card`,
         `${p.warning}Esc${p.muted} undo`,
       ].join(`${p.muted} · `) + p.reset,

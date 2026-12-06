@@ -13,7 +13,7 @@ function captureModes() {
   const bus = new EventBus();
   const modes: InputModeConfig[] = [];
   const switches: Array<{ id: string; provider: string; persist?: boolean }> = [];
-  const submits: Array<{ query: string; readOnly?: boolean; terminalOnly?: boolean }> = [];
+  const submits: Array<{ query: string; readOnly?: boolean; terminalOnly?: boolean; thinking?: string }> = [];
   /** Queries sent with the built-in terminal-helper (or, terminal-only, the
    *  explainer) prompt; `submits` leaves that prompt out so the other tests
    *  compare only what they are about. */
@@ -139,6 +139,9 @@ function withBackends(opts: {
   models?: Record<string, Array<{ id: string; provider: string }>>;
   /** sandbox:jail-status: whether a jail can be built, how its web goes out. */
   jailStatus?: { available: boolean; web: "pasta" | "host" };
+  /** What config:get-thinking answers; without it, nobody answers (no
+   *  thinking level to show), like a backend whose model has none. */
+  thinking?: { level: string; levels: string[]; supported?: boolean };
 } = {}) {
   const h = captureModes();
   const caps = opts.caps ?? { ash: FULL, "claude-code": FULL, pi: {} };
@@ -149,10 +152,19 @@ function withBackends(opts: {
   /** What each query was sent with: "skip" when its shell history was left out,
    *  "reset" when a new conversation started before it. */
   const history: string[] = [];
+  /** The thinking levels the modes set for their own queries. */
+  const thinkings: Array<{ level: string; persist?: boolean }> = [];
   h.bus.on("ui:error", ({ message }) => errors.push(message));
   h.bus.on("agent:error", ({ message }) => refusals.push(message));
   h.bus.on("agent:reset-session", () => history.push("reset"));
   h.bus.on("agent:submit", () => history.push("submit"));
+  h.bus.on("config:set-thinking", (e) => thinkings.push(e));
+  if (opts.thinking) {
+    const answer = opts.thinking;
+    h.bus.onPipe("config:get-thinking", () => ({
+      level: answer.level, levels: answer.levels, supported: answer.supported ?? true,
+    }));
+  }
   h.bus.on("config:switch-model", ({ id, provider }) => {
     const reply = () => opts.rejectModels?.includes(id)
       ? h.bus.emit("ui:error", { message: `Unknown model: ${provider}:${id}` })
@@ -175,7 +187,7 @@ function withBackends(opts: {
     if (name === "sandbox:jail-status") return opts.jailStatus ?? null;
     return undefined;
   };
-  return { ...h, call, activations, errors, refusals, history, get active() { return active; } };
+  return { ...h, call, activations, errors, refusals, history, thinkings, get active() { return active; } };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 60));
@@ -1014,6 +1026,131 @@ test("typing in the model picker narrows ↑/↓ to the matching models and pick
   assert.equal(picker.search!("x"), false, "a switch other than the model is not searched");
   picker.cancel();
   assert.equal(agent!.promptInfo!(), undefined, "cancel restores the model from before");
+});
+
+// ── ← thinking: the level right of the model ───────────────────────
+
+const THINKING = { level: "medium", levels: ["off", "low", "medium", "high"], supported: true };
+
+test("← focuses the thinking level first, drawn right of the model; ↑/↓ steps it, ← goes on to the model", () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS, thinking: THINKING });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  const picker = agent!.picker!()!;
+  const segments = picker.segments!();
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[think:medium]"], "the backend's own level, focused");
+  assert.equal(segments.at(-1)!.after, true, "drawn right of the model");
+  assert.ok(segments.slice(0, -1).every((s) => !s.after), "h and rw stay left of it");
+  assert.equal(picker.focus!(1), false, "→ on the thinking level closes the picker");
+
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[think:high]"]);
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[think:off]"], "high wraps to off");
+  picker.cycle(-1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[think:high]"], "↑ goes back");
+
+  assert.equal(picker.focus!(-1), true);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "think:high"], "← from think focuses the model");
+  picker.focus!(-1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "[rw]", "think:high"]);
+  picker.focus!(-1);
+  assert.equal(picker.focus!(-1), false, "h is the leftmost");
+});
+
+test("a key's own thinking level is shown as is, and ↑/↓ steps from it", () => {
+  const h = withBackends({ active: "ash", thinking: THINKING });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({ agentModes: { ">": { thinking: "low" } } }), { presets: [], call: h.call });
+  const picker = agent!.picker!()!;
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[think:low]"]);
+  picker.cycle(-1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[think:off]"], "↑ from low goes to off");
+  picker.commit!();
+  assert.deepEqual(h.saves, [{ key: ">", thinking: "off" }]);
+});
+
+test("Esc puts the thinking level back; Enter saves the one kept", () => {
+  const h = withBackends({ active: "ash", thinking: THINKING });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  const picker = agent!.picker!()!;
+  picker.cycle(1);                          // the backend's medium → high
+  picker.cancel();
+  assert.deepEqual(segmentTexts(agent!.picker!()!), ["h:on", "rw", "[think:medium]"], "the backend's level again");
+  assert.deepEqual(h.saves, [], "Esc writes nothing");
+
+  const kept = agent!.picker!()!;
+  kept.cycle(1);
+  kept.cycle(1);                            // high → off
+  kept.cycle(-1);                           // off → high
+  kept.commit!();
+  assert.deepEqual(h.saves, [{ key: ">", thinking: "high" }]);
+});
+
+test("on pi a query with a thinking level picked sends it for the session, before agent:submit", async () => {
+  // pi has no per-run level, so its session gets the set-thinking.
+  const h = withBackends({ active: "pi", thinking: THINKING });
+  const order: string[] = [];
+  h.bus.on("config:set-thinking", ({ level }) => order.push(`thinking ${level}`));
+  h.bus.on("agent:submit", () => order.push("submit"));
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  agent!.picker!()!.cycle(1);                // medium → high
+  agent!.onSubmit("why so quiet", h.bus);
+  await flush();
+  assert.deepEqual(h.thinkings, [{ level: "high", persist: false }], "not saved as your preference");
+  assert.deepEqual(order, ["thinking high", "submit"], "set before the query goes");
+  assert.equal(h.submits[0]!.thinking, undefined, "pi takes no level on the submit itself");
+});
+
+test("on ash a key's thinking level rides in agent:submit, and no config:set-thinking is sent", async () => {
+  const h = withBackends({ active: "ash", thinking: THINKING });
+  const [agent] = registerAgentModes(h.bus,
+    resolveAgentModes({ agentModes: { ">": { thinking: "high" } } }), { presets: [], call: h.call });
+  agent!.onSubmit("dig in", h.bus);
+  await flush();
+  assert.deepEqual(h.thinkings, [], "the run's own level, not the session's");
+  assert.equal(h.submits[0]!.thinking, "high");
+  assert.equal(h.submits[0]!.query, "dig in");
+
+  const plain = withBackends({ active: "ash", thinking: THINKING });
+  const [none] = registerAgentModes(plain.bus, resolveAgentModes({}), { presets: [], call: plain.call });
+  none!.onSubmit("no level", plain.bus);
+  await flush();
+  assert.equal(plain.submits[0]!.thinking, undefined, "a key without a level sends none");
+});
+
+test("no thinking levels: no think segment, the model focused first, and no level set", async () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  const picker = agent!.picker!()!;
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw"], "the model is focused first, as before");
+  assert.equal(picker.focus!(1), false, "→ on the model still closes the picker");
+  agent!.onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.thinkings, []);
+
+  const off = withBackends({ active: "ash", thinking: { level: "off", levels: ["off"], supported: false } });
+  const [none] = registerAgentModes(off.bus, resolveAgentModes({}), { presets: [], call: off.call });
+  assert.deepEqual(segmentTexts(none!.picker!()!), ["h:on", "rw"], "supported: false means none either");
+});
+
+test("the level shows only while the mode's queries go to the active backend", () => {
+  const h = withBackends({ active: "ash", thinking: THINKING });
+  const [agent, pinned] = registerAgentModes(h.bus,
+    resolveAgentModes({ agentModes: { "-": { backend: "claude-code" } } }), { presets: [], call: h.call });
+  assert.ok(segmentTexts(agent!.picker!()!).some((text) => text.includes("think:")), "> asks the active backend");
+  assert.equal(segmentTexts(pinned!.picker!()!).some((text) => text.includes("think:")), false,
+    "claude-code answers this key: ash's level does not apply");
+});
+
+test("the mode card names the thinking level, and says when it is the backend's", () => {
+  const h = withBackends({ active: "ash", thinking: THINKING });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  assert.match(agent!.picker!()!.card!(80).map(strip).join("\n"), /thinking\s+medium \(the backend's\)/);
+
+  const own = withBackends({ active: "ash", thinking: THINKING });
+  const [key] = registerAgentModes(own.bus, resolveAgentModes({ agentModes: { ">": { thinking: "low" } } }), { presets: [], call: own.call });
+  const card = key!.picker!()!.card!(80).map(strip).join("\n");
+  assert.match(card, /thinking\s+low/);
+  assert.doesNotMatch(card, /thinking\s+low \(the backend's\)/, "the key has a level of its own");
 });
 
 // ── the picks are saved to settings.json ────────────────────────────

@@ -135,6 +135,10 @@ export interface AgentModeConfig {
    * shell history. Toggled for the session with ← in the prompt (`h`).
    */
   history?: boolean;
+  /** Thinking level for this key's queries (one of the backend's levels,
+   *  e.g. off, low, medium, high); unset: the backend's own level. Changed
+   *  with ← in the prompt. */
+  thinking?: string;
   /** @deprecated No longer used and ignored: a terminal-only key answers and hands you back to the shell, the others stay open. */
   followUp?: "direct" | "interactive";
 }

@@ -788,6 +788,44 @@ test("segments: Esc restores every segment", async () => {
   assert.equal(h.values.rw, "rw");
 });
 
+test("a segment with after: true is drawn right of the model; the model is focused only when no segment is", () => {
+  let focus = 1;                              // 1: the model, 2: the thinking level
+  const h = makeHarness({
+    mode: {
+      promptInfo: () => "ash (strata/swift)",
+      picker: () => ({
+        cycle: () => false,
+        cancel() { focus = 1; },
+        segments: () => [
+          { text: "h:on", focused: focus === 0 },
+          { text: "think:high", focused: focus === 2, after: true },
+        ],
+        focus(delta: -1 | 1) {
+          const next = focus + delta;
+          if (next < 0 || next > 2) return false;
+          focus = next;
+          return true;
+        },
+      }),
+    },
+  });
+  h.handler.handleInput(">");
+  h.handler.handleInput("\x1b[D");                 // open: the model is focused
+  h.screen.length = 0;
+  h.handler.handleInput("\x1b[C");                 // → the thinking level, right of the model
+  const drawn = h.screen.join("");
+  assert.ok(drawn.includes("\x1b[7mthink:high\x1b[27m"), "the thinking level is highlighted");
+  assert.ok(drawn.indexOf("ash (strata/swift)") < drawn.indexOf("think:high"), "drawn after the model");
+  assert.ok(!drawn.includes("\x1b[7mash (strata/swift)\x1b[27m"), "the model no longer is");
+
+  h.screen.length = 0;
+  h.handler.handleInput("\x1b[D");                 // ← back on the model
+  const back = h.screen.join("");
+  assert.ok(back.includes("\x1b[7mash (strata/swift)\x1b[27m"), "the model is focused when no segment is");
+  assert.ok(!back.includes("\x1b[7mthink:high\x1b[27m"));
+  assert.ok(back.indexOf("ash (strata/swift)") < back.indexOf("think:high"), "and the level stays right of it");
+});
+
 test("the picker saves what it keeps — Enter, → past the model, a key typed, ⌫ — and nothing on Esc", async () => {
   const enter = segmentHarness();
   enter.handler.handleInput(">");

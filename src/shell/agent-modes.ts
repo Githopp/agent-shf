@@ -18,8 +18,8 @@ export interface ModelRef {
   provider: string;
 }
 
-/** The parts of the ← picker, left to right: history, access, model. */
-type Segment = "h" | "rw" | "w" | "model";
+/** The parts of the ← picker, left to right: history, access, model, thinking. */
+type Segment = "h" | "rw" | "w" | "model" | "think";
 
 /** Lines of a mode's own instructions the card shows before "… more lines". */
 const CARD_INSTRUCTION_LINES = 5;
@@ -162,6 +162,8 @@ export interface ResolvedAgentMode extends AgentModeConfig {
    *  for a key that is not jailed, for ← → j). */
   jailOptions: JailSettings;
   history: boolean;
+  /** The thinking level this key's queries use; unset: the backend's own. */
+  thinking: string | undefined;
   /** The indicator came from settings, so toggling read-only keeps it. */
   indicatorSet: boolean;
 }
@@ -178,6 +180,7 @@ function defaultMode(trigger: string): ResolvedAgentMode {
     jail: false,
     jailOptions: {},
     history: true,
+    thinking: undefined,
     indicatorSet: false,
   };
 }
@@ -206,6 +209,7 @@ function resolveOne(trigger: string, raw: AgentModeConfig | boolean, jail?: Jail
     jail: jailed && !restricted,
     jailOptions: mergeJailSettings(jail, typeof cfg.jail === "object" && cfg.jail !== null ? cfg.jail : undefined),
     history: cfg.history !== false,
+    thinking: typeof cfg.thinking === "string" && cfg.thinking.trim() ? cfg.thinking.trim() : undefined,
     indicatorSet: typeof cfg.indicator === "string",
   };
 }
@@ -588,10 +592,11 @@ export function registerAgentModes(
      *  is open they live here, and when it closes keeping them they are
      *  saved to settings.json (`agentModes`, see agent-modes:save). The
      *  access level (read-write, read-only, jailed, terminal-only) is these
-     *  three. */
+     *  three; `thinking` is the level the key picked, unset: the backend's. */
     const state = {
       readOnly: mode.readOnly, jail: mode.jail, terminalOnly: mode.terminalOnly,
       history: mode.history,
+      thinking: mode.thinking,
       web: mode.jailOptions.web ?? JAIL_WEB_DEFAULT,
     };
     /** The next query runs jailed (read-only and terminal-only win). */
@@ -622,6 +627,17 @@ export function registerAgentModes(
       return { ...r, target };
     };
     const target = (): Target | undefined => route().target;
+    /** The thinking levels of the backend that would answer this mode's
+     *  queries, and the level it is on: undefined when it has none, or when
+     *  the queries go elsewhere (another backend's levels do not apply). */
+    const thinkingNow = (): { level: string; levels: string[] } | null => {
+      const info = bus.emitPipe("config:get-thinking", { level: "off", levels: [], supported: false });
+      if (!info?.supported || !Array.isArray(info.levels) || info.levels.length === 0) return null;
+      const backend = route().backend;
+      const active = activeBackend()?.name;
+      if (backend && active && backend !== active) return null;
+      return { level: info.level, levels: info.levels };
+    };
     if (!pinned) {
       // A mode that follows your backend drops its pick when you choose a
       // backend or model by hand (/backend, /model persist; modes do not).
@@ -716,6 +732,7 @@ export function registerAgentModes(
         case "h": return state.history ? "h:on" : "h:off";
         case "rw": return accessLevel(state);
         case "w": return state.web ? "w:on" : "w:off";
+        case "think": return `think:${state.thinking ?? thinkingNow()?.level ?? "off"}`;
         default: return "";
       }
     };
@@ -769,9 +786,13 @@ export function registerAgentModes(
       const shownBackend = r.from
         ? `${backend} — ${r.from} cannot enforce ${needList(r.missing)}`
         : `${backend ?? "none yet"}${chosen?.label ? ` (preset ${chosen.label})` : ""}`;
+      const think = thinkingNow();
       const rows: Array<[string, string]> = [
         ["backend", shownBackend],
         ["model", model ?? "the backend's current model"],
+        ...(think
+          ? [["thinking", state.thinking ?? `${think.level} (the backend's)`] as [string, string]]
+          : []),
         ["access", access],
         ...(jailedNow() ? jailRows(backend) : []),
         ["history", state.history
@@ -804,9 +825,10 @@ export function registerAgentModes(
       });
     };
 
-    /** ← in the prompt: h and rw left of the model (or preset); ←/→ pick
-     *  one, ↑/↓ change it, Esc restores them all, Enter prints the card.
-     *  Closing with the picks kept saves the ones that changed. */
+    /** ← in the prompt: the thinking level right of the model (or preset),
+     *  h and rw left of it; ←/→ pick one, ↑/↓ change it, Esc restores them
+     *  all, Enter prints the card. Closing with the picks kept saves the
+     *  ones that changed. */
     const segmentPicker = (key?: string): ModePicker => {
       const main = !pinned && presets.length > 0 ? selector.picker() : modelPicker();
       const before = { ...state };
@@ -820,15 +842,33 @@ export function registerAgentModes(
       const samePick = (a: typeof picked, b: typeof picked): boolean =>
         a === b || (a !== null && b !== null
           && a.backend === b.backend && a.id === b.id && a.provider === b.provider);
-      let focus: Segment = "model";
-      // w (the jail's web) sits right of rw while that shows j.
+      /** The thinking level is the switch ← reaches first (rightmost), when
+       *  the backend this mode asks has any: the first ← focuses it. */
+      const withThink = thinkingNow() !== null;
+      let focus: Segment = withThink ? "think" : "model";
+      // w (the jail's web) sits right of rw while that shows j; the thinking
+      // level right of the model.
       const order = (): Segment[] => [
         "h", "rw", ...(jailedNow() ? ["w" as const] : []), "model",
+        ...(withThink ? ["think" as const] : []),
       ];
       return {
         cycle(delta) {
           switch (focus) {
             case "model": return main?.cycle(delta) ?? false;
+            case "think": {
+              const now = thinkingNow();
+              const levels = now?.levels ?? [];
+              if (!now || levels.length === 0) return false;
+              const current = state.thinking ?? now.level;
+              const at = levels.indexOf(current);
+              const next = levels[at === -1
+                ? (delta > 0 ? 0 : levels.length - 1)
+                : (at + delta + levels.length) % levels.length]!;
+              if (next === current) return false;
+              state.thinking = next;
+              return true;
+            }
             case "rw": {
               // rw → r → j (jailed) → t (terminal-only) → rw; ↑ goes the other way.
               const levels = ["rw", "r", "j", "t"] as const;
@@ -859,6 +899,7 @@ export function registerAgentModes(
           const access = accessLevel(state);
           if (access !== accessLevel(before)) patch.access = access;
           if (state.history !== before.history) patch.history = state.history;
+          if (state.thinking !== before.thinking) patch.thinking = state.thinking;
           // The jail's web only means something while the mode is jailed.
           if (access === "j" && state.web !== before.web) patch.web = state.web;
           if (picked && !samePick(picked, pickedBefore)) {
@@ -873,6 +914,7 @@ export function registerAgentModes(
           .map((segment) => ({
             text: segmentText(segment),
             focused: segment === focus,
+            ...(segment === "think" ? { after: true } : {}),
             ...(segment === "rw" && !state.terminalOnly && accessRefused() ? { muted: true } : {}),
           })),
         search: (query) => focus === "model" && main?.search?.(query) === true,
@@ -930,8 +972,17 @@ export function registerAgentModes(
         sentTerminalOnly = state.terminalOnly;
         // A folder agent gets <cwd> but none of your shell commands.
         if (!state.history) call?.("shell:skip-history-once");
+        // The level this key picked (its setting or ← in the prompt). ash takes
+        // it for that query alone (agent:submit `thinking`); another backend
+        // has no such field and keeps it for its session instead.
+        const think = thinkingNow();
+        const forAsh = activeBackend()?.name === FALLBACK_BACKEND;
+        if (state.thinking && !forAsh && think && think.level !== state.thinking) {
+          b.emit("config:set-thinking", { level: state.thinking, persist: false });
+        }
         b.emit("agent:submit", {
           query,
+          ...(state.thinking && forAsh ? { thinking: state.thinking } : {}),
           ...(state.readOnly ? { readOnly: true } : {}),
           ...(state.terminalOnly ? { terminalOnly: true } : {}),
           // Read-only too: the jail a backend may hold it with (pi, opencode

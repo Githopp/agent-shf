@@ -50,6 +50,9 @@ declare module "../core/event-bus.js" {
        *  agents run whole in one, the project read-only). */
       jail?: boolean | import("./jail.js").JailOptions;
       systemPrompt?: { text: string; mode: "append" | "replace" };
+      /** Thinking level for this run only; the preference is untouched and
+       *  applies again to the next run. An unknown level is ignored. */
+      thinking?: string;
     };
     "agent:cancel-request": { silent?: boolean };
     /** Pipe: the prompts of the active backend's conversation, oldest first,
@@ -169,7 +172,9 @@ declare module "../core/event-bus.js" {
 
     "config:switch-model": { id: string; provider: string; persist?: boolean };
     "config:get-models": { models: Model[]; active: Model | null };
-    "config:set-thinking": { level: string };
+    /** Set the thinking level; `persist: false` keeps it for the session
+     *  only (agent modes pick one for their own queries). */
+    "config:set-thinking": { level: string; persist?: boolean };
     "config:get-thinking": { level: string; levels: string[]; supported: boolean };
 
     "llm:request": {

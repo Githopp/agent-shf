@@ -237,6 +237,16 @@ test("a saved key drops the deprecated followUp", async () => {
   assert.deepEqual(s.keys()[">"], { backend: "pi", history: false });
 });
 
+test("a thinking level picked in the prompt is saved to the key and kept by later saves", async () => {
+  const s = await setup();
+  s.core.bus.emit("agent-modes:save", { key: ">", thinking: "high" });
+  assert.deepEqual(s.keys()[">"], { thinking: "high" });
+  assert.deepEqual(s.reloads, [], "the live mode has it already: a reload would close it");
+  s.core.bus.emit("agent-modes:save", { key: ">", history: false });
+  assert.deepEqual(s.keys()[">"], { thinking: "high", history: false });
+  assert.deepEqual(s.errors, []);
+});
+
 test("a model picked in the prompt is saved with its backend, provider, and no preset", async () => {
   const s = await setup({ ">": { preset: "claude opus" } });
   s.core.bus.emit("agent-modes:save", { key: ">", model: { backend: "pi", id: "large", provider: "mistral" } });

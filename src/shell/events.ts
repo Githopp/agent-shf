@@ -76,6 +76,7 @@ declare module "../core/event-bus.js" {
       key: string;
       access?: "rw" | "r" | "j" | "t";
       history?: boolean;
+      thinking?: string;
       web?: boolean;
       model?: { backend: string; id: string; provider?: string };
       preset?: string;

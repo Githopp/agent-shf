@@ -307,8 +307,9 @@ export class InputHandler {
       return focused ? `\x1b[7m${shownText}\x1b[27m` : `${p.dim}${shownText}${p.reset}`;
     };
     const model = stripAnsi(shown.info).replace(/ ↕$/, "");
-    const parts = segments.map((s) => mark(s.text, s.focused, s.muted));
+    const parts = segments.filter((s) => !s.after).map((s) => mark(s.text, s.focused, s.muted));
     if (model) parts.push(mark(model, !segments.some((s) => s.focused)));
+    for (const s of segments.filter((s) => s.after)) parts.push(mark(s.text, s.focused, s.muted));
     const search = this.pickerQuery ? `${p.dim} ⌕ ${p.reset}${this.pickerQuery}` : "";
     return { ...shown, info: `${parts.join("  ")}${p.dim} ↕${p.reset}${search}` };
   }

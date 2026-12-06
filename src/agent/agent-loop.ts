@@ -38,6 +38,10 @@ import { splitContent } from "./content-parts.js";
 
 type PendingToolCall = ProtocolPendingToolCall;
 
+/** Run options plus what the bus asks for beyond the contract: a thinking
+ *  level for this run only (agent:submit `thinking`). */
+type RunOptions = AgentRunOptions & { thinking?: string };
+
 /** Reject on abort; orphaned `p` keeps running but its result is dropped. */
 function raceAbort<T>(start: () => Promise<T> | T, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(new Error("cancelled"));
@@ -125,8 +129,11 @@ export class AgentLoop implements AgentBackend {
   private llmClient: LlmClient;
   private handlers: HandlerFunctions;
   private thinkingLevel = "off";
+  /** A level set for this session (agent modes, /thinking without persist);
+   *  it outranks settings.json until a persisted level replaces it. */
+  private sessionThinking: string | null = null;
   private activeRun: Promise<AgentRunResult> | null = null;
-  private runState: { options: AgentRunOptions; result: AgentRunResult } | null = null;
+  private runState: { options: RunOptions; result: AgentRunResult } | null = null;
   private disposed = false;
   private ambientContext: boolean;
   private boundHandlers: Array<() => void> = [];
@@ -241,7 +248,7 @@ export class AgentLoop implements AgentBackend {
     });
 
 
-    on("agent:submit", ({ query, images, readOnly, terminalOnly, jail, systemPrompt }) => {
+    on("agent:submit", ({ query, images, readOnly, terminalOnly, jail, systemPrompt, thinking }) => {
       // Read-only and terminal-only are stricter than a jail and win.
       let jailed: JailRun | undefined;
       if (jail && !readOnly && !terminalOnly) {
@@ -262,6 +269,8 @@ export class AgentLoop implements AgentBackend {
       this.submitLegacy(query, images, {
         readOnly,
         terminalOnly,
+        // The run's own level; an unknown one is ignored, not an error.
+        ...(thinking && (REASONING_LEVELS as readonly string[]).includes(thinking) ? { thinking } : {}),
         ...(jailed ? { jail: jailed } : {}),
         ...(systemPrompt?.mode === "replace" ? { systemPrompt: systemPrompt.text } : {}),
         ...(systemPrompt?.mode === "append" ? { appendSystemPrompt: systemPrompt.text } : {}),
@@ -356,7 +365,7 @@ export class AgentLoop implements AgentBackend {
       }
       return { models: list, active: this.activeModel };
     });
-    on("config:set-thinking", ({ level }) => {
+    on("config:set-thinking", ({ level, persist = true }) => {
       if (!(REASONING_LEVELS as readonly string[]).includes(level)) {
         this.bus.emit("ui:error", { message: `Unknown thinking level: ${level}. Use: ${this.thinkingLevels().join(", ")}` });
         return;
@@ -372,7 +381,13 @@ export class AgentLoop implements AgentBackend {
       }
       // The preference is global; each model uses its nearest declared level.
       this.thinkingLevel = level;
-      this.updateSettings({ thinkingLevel: level });
+      if (persist) {
+        // /thinking sets the default: the session override steps aside.
+        this.sessionThinking = null;
+        this.updateSettings({ thinkingLevel: level });
+      } else {
+        this.sessionThinking = level;
+      }
       const applied = effectiveReasoningLevel(level, mode.reasoningLevels);
       if (applied !== level) this.bus.emit("ui:info", { message: `Thinking: ${mode.id} supports ${this.thinkingLevels().join(", ")}; using ${applied}.` });
       this.bus.emit("config:changed", {});
@@ -693,7 +708,7 @@ export class AgentLoop implements AgentBackend {
     return this.startRun(query, options);
   }
 
-  private startRun(query: string, options: AgentRunOptions, immediate = false): Promise<AgentRunResult> {
+  private startRun(query: string, options: RunOptions, immediate = false): Promise<AgentRunResult> {
     if (this.disposed) return Promise.reject(new Error("AgentLoop is disposed"));
     if (this.activeRun) return Promise.reject(new Error("AgentLoop is busy"));
     for (const [name, value] of [["maxIterations", options.maxIterations], ["budgetTokens", options.budgetTokens]] as const) {
@@ -722,7 +737,7 @@ export class AgentLoop implements AgentBackend {
   private async submitLegacy(
     query: string,
     images?: ImageContent[],
-    modeOptions: Pick<AgentRunOptions, "readOnly" | "terminalOnly" | "jail" | "systemPrompt" | "appendSystemPrompt"> = {},
+    modeOptions: Pick<RunOptions, "readOnly" | "terminalOnly" | "jail" | "systemPrompt" | "appendSystemPrompt" | "thinking"> = {},
   ): Promise<void> {
     const submission = ++this.legacySubmission;
     const previous = this.activeRun;
@@ -777,9 +792,16 @@ export class AgentLoop implements AgentBackend {
     return this.activeModel.reasoningLevels ?? DEFAULT_REASONING_LEVELS;
   }
 
-  /** The level sent to `model` for the user's preference. */
+  /** The user's preference: a level this session set (a key's, /thinking
+   *  without persist), else settings.json, else what the engine started on. */
+  private thinkingPreference(): string {
+    return this.sessionThinking ?? this.settings().thinkingLevel ?? this.thinkingLevel;
+  }
+
+  /** The level sent to `model` for this request: the run's own when it has
+   *  one, else the user's preference. */
   private thinkingLevelFor(model: Model): string {
-    return effectiveReasoningLevel(this.settings().thinkingLevel ?? this.thinkingLevel, model.reasoningLevels);
+    return effectiveReasoningLevel(this.runState?.options.thinking ?? this.thinkingPreference(), model.reasoningLevels);
   }
 
   private reasoningParams(): Record<string, unknown> {
@@ -1045,7 +1067,7 @@ export class AgentLoop implements AgentBackend {
     h.define("agent:get-model", () => ({
       model: this.activeModel.id,
       provider: this.activeModel.provider,
-      thinkingLevel: this.settings().thinkingLevel ?? this.thinkingLevel,
+      thinkingLevel: this.thinkingPreference(),
       contextWindow: this.activeModel.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
     }));
 
@@ -1298,7 +1320,7 @@ export class AgentLoop implements AgentBackend {
     });
   }
 
-  private async handleQuery(query: string, options: AgentRunOptions, controller: AbortController): Promise<AgentRunResult> {
+  private async handleQuery(query: string, options: RunOptions, controller: AbortController): Promise<AgentRunResult> {
     const { images } = options;
     const result: AgentRunResult = {
       runId: options.runId ?? randomUUID(), stopReason: "completed", text: "", finalText: "",

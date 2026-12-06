@@ -120,6 +120,9 @@ export interface PickerChoice {
 export interface PickerSegment {
   text: string;
   focused: boolean;
+  /** Drawn right of the model (`h:on  rw  [model]  think:high`); the others
+   *  left of it, in the order given. */
+  after?: boolean;
   /** The value cannot take effect as is (read-only on a backend that cannot
    *  enforce it): drawn dim with a `!`. */
   muted?: boolean;

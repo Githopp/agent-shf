@@ -14,6 +14,8 @@ interface Scenario {
   probeRequestHeaders?: Array<{ model: string; sessionId?: string }>;
   probeLlmClient?: boolean;
   probeThinking?: boolean;
+  /** The thinkingLevel settings.json holds after the steps. */
+  probeThinkingSaved?: boolean;
   steps: Array<
     | { kind: "providers.register"; payload: ProviderRegistration }
     | { kind: "providers.unregister"; id: string }
@@ -23,7 +25,7 @@ interface Scenario {
     | { kind: "wait" }
     | { kind: "save-keys"; keys: Record<string, string> }
     | { kind: "providers-changed" }
-    | { kind: "set-thinking"; level: string }
+    | { kind: "set-thinking"; level: string; persist?: boolean }
     | { kind: "switch-model"; id: string; provider: string }
   >;
 }
@@ -74,7 +76,7 @@ async function main() {
     } else if (step.kind === "providers-changed") {
       core.bus.emit("agent:providers:changed", {});
     } else if (step.kind === "set-thinking") {
-      core.bus.emit("config:set-thinking", { level: step.level });
+      core.bus.emit("config:set-thinking", { level: step.level, ...(step.persist === false ? { persist: false } : {}) });
     } else if (step.kind === "switch-model") {
       core.bus.emit("config:switch-model", { id: step.id, provider: step.provider });
     }
@@ -127,6 +129,17 @@ async function main() {
     thinking = { ...t, model: active?.id, params: endpointFor(active)?.buildReasoningParams?.(t.level) };
   }
 
+  // What settings.json holds for the global preference (unset: the backend's).
+  let thinkingSaved: string | null | undefined;
+  if (scenario.probeThinkingSaved) {
+    try {
+      const service = ctx.call("config:settings") as { get(): { thinkingLevel?: string } } | undefined;
+      thinkingSaved = service ? service.get().thinkingLevel ?? null : null;
+    } catch {
+      thinkingSaved = null;
+    }
+  }
+
   const dumped = models?.map((m) => ({ ...m, endpoint: endpointFor(m) }));
 
   process.stdout.write(JSON.stringify({
@@ -136,6 +149,7 @@ async function main() {
     headerProbes,
     llmClient,
     thinking,
+    thinkingSaved,
   }) + "\n");
   process.exit(0);
 }
