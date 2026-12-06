@@ -41,28 +41,32 @@ Choose the agent preset (backend and model) that answers, when
 Without presets, browse the query history.
 .TP
 .B Left
-With the cursor at the start of the input: open the picker on the model
-(or preset); Up/Down then step it. Each further Left moves to the switch on
-its left, which Up/Down steps:
-\fBrw\fR/\fBr\fR/\fBj\fR/\fBt\fR (read-write, read-only, jailed, terminal only) and
-\fBh:on\fR/\fBh:off\fR (terminal history; off makes a folder agent).
-With \fBj\fR, a \fBw:on\fR/\fBw:off\fR switch (the jail's web) sits right of it and
-is reached first.
+With the cursor at the start of the input: open the picker on the thinking
+level, right of the model, when the backend that answers this key has levels
+(ash, pi, and only while the key's queries go to the active backend), else on
+the model (or preset). Up/Down step whatever is highlighted; Left moves to the
+switch on its left, in this order: the thinking level, the model (or preset),
+the access (\fBrw\fR/\fBr\fR/\fBj\fR/\fBt\fR: read-write, read-only, jailed,
+terminal only) and the history (\fBh:on\fR/\fBh:off\fR; off makes a folder
+agent). With a jailed key, the jail's web (\fBw:on\fR/\fBw:off\fR) sits right of
+the access.
 Right moves back; past the model it returns to the input.
 With the model highlighted, typing searches the models: the ones whose name
 or provider contain the text are listed under the prompt, the first is
 picked, and Up/Down step through just those; Backspace takes a letter back.
-Enter prints the mode card (backend, model, access, history, instructions);
-Esc undoes every change made since Left.
+Enter prints the mode card (backend, model, thinking, access, history,
+instructions); Esc undoes every change made since Left.
 A pick kept when the picker closes (Enter, Right, typing) is saved to
 \fBagentModes\fR in settings.json, on the key you opened (an alias: its target
-key), a preset as that key's \fBpreset\fR.
+key), a preset as that key's \fBpreset\fR, a thinking level as its \fBthinking\fR.
 Going between \fBt\fR and the other levels starts a new conversation.
 .nf
 .sp
-  \(<-         h:on  rw  [ash (strata/swift)]   Up/Down: model
-  \(<- \(<-       h:on  [rw]  ash (strata/swift)   Up/Down: rw/r/j/t
-  \(<- \(<- \(<-     [h:on]  rw  ash (strata/swift)   Up/Down: history
+  \(<-         h:on  rw  ash (strata/swift)  [think:high]  Up/Down: thinking level
+  \(<- \(<-       h:on  rw  [ash (strata/swift)]  Up/Down: model (or preset)
+  \(<- \(<- \(<-     h:on  [rw]  ash (strata/swift)  Up/Down: rw/r/j/t
+            in j, w comes first:  h:on  j  [w:on]  ash ...  Up/Down: web on/off
+  \(<- \(<- \(<- \(<-   [h:on]  rw  ash (strata/swift)  Up/Down: history
 .fi
 .TP
 .B Ctrl-P / Ctrl-N
@@ -89,8 +93,10 @@ usual.
 .B Ctrl-O
 Cycle how much of a turn is drawn, at the shell prompt, in an agent prompt and
 while an agent works: \fBnormal\fR, \fBfull\fR (everything: the thinking text,
-and more detail as it is added), \fBquiet\fR (the question and the answer
-only). Saved as the \fBoutputMode\fR setting.
+each tool call's exact arguments under its line, every line of its output,
+whole diffs and every member of a read or search batch, long lines wrapped),
+\fBquiet\fR (the question and the answer only). Saved as the \fBoutputMode\fR
+setting.
 .TP
 .B Ctrl-T
 Show or hide the thinking text.
@@ -215,6 +221,14 @@ Pin this mode to one preset (by label) or backend/model; Up/Down then browses hi
 \fBtrue\fR (default): your recent commands and their output reach the agent.
 \fBfalse\fR: a folder agent that sees none of them. Turning it over (also with Left)
 starts a new conversation.
+.TP
+.B thinking
+The thinking level for this key's queries, one of the backend's own (ash by
+default: \fBoff\fR, \fBlow\fR, \fBmedium\fR, \fBhigh\fR, \fBxhigh\fR; a model's
+\fBreasoningLevels\fR or pi's own list may differ). Unset: the backend's own
+level. Set with the first Left in the prompt. On ash it applies to this key's
+queries only and leaves \fBthinkingLevel\fR (\fB/thinking\fR) as it is; on pi
+it is set on pi's session when the query is sent.
 .TP
 .B followUp
 Deprecated and ignored: the agent no longer comes back after a command. A

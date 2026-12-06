@@ -10,6 +10,19 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- The ← picker's first switch is the thinking level, right of the model
+  (`h:on  rw  ash (strata/swift)  [think:high] ↕ ● ❯`): ↑/↓ step the levels
+  the backend declares (ash by default: off, low, medium, high, xhigh; a
+  model's `reasoningLevels` or pi's own list may differ). It shows when
+  the backend that answers this key has levels (ash, pi) and the key's
+  queries go to the active backend; otherwise the first ← is the model, as
+  before. The pick is saved per key when the picker closes keeping it (new
+  mode option `thinking`; unset: the backend's own level), the mode card has
+  a `thinking` row (the key's level, or `<level> (the backend's)`), and the
+  banner's hint names thinking first. On ash the level applies to that key's
+  queries only: the global `thinkingLevel` (`/thinking`) is not changed and
+  answers the keys without one. On pi the key's level is set on pi's session
+  when its query is sent.
 - Esc in an agent prompt goes back to an earlier prompt, as Esc Esc does in
   pi: on an empty prompt it lists your prompts of this conversation (newest
   first); Enter goes back to just before the one picked and puts its text in
@@ -201,8 +214,13 @@ Releases before this file are recorded in the git tags and GitHub releases.
   on); Ctrl-O cycles `normal` → `full` → `quiet` at the shell prompt, in an
   agent prompt and while an agent works. `quiet` draws the question and the
   answer only (no thinking, no tool lines or tool output, no usage line; a
-  staged command still shows), `full` everything: the thinking text, and
-  more detail as it is added. Ctrl-T still toggles the thinking text.
+  staged command still shows), `full` everything, nothing cut: the thinking
+  text, each tool call's exact arguments under its line (pretty-printed JSON;
+  a lone command as `$ <command>`), every line of the tool's output (no
+  "… more lines"), whole diffs and every member of a read or search batch,
+  long lines wrapped instead of cut. `normal` keeps its caps
+  (`maxCommandOutputLines`, `readOutputMaxLines`, `diffMaxLines`, five members
+  per batch). Ctrl-T still toggles the thinking text.
 
 ### Changed
 

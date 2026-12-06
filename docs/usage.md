@@ -417,7 +417,7 @@ On a backend that cannot hold terminal-only (pi, opencode, ACP agents) ash
 answers `?` instead (below). Make it your own with `/backend ?`, or with a
 `"?"` entry in `agentModes`, which replaces it; `"?": false` turns it off.
 
-#### ← then ↑/↓: pick the model in the prompt
+#### ← then ↑/↓: pick the thinking level, the model and the switches
 
 The agent prompt names the backend and model it answers on
 (`pi (deepseek-v4-1-flash-1017) ● ❯`), with the mode's sign in its own colour
@@ -425,15 +425,22 @@ The agent prompt names the backend and model it answers on
 and the box around your query repeats that sign. The whole turn takes the
 key's colour: what you type, the box and the query in it, the spinner and
 the rules around the answer. Press **←** on the empty input (or
-with the cursor at the start of your text) and the picker opens: the model
-is highlighted, and the mode's switches appear on its left. Every further
-**←** moves one switch to the left, **↑/↓** change what is highlighted:
+with the cursor at the start of your text) and the picker opens on the
+thinking level, right of the model (on the model, when the backend that
+answers the key has no levels), with the mode's switches on its left. The
+next **←** highlights the model; every further **←** moves one switch to the
+left, **↑/↓** change what is highlighted:
 
 ```
- ←          h:on  rw  [ash (strata/swift-1.5)] ↕ ● ❯     ↑↓  model (or preset)
- ← ←        h:on  [rw]  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  rw → r → j → t  read-only, jailed, terminal only
- in j: ← ←  h:on  j  [w:on]  ash (strata/swift-1.5) ↕ ◐ ❯  ↑↓  w:on ⇄ w:off  the jail's web (← ← ←: access)
- ← ← ←      [h:on]  rw  ash (strata/swift-1.5) ↕ ● ❯     ↑↓  h:on ⇄ h:off  terminal history
+The ← picker, in an agent mode with the cursor at the start of the input:
+  ←         h:on  rw  ash (strata/swift)  [think:high] ↕ ● ❯   ↑↓  thinking level (when the backend has one)
+  ← ←       h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
+  ← ← ←     h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j → t   read-only, jailed, terminal only
+            in j, w comes first:  h:on  j  [w:on]  ash … ◐ ❯   ↑↓  the jail's web on ⇄ off
+  ← ← ← ←   [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
+  type  with the model highlighted: search the models (deeps → every deepseek)
+  →  back to the right (past the model: back to typing)
+  ⏎  show the mode card · Esc  undo every change · changes are saved to settings.json
 ```
 
 | Key | While the picker is open |
@@ -449,6 +456,7 @@ The switches:
 
 | Switch | Values | Effect |
 |---|---|---|
+| `think` | the backend's own levels (ash by default: `off`, `low`, `medium`, `high`, `xhigh`; a model's `reasoningLevels` or pi's own list may differ) | the thinking level of this key's queries (as the `thinking` option). Shown only when the backend that answers this key has levels (ash, pi) and the key's queries go to the active backend; otherwise the first ← is the model, as before. On ash the level applies to that key's queries only: the global `thinkingLevel` (`/thinking`) is not changed, and the keys without a level of their own keep it. On pi the key's level is set on pi's session when its query is sent. |
 | `rw` | `rw` → `r` → `j` → `t` | read-write, read-only (as the `readOnly` option), jailed (as the `jail` option: files change only in the project, see [Jailed mode](#jailed-mode-the-agent-in-a-sandbox)) or terminal only (as the `terminalOnly` option: no tools, the answer from the terminal's text; the key closes after it). The indicator follows: `●` read-write, `○` read-only, `◐` jailed. Going between `t` and the other levels starts a new conversation. Where no jail can be built (no bubblewrap) pi, opencode and ACP agents cannot hold `r`, so ash answers instead and the prompt names it; the switch shows `r!` / `j!` only when no backend here can, and then queries are refused, never run unrestricted. |
 | `w` | `w:on` ⇄ `w:off` | only with `j`, right of it: the jail's web (as the `jail` option's `web`). On: the internet, nothing on your machine. Off: loopback only; nix still downloads through its daemon, and a whole agent still reaches its own API. |
 | `h` | `h:on` ⇄ `h:off` | terminal history (as the `history` option). On: your recent commands and their output reach the agent, a terminal helper. Off: a **folder agent**, a fresh coding agent in the current directory that sees none of your commands. Turning it over starts a new conversation. |
@@ -459,6 +467,7 @@ Enter prints the mode at a glance above the prompt:
 ╭  agent ❯  ─────────────────────────────────────────────────  ← ↑↓ to change  ╮
 │ backend    ash                                                               │
 │ model      strata/swift-1.5                                                  │
+│ thinking   high (the backend's)                                              │
 │ access     read-only                                                         │
 │ history    on — your recent commands and output reach the agent              │
 │ prompt     the backend's own (CLAUDE.md, AGENTS.md, skills)                  │
@@ -469,12 +478,13 @@ With `j` the card adds what the jail reaches: `web`, `api` (a whole agent
 with the web off), and the `writable` and `readable` folders of your
 settings.
 
-The switches and the model are saved to `agentModes` in `settings.json`, on the
-key you opened (an alias saves the key it opens), when the picker closes
-keeping them (Enter, →, or any other key); a preset picked there is saved as
-that key's `preset`. Esc undoes every change instead. `/backend <key>` sets the
-same fields from a menu, and the mode options `readOnly`, `jail`,
-`terminalOnly` and `history` set them by hand.
+The switches, the thinking level and the model are saved to `agentModes` in
+`settings.json`, on the key you opened (an alias saves the key it opens), when
+the picker closes keeping them (Enter, →, or any other key); a preset picked
+there is saved as that key's `preset`, the thinking level as its `thinking`.
+Esc undoes every change instead. `/backend <key>` sets the access and history
+from a menu, and the mode options `readOnly`, `jail`, `terminalOnly`, `history`
+and `thinking` set them by hand.
 
 #### `!command`: run a command from the agent prompt
 
@@ -516,8 +526,8 @@ models, also before it ever ran. The pick belongs to the mode: its queries
 switch to it first, and the picker saves it to the key when it closes keeping
 it; a pinned mode keeps its other options (`readOnly` stays read-only). A
 `/model` or `/backend` command, which saves, replaces the pick of the modes
-that follow your backend. With `agentPresets` set, ← then ↑/↓ steps through
-the presets instead.
+that follow your backend. With `agentPresets` set, the model switch steps
+through the presets instead.
 
 Models are named `provider/id` where the provider says more than the backend
 (`ash (strata/swift-1.5)`, `pi (mistral/large)`) and by their id otherwise
@@ -557,9 +567,9 @@ line carries it again as soon as the answer is done.
 
 | Mode | What is drawn |
 |---|---|
-| `normal` | the default, as before: the query box, the thinking, the tool lines and their output, the answer, the usage line |
+| `normal` | the default, as before: the query box, the thinking, the tool lines and their output, the answer, the usage line. Its caps stay: tool output cut to `maxCommandOutputLines` lines, read output to `readOutputMaxLines`, diffs to `diffMaxLines`, and five members of a read or search batch |
 | `quiet` | the question and the answer only: no thinking, no tool lines or tool output, no usage line; a staged command still shows |
-| `full` | everything: the thinking text, and more detail as it is added |
+| `full` | everything, nothing cut: the thinking text, each tool call's exact arguments under its line (pretty-printed JSON; a lone command as `$ <command>`), every line of the tool's output (no `… more lines`), whole diffs and every member of a read or search batch; long lines wrap instead of being cut |
 
 `/output quiet`, `/output normal` and `/output full` set it and save it to
 `settings.json`; `/output` alone says which one is on. Ctrl-O cycles them
@@ -626,7 +636,8 @@ refuses the query rather than answering with the previous model.
 | `systemPrompt` | Extra instructions for this mode. |
 | `systemPromptFile` | Same, from a file (`~` expands), read again on every query so you can edit it between questions. Used when `systemPrompt` is unset. |
 | `systemPromptMode` | `"append"` (default): added to the backend's system prompt. `"replace"`: only your text (plus the read-only/terminal-only rules, if set). |
-| `history` | `true` (default): your recent commands and their output reach the agent. `false`: a folder agent that sees none of them (`<cwd>` still comes). Switch it with ← ← ← in the prompt. |
+| `history` | `true` (default): your recent commands and their output reach the agent. `false`: a folder agent that sees none of them (`<cwd>` still comes). Switch it with the last ← in the prompt. |
+| `thinking` | The thinking level of this key's queries, one of the backend's own (ash by default: `off`, `low`, `medium`, `high`, `xhigh`; a model's `reasoningLevels` or pi's own list may differ); unset: the backend's own level. Set with the first ← in the prompt, where the backend that answers this key has levels (ash, pi). On ash it applies to this key's queries only and leaves the global `thinkingLevel` (`/thinking`) as it is; on pi it is set on pi's session when the query is sent. |
 | `followUp` | Deprecated and ignored: the agent no longer comes back after a command from this mode ran in your terminal. A value left in `settings.json` is dropped when `/backend` or the ← picker saves the key. |
 | `preset` | Pin the mode to one `agentPresets` label; ↑/↓ then browse history in it. |
 | `backend`, `provider`, `model` | Pin the mode to a backend and/or model directly. |
@@ -706,7 +717,7 @@ instructions a mode uses.
 
 #### Jailed mode: the agent in a sandbox
 
-`jail: true` (or ← ← ↓ ↓ in the prompt, until the switch shows `j` and the
+`jail: true` (or ← ← ← ↓ ↓ in the prompt, until the switch shows `j` and the
 indicator `◐`) lets the agent work freely in one project and nowhere else.
 The jail is a bubblewrap sandbox built from nothing: only what is listed
 here is in it.
@@ -769,8 +780,8 @@ process and everything it starts ([below](#a-whole-agent-in-the-jail)).
 
 ##### The web: `w`
 
-With `j` picked, a `w` switch appears right of it: ← ← lands on it, ↑/↓
-turn the web on and off (← ← ← reaches the access switch). It is on unless
+With `j` picked, a `w` switch appears right of it: ← ← ← lands on it, ↑/↓
+turn the web on and off (← ← ← ← reaches the access switch). It is on unless
 your settings say otherwise.
 
 - **`w:on`**: the internet, through [pasta](https://passt.top). Nothing on
@@ -1001,14 +1012,14 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `historyStartupEntries` | `100` | (Dormant) prior-session entries injected as a `[Prior session history]` preamble on launch — stock, `rolling-history` never activates |
 | `theme` | `"default"` | Colour theme: `"default"` or `"vibe"` (dark pinks, purples and blues). `/theme` switches it and saves the choice here; a theme extension that calls `setPalette` still wins at startup |
 | `contentWidth` | `"full"` | Width of agent responses. `"full"` uses the whole terminal; a number (20 or more) caps prose and code blocks at that many columns (agent-sh used a fixed 90 before) |
-| `modelLabels` | `{}` | Display names for models in the prompt, the model picker and the query box, keyed by `provider/id` or the bare id; see [← then ↑/↓](#-then--pick-the-model-in-the-prompt) |
+| `modelLabels` | `{}` | Display names for models in the prompt, the model picker and the query box, keyed by `provider/id` or the bare id; see [← then ↑/↓](#-then--pick-the-thinking-level-the-model-and-the-switches) |
 | `maxCommandOutputLines` | `3` | Max tool output lines shown inline in TUI |
 | `readOutputMaxLines` | `10` | Max read tool output lines shown inline (0 = hidden) |
 | `diffMaxLines` | `Infinity` | Max diff lines rendered in the TUI. Defaults to no limit |
 | `skillPaths` | `[]` | Extra directories to scan for skills (supports `~` expansion) |
 | `diagnose` | `false` | Enable the `diagnose` tool — lets the agent evaluate JS expressions against its own runtime state (introspection; agent already has bash, so this is convenience, not new capability) |
 | `startupBanner` | `true` | Show the startup banner (backend / model / extensions / skills) on launch |
-| `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before), `quiet` (the question and the answer only: no thinking, no tool lines or their output, no usage line) or `full` (everything: the thinking text, and more detail as it is added). `/output` sets it and saves it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
+| `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before, tool output cut to its caps), `quiet` (the question and the answer only: no thinking, no tool lines or their output, no usage line) or `full` (nothing cut: the thinking text, each tool call's exact arguments under its line, every line of its output, whole diffs and every batch member, long lines wrapped). `/output` sets it and saves it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
 | `promptIndicator` | `true` | Mark the terminal's title with `ash` (`✳ ash` while the agent works), and let the shell show the folder there |
 | `agentModes` | `>` and `?` (explain) | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); `false` turns a built-in key off. `/backend` writes it for you; see [Agent modes and presets](#agent-modes-and-presets). |
 | `agentPresets` | `[]` | Backend/model choices cycled with ↑/↓ in agent modes (history moves to Ctrl-P/Ctrl-N); see [Agent modes and presets](#agent-modes-and-presets). |
@@ -1025,7 +1036,7 @@ On launch, agent-sh displays a structured startup banner showing:
 - **Model** — current model with provider in brackets (e.g. `deepseek-v4-flash [deepseek]`)
 - **Extensions** — loaded extensions (from CLI `-e`, settings, or `~/.agent-sh/extensions/`)
 - **Skills** — discovered skills (global + project)
-- **Keys** — the characters that open an agent mode, the ← picker as pictograms (`← ↑↓ model · ←← ↑↓ rw→r→j→t · ←←← ↑↓ history · ⏎ mode card · Esc undo`), and the **configurable keys**: the safe keys still free for `agentModes` (see [Choosing trigger characters](#choosing-trigger-characters))
+- **Keys** — the characters that open an agent mode, the ← picker as pictograms (`← ↑↓ thinking · ←← ↑↓ model · ←←← ↑↓ rw→r→j→t · ←←←← ↑↓ history · ⏎ mode card · Esc undo`), and the **configurable keys**: the safe keys still free for `agentModes` (see [Choosing trigger characters](#choosing-trigger-characters))
 
 Set `startupBanner: false` in settings to disable.
 
