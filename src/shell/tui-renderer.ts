@@ -18,6 +18,7 @@ import { createFencedBlockTransform, type FencedBlockTransformHandle } from "../
 import { palette as p } from "../utils/palette.js";
 import {
   renderToolCall,
+  renderToolArgs,
   createSpinner,
   formatElapsed,
   SPINNER_FRAMES,
@@ -81,6 +82,9 @@ interface RenderState {
   /** Tools whose start line was closed before their complete fired —
    *  their ✓ renders as a labeled ⎿ line instead of inline. */
   pendingToolCompletes: Map<string, { title: string; kind?: string; displayDetail?: string }>;
+  /** Tools whose exact arguments `full` drew under their call line: their ✓
+   *  needs no label repeating them. */
+  argsDrawn: Set<string>;
   currentToolKind: string | undefined;
   toolStartTime: number;
   toolExitCode: number | null;
@@ -117,6 +121,7 @@ function createRenderState(): RenderState {
     swallowedSuggestCalls: new Set(),
     suggestedCommands: new Set(),
     pendingToolCompletes: new Map(),
+    argsDrawn: new Set(),
     currentToolKind: undefined,
     toolStartTime: 0,
     toolExitCode: null,
@@ -159,6 +164,11 @@ export default function activate(ctx: ExtensionContext): void {
       s.showThinkingText = thinkingBeforeFull;
     }
   }
+
+  /** `full` hides nothing: each cut below is skipped, and what does not fit
+   *  the width wraps instead of being cut. `normal` and `quiet` are as they
+   *  were. */
+  function showAll(): boolean { return outputMode === "full"; }
 
   /** Track the shell's cwd so path shortening is relative to where the user actually is. */
   let shellCwd = process.cwd();
@@ -298,6 +308,7 @@ export default function activate(ctx: ExtensionContext): void {
     s.spinnerStartTime = 0;
     s.swallowedSuggestCalls.clear();
     s.suggestedCommands.clear();
+    s.argsDrawn.clear();
     showUserQuery(e.query);
     startAgentResponse();
     startThinkingSpinner();
@@ -510,7 +521,12 @@ export default function activate(ctx: ExtensionContext): void {
     } else {
       const pending = e.toolCallId ? s.pendingToolCompletes.get(e.toolCallId) : undefined;
       if (pending) s.pendingToolCompletes.delete(e.toolCallId!);
-      showToolComplete(e.exitCode, resultDisplay, pending?.displayDetail ?? pending?.title);
+      // full drew the arguments under the call line: the ✓ needs no label
+      // repeating them.
+      const label = e.toolCallId && s.argsDrawn.delete(e.toolCallId)
+        ? undefined
+        : pending?.displayDetail ?? pending?.title;
+      showToolComplete(e.exitCode, resultDisplay, label);
       s.currentToolKind = undefined;
       s.spinnerStartTime = 0;
       startThinkingSpinner();
@@ -834,9 +850,11 @@ export default function activate(ctx: ExtensionContext): void {
     const boxW = Math.min(120, width - 2);
     const contentW = boxW - 4;
 
-    const maxLines = diff.isNewFile
-      ? getSettings().newFilePreviewLines
-      : getSettings().diffMaxLines;
+    const maxLines = showAll()
+      ? Infinity
+      : diff.isNewFile
+        ? getSettings().newFilePreviewLines
+        : getSettings().diffMaxLines;
     const diffLines = renderDiff(diff, {
       width: contentW,
       filePath,
@@ -844,7 +862,9 @@ export default function activate(ctx: ExtensionContext): void {
       trueColor: true,
       gutterLine: false,
     });
-    const body = diffLines.length > 1 ? ["", ...diffLines.slice(1), ""] : diffLines;
+    const rendered = diffLines.length > 1 ? ["", ...diffLines.slice(1), ""] : diffLines;
+    // full: every line, and a line too long for the box wraps inside it.
+    const body = showAll() ? rendered.flatMap((line) => wrapLine(line, contentW)) : rendered;
 
     return renderBoxFrame(body, {
       width: boxW,
@@ -854,17 +874,23 @@ export default function activate(ctx: ExtensionContext): void {
     });
   }
 
-  /** Render output lines with truncation. */
+  /** Render output lines, cut to the line cap and the width — or, in full,
+   *  all of them, wrapped. */
   function renderLinesBody(lines: string[], width: number, maxLines?: number): string[] {
-    const max = maxLines ?? 10;
+    const all = showAll();
+    const max = all ? lines.length : maxLines ?? 10;
     const shown = lines.slice(0, max);
     const contentW = Math.max(1, width - 6);
     const output: string[] = [];
     for (const line of shown) {
+      if (all) {
+        for (const piece of wrapLine(line, contentW)) output.push(`  ${p.dim}  ${piece}${p.reset}`);
+        continue;
+      }
       const text = line.length > contentW ? line.slice(0, contentW - 1) + "…" : line;
       output.push(`  ${p.dim}  ${text}${p.reset}`);
     }
-    if (lines.length > max) {
+    if (!all && lines.length > max) {
       output.push(`  ${p.dim}  … ${lines.length - max} more lines${p.reset}`);
     }
     return output;
@@ -934,6 +960,18 @@ export default function activate(ctx: ExtensionContext): void {
           kind: extra.kind,
           displayDetail: extra.displayDetail ?? extractDetail(extra),
         };
+      }
+    }
+    // full: the exact arguments under the call line — every one of them,
+    // wrapped, nothing cut. The line ends first, so the ✓ lands under them.
+    if (showAll() && extra?.rawInput !== undefined) {
+      const args = renderToolArgs(extra.rawInput, cappedW());
+      if (args.length > 0) {
+        if (extra.toolCallId) s.argsDrawn.add(extra.toolCallId);
+        if (s.openTool) closeToolLine();
+        else out().write("\n");
+        for (const line of args) s.renderer!.writeLine(line);
+        drain();
       }
     }
     s.hadToolCalls = true;
@@ -1085,15 +1123,15 @@ export default function activate(ctx: ExtensionContext): void {
       s.renderer!.writeLine(`${p.warning}${icon}${p.reset} ${kind} ${p.dim}${m.detail}${p.reset} ${mark(m)}`);
     } else {
       s.renderer!.writeLine(`${p.warning}${icon}${p.reset} ${kind}`);
-      const shown = Math.min(members.length, GROUP_MAX_VISIBLE);
-      const allShown = members.length <= GROUP_MAX_VISIBLE;
-      for (let i = 0; i < shown; i++) {
+      const visible = showAll() ? members.length : Math.min(members.length, GROUP_MAX_VISIBLE);
+      const allShown = members.length <= visible;
+      for (let i = 0; i < visible; i++) {
         const m = members[i]!;
-        const connector = allShown && i === shown - 1 ? "└" : "├";
+        const connector = allShown && i === visible - 1 ? "└" : "├";
         s.renderer!.writeLine(`  ${p.muted}${connector}${p.reset} ${p.dim}${m.detail}${p.reset} ${mark(m)}`);
       }
       if (!allShown) {
-        s.renderer!.writeLine(`  ${p.muted}└${p.reset} ${p.dim}+${members.length - shown} more${p.reset}`);
+        s.renderer!.writeLine(`  ${p.muted}└${p.reset} ${p.dim}+${members.length - visible} more${p.reset}`);
       }
     }
     drain();
@@ -1120,18 +1158,33 @@ export default function activate(ctx: ExtensionContext): void {
     return ctx.call("tui:render-command-output", line, s.currentToolKind) as string;
   }
 
+  /** Draw one line of a command's output. full wraps what does not fit the
+   *  width instead of letting the line run off it; nothing else changes. */
+  function writeCommandLine(line: string): void {
+    if (!s.renderer) return;
+    const pieces = showAll() ? wrapLine(line, Math.max(1, cappedW() - 2)) : [line];
+    for (const piece of pieces) s.renderer.writeLine(renderCommandLine(piece));
+  }
+
+  /** How many lines of a command's output are drawn: every one of them in
+   *  full, the setting's cap otherwise. */
+  function commandOutputMaxLines(): number {
+    if (showAll()) return Infinity;
+    return s.currentToolKind === "read"
+      ? getSettings().readOutputMaxLines
+      : getSettings().maxCommandOutputLines;
+  }
+
   function writeCommandOutput(chunk: string): void {
     if (!s.renderer) return;
     closeToolLine();
-    const maxLines = s.currentToolKind === "read"
-      ? getSettings().readOutputMaxLines
-      : getSettings().maxCommandOutputLines;
+    const maxLines = commandOutputMaxLines();
     s.commandOutputBuffer += chunk;
     const lines = s.commandOutputBuffer.split(/\r?\n/);
     s.commandOutputBuffer = lines.pop()!;
     for (const line of lines) {
       if (s.commandOutputLineCount < maxLines) {
-        s.renderer.writeLine(renderCommandLine(line));
+        writeCommandLine(line);
         s.commandOutputLineCount++;
       } else {
         s.commandOutputOverflow++;
@@ -1146,12 +1199,10 @@ export default function activate(ctx: ExtensionContext): void {
 
   function flushCommandOutput(): void {
     if (!s.renderer) return;
-    const maxLines = s.currentToolKind === "read"
-      ? getSettings().readOutputMaxLines
-      : getSettings().maxCommandOutputLines;
+    const maxLines = commandOutputMaxLines();
     if (s.commandOutputBuffer) {
       if (s.commandOutputLineCount < maxLines) {
-        s.renderer.writeLine(renderCommandLine(s.commandOutputBuffer));
+        writeCommandLine(s.commandOutputBuffer);
         s.commandOutputLineCount++;
       } else {
         s.commandOutputOverflow++;
@@ -1166,20 +1217,20 @@ export default function activate(ctx: ExtensionContext): void {
       const tail = s.commandOverflowLines.slice(-FAIL_OVERFLOW_MAX);
       const skipped = s.commandOverflowLines.length - tail.length;
       if (skipped > 0) {
-        s.renderer.writeLine(renderCommandLine(`… ${skipped} lines hidden`));
+        writeCommandLine(`… ${skipped} lines hidden`);
       }
       for (const line of tail) {
-        s.renderer.writeLine(renderCommandLine(line));
+        writeCommandLine(line);
       }
     } else if (s.commandOutputOverflow > 0 && maxLines > 0) {
       // Show last line of output so the user sees the tail (often the most useful part)
       const tail = s.commandOverflowLines[s.commandOverflowLines.length - 1];
       const hidden = tail ? s.commandOutputOverflow - 1 : s.commandOutputOverflow;
       if (hidden > 0) {
-        s.renderer.writeLine(renderCommandLine(`… ${hidden} more lines`));
+        writeCommandLine(`… ${hidden} more lines`);
       }
       if (tail) {
-        s.renderer.writeLine(renderCommandLine(tail));
+        writeCommandLine(tail);
       }
     }
 

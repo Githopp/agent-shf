@@ -266,6 +266,133 @@ test("output:mode switches what is drawn from then on", () => {
   h.kill();
 });
 
+// ── Output modes (full) ──────────────────────────────────────────
+
+/** The drawn text, no colours, each line's indent taken off: what was
+ *  wrapped joins back into the text as it was. */
+function unwrapped(drawn: string): string {
+  return drawn
+    .split("\n")
+    .map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").replace(/^\s+/, ""))
+    .join("");
+}
+
+/** A harness in `full`, with a query already asked. */
+function fullTurn(): Harness {
+  const h = harness();
+  h.bus.emit("output:mode", { mode: "full" });
+  h.bus.emit("agent:query", { query: "go" });
+  return h;
+}
+
+test("full draws a command's whole text, wrapped, where normal cuts it", () => {
+  const command = `echo ${"y".repeat(195)}`;
+  assert.equal(command.length, 200);
+
+  const full = fullTurn();
+  toolCall(full, { id: "call-1", name: "bash", title: "bash", rawInput: { command } });
+  const drawn = full.written.join("");
+  assert.ok(unwrapped(drawn).includes(command), `all 200 characters, across lines:\n${JSON.stringify(drawn)}`);
+  assert.ok(drawn.split("\n").length > 2, "the command takes more than the call line");
+  full.bus.emit("agent:processing-done", {});
+  full.kill();
+
+  const normal = harness();
+  normal.bus.emit("agent:query", { query: "go" });
+  toolCall(normal, { id: "call-1", name: "bash", title: "bash", rawInput: { command } });
+  const cut = normal.written.join("");
+  assert.ok(!unwrapped(cut).includes(command), `normal cuts the command:\n${JSON.stringify(cut)}`);
+  assert.match(cut, /…/, "cut with an ellipsis");
+  normal.bus.emit("agent:processing-done", {});
+  normal.kill();
+});
+
+test("full draws a tool's arguments as JSON under the call line", () => {
+  const full = fullTurn();
+  toolCall(full, { id: "call-1", name: "search", kind: "search", rawInput: { path: "a.ts", pattern: "x" } });
+  const drawn = full.written.join("");
+  assert.match(drawn, /"path": "a\.ts"/, `the arguments as JSON:\n${JSON.stringify(drawn)}`);
+  assert.match(drawn, /"pattern": "x"/, "every one of them");
+  assert.match(drawn, /\{/, "the object opens");
+  full.bus.emit("agent:processing-done", {});
+  full.kill();
+
+  const normal = harness();
+  normal.bus.emit("agent:query", { query: "go" });
+  toolCall(normal, { id: "call-1", name: "search", kind: "search", rawInput: { path: "a.ts", pattern: "x" } });
+  assert.doesNotMatch(normal.written.join(""), /"path": "a\.ts"/, "normal keeps its one-line detail");
+  normal.bus.emit("agent:processing-done", {});
+  normal.kill();
+});
+
+test("full draws every line of a tool's output; normal keeps its cap and its hint", () => {
+  const lines = Array.from({ length: 20 }, (_, i) => `line-${String(i + 1).padStart(2, "0")}`);
+  const long = "z".repeat(120);
+  const chunk = `${[...lines, long].join("\n")}\n`;
+
+  const run = (full: boolean, h: Harness): string => {
+    if (full) h.bus.emit("output:mode", { mode: "full" });
+    h.bus.emit("agent:query", { query: "print them" });
+    h.bus.emit("agent:tool-started", {
+      title: "bash", name: "bash", toolCallId: "call-1", kind: "execute", rawInput: { command: "seq 20" },
+    });
+    h.bus.emit("agent:tool-output-chunk", { toolCallId: "call-1", chunk });
+    h.bus.emit("agent:tool-output", { toolCallId: "call-1" });
+    h.bus.emit("agent:tool-completed", { toolCallId: "call-1", exitCode: 0 });
+    h.bus.emit("agent:processing-done", {});
+    return h.written.join("");
+  };
+
+  const h = harness();
+  const drawn = run(true, h);
+  for (const line of lines) {
+    assert.ok(drawn.includes(line), `${line} is drawn:\n${JSON.stringify(drawn)}`);
+  }
+  assert.ok(unwrapped(drawn).includes(long), "a long line wraps rather than being cut");
+  assert.doesNotMatch(drawn, /more lines/);
+  assert.doesNotMatch(drawn, /lines hidden/);
+  h.kill();
+
+  const n = harness();
+  const capped = run(false, n);
+  assert.ok(capped.includes(lines[0]!), "the first lines are drawn");
+  assert.ok(!capped.includes(lines[10]!), `normal stops at its cap:\n${JSON.stringify(capped)}`);
+  assert.match(capped, /… \d+ more lines/, "and says how many it kept back");
+  n.kill();
+});
+
+test("full shows every member of a read batch, where normal stops at five", () => {
+  const members = Array.from({ length: 8 }, (_, i) => `f${i}.ts`);
+  const run = (full: boolean, h: Harness): string => {
+    if (full) h.bus.emit("output:mode", { mode: "full" });
+    h.bus.emit("agent:query", { query: "read them" });
+    h.bus.emit("agent:tool-batch", { groups: [{ kind: "read", tools: members.map(() => ({})) }] });
+    for (const [i, file] of members.entries()) {
+      h.bus.emit("agent:tool-started", {
+        title: "read_file", name: "read_file", toolCallId: `call-${i}`, kind: "read", rawInput: { path: file },
+      });
+    }
+    for (const [i] of members.entries()) {
+      h.bus.emit("agent:tool-completed", { toolCallId: `call-${i}`, exitCode: 0, kind: "read" });
+    }
+    h.bus.emit("agent:tool-batch-complete", {});
+    h.bus.emit("agent:processing-done", {});
+    return h.written.join("");
+  };
+
+  const h = harness();
+  const drawn = run(true, h);
+  for (const file of members) assert.ok(drawn.includes(file), `${file} is listed:\n${JSON.stringify(drawn)}`);
+  assert.doesNotMatch(drawn, /\+3 more/);
+  h.kill();
+
+  const n = harness();
+  const capped = run(false, n);
+  assert.ok(capped.includes("f4.ts"), "the first five");
+  assert.ok(!capped.includes("f7.ts"), `normal stops at five:\n${JSON.stringify(capped)}`);
+  n.kill();
+});
+
 // ── Steering: typing while the turn runs ─────────────────────────
 
 test("what you type during a turn shows in the spinner line; what waits for the agent is counted", () => {

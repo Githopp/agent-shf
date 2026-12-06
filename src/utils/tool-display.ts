@@ -8,6 +8,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { visibleLen } from "./ansi.js";
 import { palette as p } from "./palette.js";
+import { wrapLine } from "./markdown.js";
 
 // ── Types ────────────────────────────────────────────────────────
 
@@ -200,6 +201,101 @@ function formatRawInput(raw: unknown, maxWidth: number): string {
   }
   const joined = parts.join("  ");
   return joined.length > maxWidth ? joined.slice(0, maxWidth - 1) + "…" : joined;
+}
+
+// ── Tool arguments ───────────────────────────────────────────────
+
+/** One level of JSON indentation. */
+const ARGS_INDENT = "  ";
+
+/**
+ * The exact arguments of a tool call, as lines to draw under its call line
+ * (`full` output mode): `rawInput` as pretty-printed JSON with a 2-space
+ * indent, dim, indented two extra columns and wrapped to `width` — no line
+ * and no character is cut. A call whose arguments are a single one-line
+ * `command` reads as `$ <command>` instead. A line break inside a string
+ * value stays a real line break, indented under its key.
+ */
+export function renderToolArgs(rawInput: unknown, width: number): string[] {
+  const text = argsLines(rawInput);
+  if (text.length === 0) return [];
+  const inner = Math.max(1, width - 2);
+  const lines: string[] = [];
+  for (const line of text) {
+    for (const piece of wrapLine(line, inner)) {
+      lines.push(`  ${p.dim}${piece}${p.reset}`);
+    }
+  }
+  return lines;
+}
+
+/** The arguments as plain lines, before colouring and wrapping. */
+function argsLines(rawInput: unknown): string[] {
+  if (rawInput === undefined || rawInput === null) return [];
+  if (typeof rawInput === "object" && !Array.isArray(rawInput)) {
+    const obj = rawInput as Record<string, unknown>;
+    const keys = Object.keys(obj).filter((key) => obj[key] !== undefined);
+    if (keys.length === 1 && keys[0] === "command" && typeof obj.command === "string" && !obj.command.includes("\n")) {
+      return [`$ ${obj.command}`];
+    }
+  }
+  const lines = prettyJSON(rawInput, 0);
+  // An empty object or array says nothing: draw no block at all.
+  if (lines.length === 1 && (lines[0] === "{}" || lines[0] === "[]")) return [];
+  return lines;
+}
+
+/**
+ * Pretty-print a value as `JSON.stringify(value, null, 2)` lays it out, except
+ * that a line break inside a string stays a real line break.
+ */
+function prettyJSON(value: unknown, indent: number): string[] {
+  if (typeof value === "string") return jsonStringLines(value, indent);
+  if (value === null) return ["null"];
+  const type = typeof value;
+  if (type === "number" || type === "boolean" || type === "bigint") return [String(value)];
+
+  if (Array.isArray(value)) {
+    if (value.length === 0) return ["[]"];
+    const pad = ARGS_INDENT.repeat(indent + 1);
+    const lines = ["["];
+    value.forEach((item, i) => {
+      const itemLines = prettyJSON(item === undefined ? null : item, indent + 1);
+      itemLines[0] = pad + itemLines[0]!;
+      if (i < value.length - 1) itemLines[itemLines.length - 1] += ",";
+      lines.push(...itemLines);
+    });
+    lines.push(`${ARGS_INDENT.repeat(indent)}]`);
+    return lines;
+  }
+
+  if (type === "object") {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj).filter((key) => obj[key] !== undefined);
+    if (keys.length === 0) return ["{}"];
+    const pad = ARGS_INDENT.repeat(indent + 1);
+    const lines = ["{"];
+    keys.forEach((key, i) => {
+      const valueLines = prettyJSON(obj[key], indent + 1);
+      const entry = [`${pad}${JSON.stringify(key)}: ${valueLines[0]}`, ...valueLines.slice(1)];
+      if (i < keys.length - 1) entry[entry.length - 1] += ",";
+      lines.push(...entry);
+    });
+    lines.push(`${ARGS_INDENT.repeat(indent)}}`);
+    return lines;
+  }
+
+  return [String(value)];
+}
+
+/** A string as JSON, one line per part when it holds line breaks. */
+function jsonStringLines(text: string, indent: number): string[] {
+  if (!text.includes("\n")) return [JSON.stringify(text)];
+  const pad = ARGS_INDENT.repeat(indent + 1);
+  const parts = text.split("\n").map((part) => JSON.stringify(part).slice(1, -1));
+  const lines = parts.map((part, i) => (i === 0 ? `"${part}` : `${pad}${part}`));
+  lines[lines.length - 1] += "\"";
+  return lines;
 }
 
 // ── Tool result rendering ────────────────────────────────────────
