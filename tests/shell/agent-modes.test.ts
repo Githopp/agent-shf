@@ -12,7 +12,7 @@ function captureModes() {
   const bus = new EventBus();
   const modes: InputModeConfig[] = [];
   const switches: Array<{ id: string; provider: string; persist?: boolean }> = [];
-  const submits: Array<{ query: string; readOnly?: boolean }> = [];
+  const submits: Array<{ query: string; readOnly?: boolean; terminalOnly?: boolean }> = [];
   /** Queries sent with the built-in terminal-helper (or, terminal-only, the
    *  explainer) prompt; `submits` leaves that prompt out so the other tests
    *  compare only what they are about. */
@@ -571,7 +571,7 @@ test("rw ⇄ r switches read-only for the session; the indicator follows; Esc re
   assert.equal(agent!.indicator, "○", "Esc keeps read-only from before ←");
 });
 
-test("the access switch goes rw → r → j (jailed) → rw; ◐ marks the jail; the query asks for one", async () => {
+test("the access switch goes rw → r → j (jailed) → t → rw; ◐ marks the jail; the query asks for one", async () => {
   const h = withBackends({ active: "ash", models: MODEL_LISTS, caps: { ash: { ...FULL, jail: true } } });
   const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
   const picker = agent!.picker!()!;
@@ -590,9 +590,95 @@ test("the access switch goes rw → r → j (jailed) → rw; ◐ marks the jail;
   const again = agent!.picker!()!;
   again.focus!(-2);
   again.cycle(1);
-  assert.deepEqual(segmentTexts(again), ["h:on", "[rw]"], "j wraps to rw, and w goes");
+  assert.deepEqual(segmentTexts(again), ["h:on", "[t]"], "j wraps to t, and w goes");
+  again.cycle(1);
+  assert.deepEqual(segmentTexts(again), ["h:on", "[rw]"], "t wraps to rw");
   again.cycle(-1);
-  assert.deepEqual(segmentTexts(again), ["h:on", "[j]", "w:on"], "↑ goes back");
+  assert.deepEqual(segmentTexts(again), ["h:on", "[t]"], "↑ from rw goes to t");
+  again.cycle(-1);
+  assert.deepEqual(segmentTexts(again), ["h:on", "[j]", "w:on"], "and back on to j");
+});
+
+test("? starts as t and can become a read-write agent; the query, the indicator and the card follow", async () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const explain = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call })
+    .find((m) => m.trigger === "?")!;
+  const picker = explain.picker!()!;
+  picker.focus!(-1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "[t]"], "the built-in ? opens terminal-only");
+  assert.equal(explain.leaveAfterAnswer!(), true);
+  assert.match(picker.card!(80).map(strip).join("\n"), /access\s+terminal only: no tools/);
+
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "[rw]"], "↓ from t goes to rw");
+  assert.equal(explain.leaveAfterAnswer!(), false);
+  assert.equal(explain.indicator, "●");
+  assert.match(picker.card!(80).map(strip).join("\n"), /access\s+read-write/);
+  explain.onSubmit("do the work", h.bus);
+  await flush();
+  assert.deepEqual(h.submits.at(-1), { query: "do the work" }, "no terminalOnly in the payload");
+  assert.equal(h.helped.at(-1), "do the work", "the helper's instructions, not the explainer's");
+  assert.equal(h.explained.length, 0);
+
+  picker.cycle(-1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "[t]"], "↑ from rw goes back to t");
+  assert.equal(explain.leaveAfterAnswer!(), true);
+  assert.equal(explain.indicator, "○");
+  explain.onSubmit("what does this mean", h.bus);
+  await flush();
+  assert.deepEqual(h.submits.at(-1), { query: "what does this mean", terminalOnly: true });
+  assert.equal(explain.leaveAfterAnswer!(), true);
+  assert.equal(h.explained.at(-1), "what does this mean");
+});
+
+test("> stepped to t answers as the explainer and hands the shell back; Esc restores rw", async () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  const picker = agent!.picker!()!;
+  picker.focus!(-1);
+  picker.cycle(-1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "[t]"], "↑ from rw goes to t");
+  assert.equal(agent!.leaveAfterAnswer!(), true);
+
+  picker.cancel();
+  assert.deepEqual(segmentTexts(agent!.picker!()!), ["h:on", "rw"], "Esc restores rw");
+  assert.equal(agent!.leaveAfterAnswer!(), false);
+
+  const again = agent!.picker!()!;
+  again.focus!(-1);
+  again.cycle(-1);
+  assert.deepEqual(segmentTexts(again), ["h:on", "[t]"]);
+  agent!.onSubmit("what does this error mean", h.bus);
+  await flush();
+  assert.deepEqual(h.submits.at(-1), { query: "what does this error mean", terminalOnly: true });
+  assert.equal(agent!.leaveAfterAnswer!(), true);
+  assert.deepEqual(h.explained, ["what does this error mean"]);
+});
+
+test("switching t on or off starts a new conversation once; no switch, no reset", async () => {
+  const h = withBackends({ active: "ash" });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  agent!.onSubmit("one", h.bus);
+  await flush();
+  agent!.onSubmit("two", h.bus);
+  await flush();
+  assert.deepEqual(h.history, ["submit", "submit"], "the same access level keeps the conversation");
+
+  const picker = agent!.picker!()!;
+  picker.focus!(-1);
+  picker.cycle(-1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "[t]"]);
+  agent!.onSubmit("three", h.bus);
+  await flush();
+
+  const back = agent!.picker!()!;
+  back.focus!(-1);
+  back.cycle(1);
+  assert.deepEqual(segmentTexts(back), ["h:on", "[rw]"], "t wraps to rw");
+  agent!.onSubmit("four", h.bus);
+  await flush();
+  assert.deepEqual(h.history, ["submit", "submit", "reset", "submit", "reset", "submit"],
+    "t and rw are different conversations: one reset before each query that switches");
 });
 
 test("w turns the jail's web off and on for the session; the card says what each means", async () => {

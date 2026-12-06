@@ -585,13 +585,15 @@ export function registerAgentModes(
 
     const pinned = pinnedTarget(mode, presets);
     /** This mode's switches, changed with ← in the prompt: they hold for the
-     *  rest of the session, settings stay untouched. */
+     *  rest of the session, settings stay untouched. The access level
+     *  (read-write, read-only, jailed, terminal-only) is these three. */
     const state = {
-      readOnly: mode.readOnly, jail: mode.jail, history: mode.history,
+      readOnly: mode.readOnly, jail: mode.jail, terminalOnly: mode.terminalOnly,
+      history: mode.history,
       web: mode.jailOptions.web ?? JAIL_WEB_DEFAULT,
     };
     /** The next query runs jailed (read-only and terminal-only win). */
-    const jailedNow = (): boolean => state.jail && !state.readOnly && !mode.terminalOnly;
+    const jailedNow = (): boolean => state.jail && !state.readOnly && !state.terminalOnly;
     /** The model picked in this mode's prompt (← then ↑/↓) and the backend
      *  it was picked on: it answers this mode's queries there for the rest
      *  of the session, settings stay untouched. */
@@ -685,13 +687,16 @@ export function registerAgentModes(
      *  or the explainer when it is terminal-only; none with history off. */
     const builtinPrompt = (): { name: string; text: string } | undefined => {
       if (!state.history) return undefined;
-      return mode.terminalOnly
+      return state.terminalOnly
         ? { name: "terminal explainer", text: TERMINAL_EXPLAINER_PROMPT }
         : { name: "terminal helper", text: TERMINAL_HELPER_PROMPT };
     };
     /** The history switch of this mode's last query: turning it over starts
      *  a new conversation (a folder agent should not carry terminal chatter). */
     let sentHistory: boolean | null = null;
+    /** The terminal-only switch of that last query: an explainer's
+     *  conversation is not an agent's, so a change starts afresh too. */
+    let sentTerminalOnly: boolean | null = null;
 
     /** The access switch asks for something no backend here can hold, so
      *  queries are refused (the picker marks it with `!`). */
@@ -703,7 +708,7 @@ export function registerAgentModes(
     const segmentText = (segment: Segment): string => {
       switch (segment) {
         case "h": return state.history ? "h:on" : "h:off";
-        case "rw": return mode.terminalOnly ? "t" : state.readOnly ? "r" : state.jail ? "j" : "rw";
+        case "rw": return state.terminalOnly ? "t" : state.readOnly ? "r" : state.jail ? "j" : "rw";
         case "w": return state.web ? "w:on" : "w:off";
         default: return "";
       }
@@ -748,7 +753,7 @@ export function registerAgentModes(
         ? modelName(backend, chosen.model, chosen.provider)
         : modelName(backend, own?.model, own?.provider);
       const refused = accessRefused() ? ` — ${backend ?? "this backend"} cannot enforce it, queries are refused` : "";
-      const access = mode.terminalOnly
+      const access = state.terminalOnly
         ? "terminal only: no tools, answers from your terminal"
         : state.readOnly
           ? `read-only${refused}`
@@ -808,13 +813,13 @@ export function registerAgentModes(
           switch (focus) {
             case "model": return main?.cycle(delta) ?? false;
             case "rw": {
-              // rw → r → j (jailed) → rw; ↑ goes the other way.
-              if (mode.terminalOnly) return false;
-              const levels = ["rw", "r", "j"] as const;
-              const now = state.readOnly ? 1 : state.jail ? 2 : 0;
+              // rw → r → j (jailed) → t (terminal-only) → rw; ↑ goes the other way.
+              const levels = ["rw", "r", "j", "t"] as const;
+              const now = state.terminalOnly ? 3 : state.readOnly ? 1 : state.jail ? 2 : 0;
               const next = levels[(now + delta + levels.length) % levels.length];
               state.readOnly = next === "r";
               state.jail = next === "j";
+              state.terminalOnly = next === "t";
               return true;
             }
             case "w":
@@ -834,7 +839,7 @@ export function registerAgentModes(
           .map((segment) => ({
             text: segmentText(segment),
             focused: segment === focus,
-            ...(segment === "rw" && !mode.terminalOnly && accessRefused() ? { muted: true } : {}),
+            ...(segment === "rw" && !state.terminalOnly && accessRefused() ? { muted: true } : {}),
           })),
         search: (query) => focus === "model" && main?.search?.(query) === true,
         choices: () => (focus === "model" ? main?.choices?.() ?? [] : []),
@@ -883,17 +888,21 @@ export function registerAgentModes(
       }
 
       const run = () => {
-        if (sentHistory !== null && sentHistory !== state.history) b.emit("agent:reset-session", {});
+        if ((sentHistory !== null && sentHistory !== state.history)
+          || (sentTerminalOnly !== null && sentTerminalOnly !== state.terminalOnly)) {
+          b.emit("agent:reset-session", {});
+        }
         sentHistory = state.history;
+        sentTerminalOnly = state.terminalOnly;
         // A folder agent gets <cwd> but none of your shell commands.
         if (!state.history) call?.("shell:skip-history-once");
         b.emit("agent:submit", {
           query,
           ...(state.readOnly ? { readOnly: true } : {}),
-          ...(mode.terminalOnly ? { terminalOnly: true } : {}),
+          ...(state.terminalOnly ? { terminalOnly: true } : {}),
           // Read-only too: the jail a backend may hold it with (pi, opencode
           // and ACP agents run whole in one, the project read-only).
-          ...(jailedNow() || (state.readOnly && !mode.terminalOnly) ? { jail: { ...mode.jailOptions, web: state.web } } : {}),
+          ...(jailedNow() || (state.readOnly && !state.terminalOnly) ? { jail: { ...mode.jailOptions, web: state.web } } : {}),
           ...(systemPrompt ? { systemPrompt } : {}),
         });
       };
@@ -926,7 +935,7 @@ export function registerAgentModes(
       returnToSelf: true,
       /** Terminal-only modes answer and hand you back to the shell (with a
        *  command staged, if any) instead of opening again. */
-      leaveAfterAnswer: () => mode.terminalOnly,
+      leaveAfterAnswer: () => state.terminalOnly,
       shellEscape: true,
       onSubmit(query, b) {
         const asked = chosenTarget();
@@ -967,7 +976,7 @@ export function registerAgentModes(
     // settings chose an indicator for the mode.
     Object.defineProperty(config, "indicator", {
       enumerable: true,
-      get: () => mode.indicatorSet ? mode.indicator : accessIndicator(state.readOnly || mode.terminalOnly, state.jail),
+      get: () => mode.indicatorSet ? mode.indicator : accessIndicator(state.readOnly || state.terminalOnly, state.jail),
     });
     config.picker = segmentPicker;
 
