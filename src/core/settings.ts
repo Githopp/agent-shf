@@ -236,6 +236,12 @@ export interface Settings {
   /** The colour theme: `"default"` or `"vibe"`. `/theme` switches it and
    *  saves the choice here. */
   theme?: string;
+  /** How much of a turn is drawn: `"normal"` (default) everything — thinking,
+   *  tool calls and their output, the usage line; `"quiet"` the query box, the
+   *  answer and errors only (nothing about the tools, no usage line);
+   *  `"full"` like normal, with thinking text shown. `/output` sets it and
+   *  saves the choice here; Ctrl-O cycles it. */
+  outputMode?: "quiet" | "normal" | "full";
   /** Display names for models in the agent prompt, the model picker and the
    *  query box, keyed by `provider/id` or the bare id
    *  (`{ "strata/swift-1.5": "swift", "opus": "Opus" }`). */
@@ -304,7 +310,7 @@ export interface Settings {
 
   // ── Built-in extensions ──────────────────────────────────
   /** Names of loader-managed built-in extensions to disable
-   * (slash-commands, theme, file-autocomplete, codex-provider). */
+   * (slash-commands, theme, output-mode, file-autocomplete, codex-provider). */
   disabledBuiltins?: string[];
 
   /**
@@ -347,6 +353,7 @@ const DEFAULTS: Required<Settings> = {
   autoCompactThreshold: 0.5,
   contentWidth: "full" as number | "full",
   theme: "default",
+  outputMode: "normal" as "quiet" | "normal" | "full",
   modelLabels: {},
   maxCommandOutputLines: 3,
   readOutputMaxLines: 10,

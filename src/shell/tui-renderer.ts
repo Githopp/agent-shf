@@ -31,6 +31,7 @@ import { getSettings } from "../core/settings.js";
 import type { ExtensionContext } from "./host-types.js";
 import type { ToolResultDisplay, ToolResultBody } from "../agent/types.js";
 import type { RenderSurface } from "../utils/compositor.js";
+import type { OutputMode } from "../extensions/output-mode.js";
 
 /** Encode a PNG buffer as a terminal inline image escape sequence. */
 function encodeImageForTerminal(data: Buffer): string | null {
@@ -125,6 +126,28 @@ export default function activate(ctx: ExtensionContext): void {
   const { bus, define } = ctx;
   const compositor = ctx.shell!.compositor;
   const s = createRenderState();
+
+  /** How much of a turn is drawn (the `outputMode` setting): `quiet` keeps
+   *  the query box, the answer with its code blocks, errors and staged
+   *  commands; `full` is `normal` with the thinking text shown. The
+   *  output-mode extension picks it and announces it on the bus. */
+  let outputMode: OutputMode = getSettings().outputMode ?? "normal";
+  /** `s.showThinkingText` before `full` took it over. */
+  let thinkingBeforeFull = s.showThinkingText;
+  if (outputMode === "full") s.showThinkingText = true;
+  bus.on("output:mode", ({ mode }) => setOutputMode(mode));
+
+  function setOutputMode(mode: OutputMode): void {
+    if (mode === outputMode) return;
+    const wasFull = outputMode === "full";
+    outputMode = mode;
+    if (mode === "full") {
+      thinkingBeforeFull = s.showThinkingText;
+      s.showThinkingText = true;
+    } else if (wasFull) {
+      s.showThinkingText = thinkingBeforeFull;
+    }
+  }
 
   /** Track the shell's cwd so path shortening is relative to where the user actually is. */
   let shellCwd = process.cwd();
@@ -271,6 +294,9 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.on("agent:thinking-chunk", (e) => {
     if (!shouldRender()) return;
+    // quiet draws no thinking at all: neither the text nor the spinner's
+    // "thought" line (the spinner started with the query keeps running).
+    if (outputMode === "quiet") return;
     s.thinkingPending = true;
     if (!s.isThinking) {
       s.isThinking = true;
@@ -324,7 +350,7 @@ export default function activate(ctx: ExtensionContext): void {
   bus.on("agent:response-done", () => {
     if (!shouldRender()) return;
     s.isThinking = false;
-    if (pendingUsage && s.renderer) {
+    if (pendingUsage && s.renderer && outputMode !== "quiet") {
       // Flush any buffered partial line first — otherwise responses that
       // don't end with a newline emit the usage line before their final text.
       s.renderer.flush();
@@ -333,8 +359,8 @@ export default function activate(ctx: ExtensionContext): void {
       s.renderer.writeLine("");
       s.renderer.writeLine(ctx.call("tui:render-usage", prompt_tokens, completion_tokens, maxTokens));
       drain();
-      pendingUsage = null;
     }
+    pendingUsage = null;
     endAgentResponse();
   });
 
@@ -365,6 +391,7 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.on("agent:tool-batch", (e) => {
     if (!shouldRender()) return;
+    if (outputMode === "quiet") return;   // no batch groups are drawn in quiet
     fencedTransform.flush();
     finalizeAllGroups();
     closeToolLine();
@@ -403,6 +430,9 @@ export default function activate(ctx: ExtensionContext): void {
       startThinkingSpinner();
       return;
     }
+
+    // quiet draws no tool lines: the spinner keeps going as it was.
+    if (outputMode === "quiet") return;
 
     if (e.title === "user_shell") {
       stopCurrentSpinner();
@@ -444,6 +474,12 @@ export default function activate(ctx: ExtensionContext): void {
       startThinkingSpinner();
       return;
     }
+    // quiet draws no ✓, no output and no result body; the spinner goes on.
+    if (outputMode === "quiet") {
+      s.currentToolKind = undefined;
+      if (!s.spinner) startThinkingSpinner();
+      return;
+    }
     const resultDisplay = e.resultDisplay;
     const kind = e.kind ?? "execute";
     const group = batchGroups.get(kind);
@@ -477,10 +513,11 @@ export default function activate(ctx: ExtensionContext): void {
   });
   bus.on("agent:tool-output-chunk", (e) => {
     if (!shouldRender()) return;
+    if (outputMode === "quiet") return;
     if (e.toolCallId && s.swallowedSuggestCalls.has(e.toolCallId)) return;
     writeCommandOutput(e.chunk);
   });
-  bus.on("agent:tool-output", () => { if (shouldRender()) flushCommandOutput(); });
+  bus.on("agent:tool-output", () => { if (shouldRender() && outputMode !== "quiet") flushCommandOutput(); });
 
   bus.on("agent:cancelled", () => {
     if (!shouldRender()) return;
@@ -570,6 +607,7 @@ export default function activate(ctx: ExtensionContext): void {
   }
 
   function showCollapsedThinking(): void {
+    if (outputMode === "quiet") return;   // quiet draws no thinking at all
     if (s.thinkingPending && !s.showThinkingText) {
       // Just clear the pending flag — the spinner already indicates thinking.
       // No need for a separate "… thinking" label that clutters the output.
@@ -735,6 +773,7 @@ export default function activate(ctx: ExtensionContext): void {
    *  advisors can theme it. */
   define("tui:show-diff", (filePath: string, diff: DiffResult): void => {
     if (!shouldRender()) return;
+    if (outputMode === "quiet") return;   // no diffs in quiet
     stopCurrentSpinner();
     showCollapsedThinking();
     const lines = ctx.call("tui:render-diff", filePath, diff, cappedW()) as string[];

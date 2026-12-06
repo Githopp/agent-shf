@@ -4,7 +4,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,6 +13,7 @@ process.env.AGENT_SH_HOME = TEST_HOME;
 
 const { createCore } = await import("../../src/core/index.js");
 const { registerShellHandlers } = await import("../../src/shell/index.js");
+const { reloadSettings } = await import("../../src/core/settings.js");
 type EventBus = import("../../src/core/event-bus.js").EventBus;
 
 function harness(): { bus: EventBus; written: string[]; call(name: string, ...args: unknown[]): any; kill(): void } {
@@ -185,5 +186,82 @@ test("a tool that really ran still draws its ✓", () => {
   assert.match(drawn, /✓/, `the tool ran:\n${JSON.stringify(drawn)}`);
   assert.doesNotMatch(drawn, /at your prompt:/);
   h.bus.emit("agent:processing-done", {});
+  h.kill();
+});
+
+// ── Output modes (quiet) ─────────────────────────────────────────
+
+/** Start settings from `mode` on disk; the renderer reads it when it activates. */
+function startIn(mode: "quiet" | "normal" | "full"): void {
+  writeFileSync(join(TEST_HOME, "settings.json"), JSON.stringify({ outputMode: mode }), "utf8");
+  reloadSettings();
+}
+
+test("quiet draws the query box and the answer, nothing about the tools or the usage", () => {
+  startIn("quiet");
+  const h = harness();
+  h.bus.emit("agent:query", { query: "what changed" });
+  h.bus.emit("agent:thinking-chunk", { text: "let me look at the files" });
+  h.bus.emit("agent:tool-started", {
+    title: "bash", name: "bash", toolCallId: "call-1", kind: "execute", rawInput: { command: "echo hi" },
+  });
+  h.bus.emit("agent:tool-output-chunk", { toolCallId: "call-1", chunk: "hello from the command\n" });
+  h.bus.emit("agent:tool-output", { toolCallId: "call-1" });
+  h.bus.emit("agent:tool-completed", { toolCallId: "call-1", exitCode: 0 });
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "the answer" }] });
+  h.bus.emit("agent:usage", { prompt_tokens: 1234, completion_tokens: 56 });
+  h.bus.emit("agent:response-done", { response: "the answer" });
+  h.bus.emit("agent:processing-done", {});
+
+  const drawn = h.written.join("");
+  assert.match(drawn, /what changed/, "the query box");
+  assert.match(drawn, /the answer/, "the answer");
+  assert.doesNotMatch(drawn, /let me look at the files/, `no thinking text:\n${JSON.stringify(drawn)}`);
+  assert.doesNotMatch(drawn, /bash/, "no tool line");
+  assert.doesNotMatch(drawn, /echo hi/, "no tool detail");
+  assert.doesNotMatch(drawn, /✓/, "no ✓");
+  assert.doesNotMatch(drawn, /hello from the command/, "no tool output");
+  assert.doesNotMatch(drawn, /⬆|ctx:/, "no usage line");
+  h.kill();
+  startIn("normal");
+});
+
+test("quiet still draws a staged command at your prompt", () => {
+  startIn("quiet");
+  const h = harness();
+  h.bus.emit("agent:query", { query: "list the files here" });
+  toolCall(h, { id: "call-1", name: "suggest_command", rawInput: { command: "ls -la" } });
+  const staged = stagedLines(h.written.join(""));
+  assert.equal(staged.length, 1, `one staged line:\n${JSON.stringify(h.written.join(""))}`);
+  assert.match(staged[0]!, /at your prompt:.*ls -la/);
+  assert.doesNotMatch(h.written.join(""), /✓/);
+  h.bus.emit("agent:processing-done", {});
+  h.kill();
+  startIn("normal");
+});
+
+test("output:mode switches what is drawn from then on", () => {
+  const h = harness();
+  // normal: the tool's ✓.
+  h.bus.emit("agent:query", { query: "echo hi" });
+  toolCall(h, { id: "call-1", name: "bash", title: "bash", rawInput: { command: "echo hi" } });
+  assert.match(h.written.join(""), /✓/, "normal draws the tool line");
+  h.bus.emit("agent:processing-done", {});
+
+  // quiet: the same tool draws nothing.
+  h.bus.emit("output:mode", { mode: "quiet" });
+  h.written.length = 0;
+  h.bus.emit("agent:query", { query: "again" });
+  toolCall(h, { id: "call-2", name: "bash", title: "bash", rawInput: { command: "echo hi" } });
+  assert.doesNotMatch(h.written.join(""), /✓|bash/, "quiet draws no tool line");
+  h.bus.emit("agent:processing-done", {});
+
+  // full: like normal, with the thinking text.
+  h.bus.emit("output:mode", { mode: "full" });
+  h.written.length = 0;
+  h.bus.emit("agent:query", { query: "why" });
+  h.bus.emit("agent:thinking-chunk", { text: "because of the rule" });
+  h.bus.emit("agent:processing-done", {});
+  assert.match(h.written.join(""), /because of the rule/, "full shows the thinking text");
   h.kill();
 });
