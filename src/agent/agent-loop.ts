@@ -1353,7 +1353,9 @@ export class AgentLoop implements AgentBackend {
       // per-query signals) produce content that gets frozen into this
       // user message inside <query_context>, distinguishing it from the
       // per-request <dynamic_context> wrapped on the trailing message.
-      const queryContext = ((this.handlers.call("query-context:build") as string) ?? "").trim();
+      const queryContext = ((this.handlers.call("query-context:build", {
+        terminalOnly: options.terminalOnly === true,
+      }) as string) ?? "").trim();
       const userContent = queryContext
         ? `<query_context>\n${queryContext}\n</query_context>\n\n${query}`
         : query;

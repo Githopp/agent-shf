@@ -2,6 +2,7 @@
  *  `<shell_events>` (fresh user exchanges) and — under the shell frontend —
  *  `<cwd>`. Frontends without a PTY skip this. */
 import type { ExtensionContext } from "./host-types.js";
+import { readFileSync } from "node:fs";
 import { getSettings } from "../core/settings.js";
 import { spillOutput } from "../utils/shell-output-spill.js";
 
@@ -15,6 +16,9 @@ const PREFERENCES_NOTE = `Treat the user's commands as standing preferences: che
 
 /** User commands a fresh conversation starts with when the setting is unusable. */
 const DEFAULT_HISTORY_WINDOW = 10;
+
+/** Lines a terminal-only query sees when `shellTerminalOnlyLines` is unusable. */
+const DEFAULT_TERMINAL_ONLY_LINES = 1000;
 
 interface ShellExchange {
   id: number;
@@ -112,8 +116,8 @@ export default function activate(ctx: ExtensionContext): void {
 
   // Advise the core handler directly: this loads before the agent host
   // attaches `ctx.agent`, so the sugar isn't available yet.
-  ctx.advise("query-context:build", (next) => {
-    const base = next() as string;
+  ctx.advise("query-context:build", (next, ...args) => {
+    const base = next(...args) as string;
     const backend = (ctx.call("backend:active") as { name?: string } | null | undefined)?.name ?? null;
     if (lastBackend !== undefined && backend !== lastBackend) sessionFresh = true;
     lastBackend = backend;
@@ -129,7 +133,11 @@ export default function activate(ctx: ExtensionContext): void {
       lastSeq = exchanges.at(-1)?.id ?? lastSeq;
     } else if (fresh.length > 0) {
       lastSeq = exchanges[exchanges.length - 1]!.id;
-      const text = fresh.map(formatExchangeTruncated).filter(Boolean).join("\n");
+      // A terminal-only run (the `?` key) has no tools, so read_file — the way
+      // out of a spill stub — is out of reach: it sees the full text instead.
+      const text = isTerminalOnlyQuery(args[0])
+        ? formatFreshTerminalOnly(fresh)
+        : fresh.map(formatExchangeTruncated).filter(Boolean).join("\n");
       if (text) shellEvents = `<shell_events>\n${text}\n</shell_events>`;
     }
     const part = ownsAgentCwd
@@ -192,11 +200,68 @@ export default function activate(ctx: ExtensionContext): void {
 }
 
 function formatExchangeTruncated(ex: ShellExchange): string {
+  return formatExchange(ex, ex.output);
+}
+
+function formatExchange(ex: ShellExchange, output: string): string {
   const label = ex.source === "agent" ? "agent → shell" : "shell";
   let s = `#${ex.id} [${label} cwd:${ex.cwd}] $ ${ex.command}\n`;
-  if (ex.output) s += indent(ex.output, "  ") + "\n";
+  if (output) s += indent(output, "  ") + "\n";
   if (ex.exitCode !== null) s += `  exit ${ex.exitCode}\n`;
   return s;
+}
+
+/** A query is terminal-only when its host says so; older hosts pass a string
+ *  (the query) or nothing, which is an ordinary query. */
+function isTerminalOnlyQuery(options: unknown): boolean {
+  return typeof options === "object" && options !== null
+    && (options as { terminalOnly?: unknown }).terminalOnly === true;
+}
+
+/** Full text of an exchange: the spill file when it has one, else the text the
+ *  exchanges array kept. Read on demand — the array lives for the session. */
+function readFullOutput(ex: ShellExchange): string {
+  if (!ex.spillPath) return ex.output;
+  try {
+    return readFileSync(ex.spillPath, "utf8");
+  } catch {
+    return ex.output;
+  }
+}
+
+/** Fresh exchanges with their full output, newest command first, spending a
+ *  line budget; an output over what is left keeps its head and tail, and the
+ *  middle is pointed at the user's terminal instead of at read_file. */
+function formatFreshTerminalOnly(fresh: ShellExchange[]): string {
+  const s = getSettings();
+  const setting = Number(s.shellTerminalOnlyLines);
+  let remaining = Number.isFinite(setting)
+    ? Math.max(0, Math.floor(setting))
+    : DEFAULT_TERMINAL_ONLY_LINES;
+  const shown = new Map<number, string>();
+  for (let i = fresh.length - 1; i >= 0; i--) {
+    const ex = fresh[i]!;
+    const lines = readFullOutput(ex).split("\n");
+    if (lines.length <= remaining) {
+      shown.set(ex.id, lines.join("\n"));
+      remaining -= lines.length;
+      continue;
+    }
+    // Over what is left: keep a head and a tail, never more than it has.
+    const keep = Math.min(lines.length, Math.max(remaining, s.shellHeadLines + s.shellTailLines));
+    remaining = Math.max(0, remaining - keep);
+    const head = Math.ceil(keep / 2);
+    const tail = Math.floor(keep / 2);
+    const omitted = lines.length - head - tail;
+    shown.set(ex.id, omitted > 0
+      ? [
+        ...lines.slice(0, head),
+        `[... ${omitted} lines not shown here — the user's terminal has them; to see them, suggest a narrower command (grep, head, tail, sed -n) ...]`,
+        ...(tail > 0 ? lines.slice(-tail) : []),
+      ].join("\n")
+      : lines.join("\n"));
+  }
+  return fresh.map((ex) => formatExchange(ex, shown.get(ex.id) ?? "")).join("\n");
 }
 
 function exchangeOneLiner(ex: ShellExchange): string {

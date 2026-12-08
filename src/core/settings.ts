@@ -213,6 +213,10 @@ export interface Settings {
   shellHeadLines?: number;
   /** Lines kept from end of spilled shell output. */
   shellTailLines?: number;
+  /** Lines of command output a terminal-only query (the `?` key, no tools) sees
+   *  in its <shell_events>, newest command first; an output over what is left is
+   *  cut in the middle. */
+  shellTerminalOnlyLines?: number;
   /** User commands (with output) a fresh agent conversation starts with: the
    *  first query, the first one after switching backend, or after a reset.
    *  Later queries get only commands run since the previous one. 0 = none. */
@@ -349,6 +353,7 @@ const DEFAULTS: Required<Settings> = {
   shellTruncateThreshold: 20,
   shellHeadLines: 10,
   shellTailLines: 10,
+  shellTerminalOnlyLines: 1000,
   shellHistoryWindow: 10,
   historyMaxBytes: 104857600, // 100MB — history is only accessed via search/expand, never loaded wholesale
   historyStartupEntries: 100,

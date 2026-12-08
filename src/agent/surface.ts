@@ -89,8 +89,8 @@ export function attachAgentSurface(context: ExtensionContext): AgentSurface {
     },
     adviseSkill: (name, advisor) => ctx.advise(`skill:${name}:view`, advisor),
     registerContextProducer(_name, producer, options) {
-      return ctx.advise(options?.mode === "per-query" ? "query-context:build" : "dynamic-context:build", (next) => {
-        const base = next() as string;
+      return ctx.advise(options?.mode === "per-query" ? "query-context:build" : "dynamic-context:build", (next, ...args) => {
+        const base = next(...args) as string;
         const part = producer()?.trim();
         return part ? (base ? `${base}\n\n${part}` : part) : base;
       });

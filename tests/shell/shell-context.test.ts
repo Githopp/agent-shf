@@ -160,3 +160,58 @@ test("shellHistoryWindow 0: a fresh conversation starts with no earlier commands
   await activate("claude-code");
   assert.doesNotMatch(captureQueryContext(core), /<shell_events>/);
 }));
+
+// ── Terminal-only queries (the `?` key, no tools) ─────────────────
+
+function numbered(prefix: string, count: number): string {
+  return Array.from({ length: count }, (_, i) => `${prefix} ${i + 1}`).join("\n");
+}
+
+function callWith(core: ReturnType<typeof createCore>, ...args: unknown[]): string {
+  return String(core.handlers.call("query-context:build", ...args) ?? "");
+}
+
+test("a terminal-only query sees every line of a long output and no read_file hint", () => {
+  const { core } = setup();
+  core.bus.emit("shell:command-done", { command: "cat data.txt", output: numbered("row", 80), cwd: "/work", exitCode: 0 });
+  const text = callWith(core, { terminalOnly: true });
+  for (let i = 1; i <= 80; i++) assert.ok(text.includes(`row ${i}`), `line row ${i} is missing`);
+  assert.doesNotMatch(text, /read_file/);
+});
+
+test("an ordinary query still gets the spill stub with the read_file hint", () => {
+  const { core } = setup();
+  core.bus.emit("shell:command-done", { command: "cat data.txt", output: numbered("row", 80), cwd: "/work", exitCode: 0 });
+  const text = callWith(core);
+  assert.match(text, /read_file/);
+  assert.doesNotMatch(text, /row 40\b/);
+});
+
+test("a terminal-only query spends its line budget on the newest command first", () => {
+  const { core } = setup();
+  setSessionOverlay({ shellTerminalOnlyLines: 50 });
+  try {
+    core.bus.emit("shell:command-done", { command: "first", output: numbered("old", 40), cwd: "/work", exitCode: 0 });
+    core.bus.emit("shell:command-done", { command: "second", output: numbered("new", 40), cwd: "/work", exitCode: 0 });
+    const text = callWith(core, { terminalOnly: true });
+    for (let i = 1; i <= 40; i++) assert.ok(text.includes(`new ${i}\n`), `the newest command arrives whole (new ${i})`);
+    for (let i = 1; i <= 10; i++) assert.ok(text.includes(`old ${i}\n`), `the older one keeps its head (old ${i})`);
+    for (let i = 31; i <= 40; i++) assert.ok(text.includes(`old ${i}\n`), `and its tail (old ${i})`);
+    for (let i = 11; i <= 30; i++) {
+      assert.doesNotMatch(text, new RegExp(`old ${i}\\n`), `the older one's middle is left out (old ${i})`);
+    }
+    assert.match(text, /\[\.\.\. 20 lines not shown here/);
+    assert.ok(text.indexOf("$ first") < text.indexOf("$ second"), "commands stay oldest first");
+    assert.doesNotMatch(text, /read_file/);
+  } finally {
+    clearSessionOverlay("shellTerminalOnlyLines");
+  }
+});
+
+test("a string argument (an older host's query) is not a terminal-only query", () => {
+  const { core } = setup();
+  core.bus.emit("shell:command-done", { command: "cat data.txt", output: numbered("row", 80), cwd: "/work", exitCode: 0 });
+  const text = callWith(core, "hello");
+  assert.match(text, /read_file/);
+  assert.doesNotMatch(text, /row 40\b/);
+});
