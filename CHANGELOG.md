@@ -269,6 +269,11 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Fixed
 
+- `?` sees a long command output whole (it got 10 lines from the top and the
+  bottom and a note to use read_file, which it does not have, so it said the
+  part it needed was cut off); new setting `shellTerminalOnlyLines` (default
+  1000) caps the lines it gets, newest command first, and a longer output is
+  cut in the middle with a note to suggest a narrower command.
 - pi: a command's output no longer repeats while it runs (pi sends all of it
   each time; only the new part is shown now).
 - In fish, Esc at the shell prompt no longer turns the agent keys off: `>`

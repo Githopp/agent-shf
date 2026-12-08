@@ -71,6 +71,8 @@ At capture time, if an exchange's output exceeds `shellTruncateThreshold` lines:
    ```
 3. If the agent needs the full content later, it calls `read_file` on the path — with `offset`/`limit` for pagination on very large files.
 
+A terminal-only query (`?`) is the exception: it has no `read_file`, so it gets each new command's output whole, read back from the spill file. It spends up to `shellTerminalOnlyLines` lines in total (default 1000), newest command first, and an output longer than what is left of that budget keeps its first and last lines, split evenly (never fewer than `shellHeadLines` + `shellTailLines`), with a marker in the middle that says the user's terminal has the rest and to suggest a narrower command (`grep`, `head`, `tail`, `sed -n`) instead.
+
 This trades a little disk I/O for a lot of heap and token savings, and gives the user a side benefit: they can `cat /tmp/agent-sh-<pid>/42.out` directly to inspect what was captured, which is handy for debugging.
 
 The session directory is removed on process exit (including `SIGINT` / `SIGTERM` / `SIGHUP`). Stale directories from crashed sessions are swept lazily the next time agent-sh starts.
@@ -179,6 +181,7 @@ All settings live in `~/.agent-sh/settings.json`:
 | `shellTruncateThreshold` | 20 | Output lines that trigger spill-to-tempfile at capture |
 | `shellHeadLines` | 10 | Lines kept from the top when an output is spilled |
 | `shellTailLines` | 10 | Lines kept from the bottom when an output is spilled |
+| `shellTerminalOnlyLines` | 1000 | Lines of command output a terminal-only query (`?`) sees, newest command first; a longer output is cut in the middle |
 | `shellHistoryWindow` | 10 | User commands a fresh conversation starts with (first query, after a backend switch or a reset); 0 = none |
 | `autoCompactThreshold` | 0.5 | Fraction of available context window that triggers auto-compact |
 

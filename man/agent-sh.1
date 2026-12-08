@@ -168,6 +168,9 @@ saved to settings.json when the picker closes keeping it; Esc undoes every chang
 \fB?\fR explains what the terminal shows. It is terminal-only: it sees only the
 terminal's text (your recent commands and their output), cannot open files or
 folders or run commands, and can only stage a command at your prompt.
+It sees the commands' output whole, up to \fBshellTerminalOnlyLines\fR
+(1000) lines, newest command first; a longer output is cut in the middle,
+with a note to suggest a narrower command.
 .PP
 \fB/backend\fR sets the keys up from the agent prompt: a menu of your backend
 and every key, then a key's fields (\fBbackend\fR, \fBmodel\fR, \fBaccess\fR
