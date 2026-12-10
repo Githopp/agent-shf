@@ -12,9 +12,9 @@
     ]
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "^1.8.0",
-    "@earendil-works/pi-ai": "^1.8.0",
-    "@earendil-works/pi-coding-agent": "^1.8.0",
+    "@earendil-works/pi-agent-core": "^1.9.0",
+    "@earendil-works/pi-ai": "^1.9.0",
+    "@earendil-works/pi-coding-agent": "^1.9.0",
     "diff": "^8.0.1"
   }
 }
