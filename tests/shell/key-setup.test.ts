@@ -1,7 +1,7 @@
 /** /backend sets up the agent-mode keys: menus, saved changes, live reload. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -79,7 +79,7 @@ test("a key's menu lists its fields; a field's menu its values, with what each b
   const s = await setup();
   assert.deepEqual(s.menu("? ").map((i) => [i.name, !!i.edit]), [
     ["? backend", false], ["? model", false], ["? access", false], ["? history", false],
-    ["? label", true], ["? remove", false],
+    ["? prompt", false], ["? label", true], ["? remove", false],
   ]);
   assert.deepEqual(s.menu("> ").map((i) => i.name).includes("> remove"), false, "> stays");
   const access = s.menu("? access ");
@@ -184,9 +184,56 @@ test("wrong values are refused with what is allowed, and nothing is saved", asyn
   assert.deepEqual(s.errors, [
     "/backend ? access: one of rw, r, j, t",
     "No backend \"nope\" (available: ash, claude-code, pi)",
-    "/backend ?: set one of backend, model, access, web, history, label, remove",
+    "/backend ?: set one of backend, model, access, web, history, prompt, prompt-mode, label, remove",
   ]);
   assert.equal("?" in s.keys(), false);
+});
+
+test("prompt: the built-in one, a file from ~/.agent-sh/prompts or typed text; prompt-mode once the key has its own", async () => {
+  const prompts = join(process.env.AGENT_SH_HOME!, "prompts");
+  mkdirSync(prompts, { recursive: true });
+  writeFileSync(join(prompts, "tone.txt"), "Be warm.\n");
+  writeFileSync(join(prompts, "tutor.md"), "Teach.\n");
+  writeFileSync(join(prompts, ".hidden"), "x");
+  const s = await setup();
+  const about = () => Object.fromEntries(s.menu("? ").map((i) => [i.name, i.description]));
+  assert.equal(about()["? prompt"], "the terminal explainer (built in), added to the backend's own");
+  assert.equal("? prompt-mode" in about(), false, "no prompt of its own: nothing to append or replace");
+  assert.deepEqual(s.menu("? prompt ").map((i) => [i.name, !!i.active, !!i.edit]), [
+    ["? prompt default", true, false], ["? prompt tone.txt", false, false], ["? prompt tutor.md", false, false],
+    ["? prompt text", false, true],
+  ]);
+
+  s.run("? prompt tone.txt");
+  assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true, systemPromptFile: join(prompts, "tone.txt") });
+  assert.equal(s.infos.at(-1), `? explain: prompt ${join(prompts, "tone.txt")} (saved)`);
+  assert.equal(s.menu("? prompt ").find((i) => i.active)?.name, "? prompt tone.txt");
+  assert.match(s.menu("").find((i) => i.name === "?")!.description, / · prompt tone\.txt$/);
+  assert.equal(about()["? prompt-mode"], "append — added to the backend's own instructions");
+  assert.deepEqual(s.menu("? prompt-mode ").map((i) => [i.name, !!i.active]), [["? prompt-mode append", true], ["? prompt-mode replace", false]]);
+  s.run("? prompt-mode replace");
+  assert.equal((s.keys()["?"] as Record<string, unknown>).systemPromptMode, "replace");
+
+  s.run("? prompt text Explain   it like I am new here.");
+  assert.deepEqual(s.keys()["?"], {
+    label: "explain", terminalOnly: true, systemPrompt: "Explain it like I am new here.", systemPromptMode: "replace",
+  });
+  assert.equal(s.menu("? prompt ").find((i) => i.active)?.name, "? prompt text");
+  assert.equal(about()["? prompt"], "\"Explain it like I am new here.\"");
+
+  s.run("? prompt default");
+  assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true }, "the built-in one again, and no mode left over");
+  assert.deepEqual(s.errors, []);
+
+  s.run("? prompt nope.md");
+  s.run("? prompt text");
+  s.run("? prompt-mode replace");
+  assert.deepEqual(s.errors, [
+    `/backend ? prompt: no file ${join(prompts, "nope.md")}`,
+    "/backend ? prompt text: type the instructions after it",
+    "/backend ? prompt-mode: only for a key with a prompt of its own (set prompt first)",
+  ]);
+  assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true });
 });
 
 test("typing /backend @ completes the key, not files: a command with a menu owns its words", async () => {

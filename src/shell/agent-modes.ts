@@ -402,7 +402,7 @@ function expandHome(file: string): string {
 /** A folder with the home directory written as ~, for the user to read:
  *  /home/u/x → ~/x, /home/u → ~. Only a leading match counts, so a folder
  *  that merely starts like the home directory stays as it is. */
-function shownFolder(folder: string): string {
+export function shownFolder(folder: string): string {
   const home = os.homedir().replace(/\/+$/, "");
   if (!home) return folder;
   if (folder === home) return "~";

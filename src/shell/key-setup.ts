@@ -2,7 +2,8 @@
  * /backend sets up the keys that open agent modes, without editing
  * settings.json: which backend and model each key asks, what it may do
  * (read-write, read-only, jailed, terminal only), a jail's web, history, its
- * label; new keys from the free ones, and removing keys. Every change is
+ * system prompt, its label; new keys from the free ones, and removing keys.
+ * ← past a mode's leftmost switch opens its menu here. Every change is
  * saved to settings.json (agentModes) and the modes are registered again at
  * once, so it applies to the next query.
  *
@@ -16,8 +17,11 @@
  * The menus are levels of the /backend command's menu (command-menu:/backend),
  * so they also complete as you type.
  */
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { expandHome } from "../agent/tools/expand-home.js";
 import type { EventBus } from "../core/event-bus.js";
-import { JAIL_WEB_DEFAULT, type AgentModeConfig, type AgentModeSetting, type JailSettings, type Settings } from "../core/settings.js";
+import { CONFIG_DIR, JAIL_WEB_DEFAULT, type AgentModeConfig, type AgentModeSetting, type JailSettings, type Settings } from "../core/settings.js";
 import type { CommandOption } from "../extensions/slash-commands/events.js";
 import { palette as p } from "../utils/palette.js";
 import { modelDisplayName } from "../utils/model-label.js";
@@ -28,12 +32,68 @@ import {
   needList,
   routeQuery,
   SAFE_TRIGGERS,
+  shownFolder,
   type MountedAgentModes,
 } from "./agent-modes.js";
 
 /** The fields of a key, in the order its menu lists them. */
-const FIELDS = ["backend", "model", "access", "web", "history", "label", "remove"] as const;
+const FIELDS = ["backend", "model", "access", "web", "history", "prompt", "prompt-mode", "label", "remove"] as const;
 type Field = (typeof FIELDS)[number];
+
+/** Where the prompt menu finds prompt files (~/.agent-sh/prompts). */
+const PROMPTS_DIR = path.join(CONFIG_DIR, "prompts");
+
+/** The files in PROMPTS_DIR a menu can offer: no hidden ones, none whose
+ *  name has a space or reads as another value of the menu. */
+function promptFiles(): string[] {
+  try {
+    return fs.readdirSync(PROMPTS_DIR, { withFileTypes: true })
+      .filter((entry) => !entry.isDirectory() && !entry.name.startsWith(".") && !/\s/.test(entry.name))
+      .map((entry) => entry.name)
+      .filter((name) => name !== "default" && name !== "text")
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** A key's own prompt text (`systemPrompt`), if it has one. */
+const ownText = (cfg: AgentModeConfig): string | undefined =>
+  typeof cfg.systemPrompt === "string" && cfg.systemPrompt.trim() ? cfg.systemPrompt.trim() : undefined;
+
+/** A key's prompt file (`systemPromptFile`), when no own text wins over it. */
+const ownFile = (cfg: AgentModeConfig): string | undefined =>
+  ownText(cfg) ? undefined : cfg.systemPromptFile || undefined;
+
+/** `text` on one line, at most `max` characters. */
+const clip = (text: string, max: number): string => {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+
+/** What a key without a prompt of its own is told (see agent-modes' builtinPrompt). */
+const builtinPromptText = (cfg: AgentModeConfig): string =>
+  cfg.history === false
+    ? "the backend's own (CLAUDE.md, AGENTS.md, skills)"
+    : cfg.terminalOnly
+      ? "the terminal explainer (built in), added to the backend's own"
+      : "the terminal helper (built in), added to the backend's own";
+
+/** How a key's own prompt meets the backend's (`systemPromptMode`). */
+const PROMPT_MODE = {
+  append: "append — added to the backend's own instructions",
+  replace: "replace — sent instead of the backend's own (the access rules stay)",
+} as const;
+
+const promptModeOf = (cfg: AgentModeConfig): keyof typeof PROMPT_MODE =>
+  cfg.systemPromptMode === "replace" ? "replace" : "append";
+
+/** A key's prompt in a few words: its text, its file, or the built-in one. */
+const promptText = (cfg: AgentModeConfig): string => {
+  const text = ownText(cfg);
+  if (text) return `"${clip(text, 40)}"`;
+  return ownFile(cfg) ?? builtinPromptText(cfg);
+};
 
 const ACCESS = {
   rw: "read-write",
@@ -150,6 +210,8 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     const parts = [labelOf(key, cfg), backendText(cfg), ACCESS[accessOf(cfg)].split(":")[0]!];
     if (accessOf(cfg) === "j" && webOf(cfg).startsWith("off")) parts.push("web off");
     if (cfg.history === false) parts.push("history off");
+    const file = ownFile(cfg);
+    if (ownText(cfg) || file) parts.push(file ? `prompt ${path.basename(file)}` : "own prompt");
     const aliases = aliasesOf(key);
     if (aliases.length > 0) parts.push(`also ${aliases.join(" ")}`);
     return parts.join(" · ");
@@ -192,7 +254,9 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     if (access === "j") rows.push({ value: "web", description: `${webOf(cfg)} — the jail's network` });
     rows.push(
       { value: "history", description: cfg.history === false ? "off — a folder agent, no terminal history" : "on — your recent commands reach the agent" },
+      { value: "prompt", description: promptText(cfg) },
     );
+    if (ownText(cfg) || ownFile(cfg)) rows.push({ value: "prompt-mode", description: PROMPT_MODE[promptModeOf(cfg)] });
     rows.push({ value: "label", description: `${labelOf(key, cfg)} — type a new one`, edit: true });
     if (state.kind === "alias") rows.push({ value: "remove", description: `${key} stops opening ${state.target}` });
     else if (state.kind === "own" && key !== ">") rows.push({ value: "remove", description: `take ${key} away` });
@@ -266,6 +330,37 @@ export function registerKeySetup(deps: KeySetupDeps): void {
           { value: "on", description: "your recent commands and their output reach the agent", active: cfg.history !== false },
           { value: "off", description: "a folder agent: a fresh coding agent here, no terminal history", active: cfg.history === false },
         ];
+      case "prompt": {
+        const text = ownText(cfg);
+        const file = ownFile(cfg);
+        const shown = file ? path.resolve(expandHome(file)) : undefined;
+        const files = promptFiles();
+        const rows: CommandOption[] = [
+          { value: "default", description: builtinPromptText(cfg), active: !text && !file },
+          ...files.map((name) => {
+            const full = path.join(PROMPTS_DIR, name);
+            return { value: name, description: shownFolder(full), active: shown === full };
+          }),
+        ];
+        // A file of the key's own from elsewhere is listed too, as it is set.
+        if (file && !files.some((name) => path.join(PROMPTS_DIR, name) === shown) && !/\s/.test(file)) {
+          rows.push({ value: file, description: "set now", active: true });
+        }
+        rows.push({
+          value: "text",
+          description: text ? `"${clip(text, 50)}" — type new instructions` : "type the instructions, on one line",
+          active: !!text,
+          edit: true,
+        });
+        return rows;
+      }
+      case "prompt-mode":
+        if (!ownText(cfg) && !ownFile(cfg)) return [];
+        return (Object.keys(PROMPT_MODE) as Array<keyof typeof PROMPT_MODE>).map((value) => ({
+          value,
+          description: PROMPT_MODE[value].split(" — ")[1],
+          active: promptModeOf(cfg) === value,
+        }));
       default:
         return [];
     }
@@ -347,6 +442,40 @@ export function registerKeySetup(deps: KeySetupDeps): void {
         if (value !== "on" && value !== "off") return error(`/backend ${key} history: on or off`);
         cfg.history = value === "off" ? false : undefined;
         break;
+      case "prompt": {
+        const space = value.indexOf(" ");
+        const first = space === -1 ? value : value.slice(0, space);
+        if (!value) {
+          const files = promptFiles();
+          return error(`/backend ${key} prompt: default, text <instructions>, or a file (${
+            files.length > 0 ? files.join(", ") : `none in ${shownFolder(PROMPTS_DIR)} yet`})`);
+        }
+        if (value === "default") {
+          Object.assign(cfg, { systemPrompt: undefined, systemPromptFile: undefined, systemPromptMode: undefined });
+        } else if (first === "text") {
+          const text = space === -1 ? "" : value.slice(space + 1).trim();
+          if (!text) return error(`/backend ${key} prompt text: type the instructions after it`);
+          Object.assign(cfg, { systemPrompt: text, systemPromptFile: undefined });
+        } else {
+          // A bare name is a file in ~/.agent-sh/prompts; a path is any file.
+          const file = value.includes("/") || value.startsWith("~")
+            ? path.resolve(expandHome(value))
+            : path.join(PROMPTS_DIR, value);
+          if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+            return error(`/backend ${key} prompt: no file ${shownFolder(file)}`);
+          }
+          Object.assign(cfg, { systemPrompt: undefined, systemPromptFile: shownFolder(file) });
+        }
+        break;
+      }
+      case "prompt-mode": {
+        if (!ownText(before) && !ownFile(before)) {
+          return error(`/backend ${key} prompt-mode: only for a key with a prompt of its own (set prompt first)`);
+        }
+        if (!(value in PROMPT_MODE)) return error(`/backend ${key} prompt-mode: append or replace`);
+        cfg.systemPromptMode = value === "replace" ? "replace" : undefined;
+        break;
+      }
       case "label":
         cfg.label = value || undefined;
         break;
@@ -360,6 +489,8 @@ export function registerKeySetup(deps: KeySetupDeps): void {
       access: () => ACCESS[accessOf(after)].split(":")[0]!,
       web: () => webOf(after),
       history: () => (after.history === false ? "off" : "on"),
+      prompt: () => promptText(after),
+      "prompt-mode": () => promptModeOf(after),
       label: () => labelOf(key, after),
       remove: () => "",
     };
