@@ -57,10 +57,10 @@ export interface JailSettings {
   ro?: string[];
   /**
    * With web off, a backend that runs whole in the jail (claude-code, pi,
-   * opencode, an ACP agent) still reaches its own API through agent-sh's
-   * proxy: these hosts are added to the ones it knows (`host` is port 443,
-   * `host:port` another, `*.example.com` any below). ash needs none: it asks
-   * its API from outside the jail.
+   * an ACP agent) still reaches its own API through agent-sh's proxy: these
+   * hosts are added to the ones it knows (`host` is port 443, `host:port`
+   * another, `*.example.com` any below). ash needs none: it asks its API
+   * from outside the jail.
    */
   egress?: string[];
 }

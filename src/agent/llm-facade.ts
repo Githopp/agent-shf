@@ -1,6 +1,6 @@
 /**
  * ctx.agent.llm facade — delegates to an `llm:invoke` handler defined
- * by the ash backend. Other backends (claude-code, pi, opencode) bring
+ * by the ash backend. Other backends (claude-code, pi) bring
  * their own LLM and do not define this handler; `available` is false
  * under those backends and calls reject.
  */

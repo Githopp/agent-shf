@@ -1,6 +1,6 @@
 /**
  * Backends that run whole in a jail (claude-code, an ACP agent such as
- * Vibe, opencode, pi): their process starts inside it, not only their tools.
+ * Vibe, pi): their process starts inside it, not only their tools.
  * This is what each one keeps there, the environment it gets, and with web
  * off the one way out it has: agent-sh's proxy, which lets through only the
  * hosts of its API.
@@ -57,9 +57,6 @@ function protectIn(dir: string, dirs: string[], files: string[], into: HarnessMo
   }
   for (const name of files) guard(path.join(dir, name), into);
 }
-
-const xdg = (name: "XDG_CONFIG_HOME" | "XDG_DATA_HOME" | "XDG_STATE_HOME" | "XDG_CACHE_HOME", home: string, fallback: string) =>
-  process.env[name] && path.isAbsolute(process.env[name]!) ? process.env[name]! : path.join(home, fallback);
 
 /** The programs claude-code's hooks and status line run, when they are files
  *  in your home (whether they exist yet or not). */
@@ -144,22 +141,6 @@ export function harnessMounts(name: string | undefined, home: string = os.homedi
         ["settings.json", "trust.json", "models.json", "AGENTS.md", "SYSTEM.md", "APPEND_SYSTEM.md", "keybindings.json"], out);
       return out;
     }
-    case "opencode": {
-      const data = path.join(xdg("XDG_DATA_HOME", home, ".local/share"), "opencode");
-      const state = path.join(xdg("XDG_STATE_HOME", home, ".local/state"), "opencode");
-      const config = path.join(xdg("XDG_CONFIG_HOME", home, ".config"), "opencode");
-      const cache = path.join(xdg("XDG_CACHE_HOME", home, ".cache"), "opencode");
-      for (const dir of [data, state]) fs.mkdirSync(dir, { recursive: true });
-      const out = m(name);
-      out.rw.push(data, state);
-      // Its config (plugins, agents, commands) read-only, and the programs it
-      // downloads for later (ripgrep, language servers).
-      protectIn(data, ["bin"], [], out);
-      if (exists(config)) out.protect.push(config);
-      // Packages it installs at runtime: the jail's own.
-      out.private.push({ src: own("cache"), dest: cache });
-      return out;
-    }
     default:
       return undefined;
   }
@@ -182,7 +163,6 @@ function harnessEnvPattern(name: string | undefined, env: Record<string, string 
     }
     case "vibe": return /^(MISTRAL_|VIBE_)/;
     case "pi": return /^PI_/;
-    case "opencode": return /^OPENCODE_/;
     default: return null;
   }
 }
@@ -213,7 +193,6 @@ const HARNESS_EGRESS: Record<string, string[]> = {
   ],
   vibe: ["mistral.ai", "*.mistral.ai"],
   pi: PROVIDERS,
-  opencode: [...PROVIDERS, "models.dev", "opencode.ai", "*.opencode.ai", "registry.npmjs.org"],
 };
 
 /** `url`'s host for the proxy (https only: plain http does not go through it). */
@@ -334,7 +313,7 @@ export interface JailSpawnRequest {
   env?: Record<string, string | undefined>;
   /** Variables it gets as they are (an ACP agent's configured `env`). */
   extraEnv?: Record<string, string>;
-  /** Which harness: "claude-code", "vibe", "pi", "opencode", or another name. */
+  /** Which harness: "claude-code", "vibe", "pi", or another name. */
   harness?: string;
   /** What agent:submit carried: true, or the key's options. */
   jail?: boolean | JailSettings;
@@ -345,8 +324,6 @@ export interface JailSpawnRequest {
   /** Folders of its own it writes in, outside the project (a bridge's private
    *  session folder), read-write. */
   own?: string[];
-  /** A port it listens on inside, that agent-sh connects to (opencode serve). */
-  ingressPort?: number;
 }
 
 export interface JailSpawn {
@@ -358,8 +335,6 @@ export interface JailSpawn {
   /** With web off: the hosts let through (null with web on). */
   egress: string[] | null;
   profile: JailProfile;
-  /** With ingressPort: a local URL leading to that port in the jail. */
-  ingress?: () => Promise<{ url: string; close(): void }>;
   /** After a turn: protected paths it made are moved away; what moved, and
    *  a line saying so and naming hosts refused since ("" when nothing). */
   check(): { moved: string[]; note: string };
@@ -440,10 +415,9 @@ export function jailSpawn(req: JailSpawnRequest, settings?: JailSettings): JailS
     if (dir) support.push(dir);
   }
 
-  const relayed = (egress !== null && egress.length > 0) || req.ingressPort !== undefined;
+  const relayed = egress !== null && egress.length > 0;
   const runDir = relayed ? fs.mkdtempSync(path.join(os.tmpdir(), "agent-sh-jail-")) : undefined;
   const egressSocket = runDir && egress && egress.length > 0 ? path.join(runDir, "egress.sock") : null;
-  const ingressSocket = runDir && req.ingressPort !== undefined ? path.join(runDir, "ingress.sock") : null;
   let argv = harnessArgv;
   if (relayed) {
     const relay = jailedNodeProgram("jail-relay");
@@ -451,7 +425,6 @@ export function jailSpawn(req: JailSpawnRequest, settings?: JailSettings): JailS
     argv = [
       ...relay.argv,
       ...(egressSocket ? ["--egress", egressSocket] : []),
-      ...(ingressSocket ? ["--ingress", `${ingressSocket}=${req.ingressPort}`] : []),
       "--", ...harnessArgv,
     ];
   }
@@ -485,7 +458,6 @@ export function jailSpawn(req: JailSpawnRequest, settings?: JailSettings): JailS
     network: cmd.network,
     egress,
     profile,
-    ...(ingressSocket ? { ingress: () => openIngress(ingressSocket) } : {}),
     check: () => {
       const moved = restoreProtected(profile);
       return { moved, note: [restoredNote(moved), deniedNote(newlyDenied())].filter(Boolean).join("\n") };
@@ -500,26 +472,6 @@ export function jailSpawn(req: JailSpawnRequest, settings?: JailSettings): JailS
       return { moved, denied, note: [restoredNote(moved), deniedNote(newlyDenied())].filter(Boolean).join("\n") };
     },
   };
-}
-
-/** A local TCP port leading to a unix socket (the relay's way into the jail). */
-function openIngress(socket: string): Promise<{ url: string; close(): void }> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer((client) => {
-      const upstream = net.connect(socket);
-      client.on("error", () => upstream.destroy());
-      upstream.on("error", () => client.destroy());
-      client.on("close", () => upstream.destroy());
-      upstream.on("close", () => client.destroy());
-      client.pipe(upstream);
-      upstream.pipe(client);
-    });
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.unref();
-      resolve({ url: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`, close: () => server.close() });
-    });
-  });
 }
 
 /**

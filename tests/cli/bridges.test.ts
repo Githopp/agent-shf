@@ -85,7 +85,6 @@ function stripAnsi(s: string): string {
 
 const BRIDGES: Array<{ ext: string; backend: string }> = [
   { ext: "pi-bridge", backend: "pi" },
-  { ext: "opencode-bridge", backend: "opencode" },
   { ext: "claude-code-bridge", backend: "claude-code" },
 ];
 

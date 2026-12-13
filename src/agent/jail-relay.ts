@@ -7,8 +7,6 @@
  *                              leads to agent-sh's proxy (a unix socket outside),
  *                              which lets only the harness's API hosts through;
  *                              the harness gets HTTPS_PROXY for it.
- *   --ingress <socket>=<port>  a unix socket agent-sh connects to, leading to
- *                              <port> on the jail's loopback (`opencode serve`).
  *   -- <command> <args…>       the harness: stdio inherited, its exit is ours.
  */
 import { spawn } from "node:child_process";
@@ -21,13 +19,8 @@ const flags = sep >= 0 ? argv.slice(0, sep) : argv;
 const command = sep >= 0 ? argv.slice(sep + 1) : [];
 
 let egress: string | undefined;
-const ingress: Array<{ socket: string; port: number }> = [];
 for (let i = 0; i < flags.length; i++) {
   if (flags[i] === "--egress") egress = flags[++i];
-  else if (flags[i] === "--ingress") {
-    const [socket, port] = (flags[++i] ?? "").split("=");
-    if (socket && port) ingress.push({ socket, port: Number(port) });
-  }
 }
 
 function join(a: net.Socket, b: net.Socket): void {
@@ -84,11 +77,6 @@ async function main(): Promise<void> {
       // node's own fetch reads the proxy variables only when asked to.
       NODE_USE_ENV_PROXY: "1",
     });
-  }
-  for (const { socket, port } of ingress) {
-    const server = net.createServer((client) => join(client, net.connect(port, "127.0.0.1")));
-    await new Promise<void>((resolve) => server.listen(socket, resolve));
-    server.unref();
   }
   const child = spawn(command[0]!, command.slice(1), { stdio: "inherit", env });
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {

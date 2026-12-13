@@ -113,7 +113,7 @@ async function main(): Promise<void> {
   let agentInfo: { name: string; version: string; model?: string; provider?: string } | null = null;
   bus.on("agent:info", (info) => {
     agentInfo = info;
-    // Redraw so late agent:info emits (opencode-bridge after session.create) reach the prompt.
+    // Redraw so a bridge's late agent:info (after session.create) reaches the prompt.
     bus.emit("config:changed", {});
   });
 

@@ -45,11 +45,11 @@ test("claude-code keeps ~/.claude: settings, plugins and the scripts its hooks r
   }
 });
 
-test("Vibe, pi and opencode: their trust lists, settings and extensions read-only", () => {
+test("Vibe and pi: their trust lists, settings and extensions read-only", () => {
   const home = tmp("harness-home-");
   const before = { ...process.env };
   try {
-    for (const k of ["VIBE_HOME", "PI_CODING_AGENT_DIR", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) delete process.env[k];
+    for (const k of ["VIBE_HOME", "PI_CODING_AGENT_DIR"]) delete process.env[k];
     fs.mkdirSync(path.join(home, ".vibe"));
     fs.writeFileSync(path.join(home, ".vibe", "trusted_folders.toml"), "");
     const vibe = harnessMounts("vibe", home)!;
@@ -63,13 +63,6 @@ test("Vibe, pi and opencode: their trust lists, settings and extensions read-onl
     assert.deepEqual(pi.rw, [path.join(home, ".pi", "agent")]);
     assert.ok(pi.protect.includes(path.join(home, ".pi", "agent", "trust.json")));
     assert.ok(pi.protect.includes(path.join(home, ".pi", "agent", "extensions")));
-
-    fs.mkdirSync(path.join(home, ".config", "opencode"), { recursive: true });
-    const oc = harnessMounts("opencode", home)!;
-    assert.deepEqual(oc.rw, [path.join(home, ".local/share/opencode"), path.join(home, ".local/state/opencode")]);
-    assert.ok(oc.protect.includes(path.join(home, ".config/opencode")), "its config");
-    assert.ok(oc.protect.includes(path.join(home, ".local/share/opencode/bin")), "the programs it keeps");
-    assert.deepEqual(oc.private.map((p) => p.dest), [path.join(home, ".cache/opencode")], "the packages it installs are the jail's");
 
     assert.equal(harnessMounts("gemini", home), undefined, "an agent it does not know keeps nothing");
   } finally {
