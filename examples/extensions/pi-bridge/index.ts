@@ -6,7 +6,9 @@
  *
  * pi runs in the folder agent-sh gives it (`call("cwd")`). Another folder is
  * another conversation, so a `cd` starts a new pi there; a change of jail
- * restarts pi in the same folder, its session file carried over.
+ * restarts pi in the same folder, its session file carried over. Another
+ * backend taking over stops pi but not its conversation: back in the same
+ * folder, pi opens the session file it left behind.
  *
  * rpc-extension.js gives pi what agent-sh's modes ask for, from a run file
  * agent-sh writes before every prompt:
@@ -107,6 +109,29 @@ export function piProgram(configured: unknown): string | null {
     } catch { /* keep looking */ }
   }
   return null;
+}
+
+/**
+ * The folders holding pi's sessions, made for this agent-sh process and
+ * removed when it exits. They outlive each pi process on purpose: a switch to
+ * another backend must not throw pi's conversation away, and only agent-sh
+ * knows when that is over.
+ */
+const sessionDirs: string[] = [];
+let removingOnExit = false;
+/** Have `dir` removed when agent-sh exits. The exit handler is added once, for
+ *  all of them: one per folder would pile up over a long session. */
+function removeOnExit(dir: string): void {
+  sessionDirs.push(dir);
+  if (removingOnExit) return;
+  removingOnExit = true;
+  process.once("exit", () => {
+    for (const each of sessionDirs) {
+      try {
+        rmSync(each, { recursive: true, force: true });
+      } catch { /* already gone, or not ours to remove */ }
+    }
+  });
 }
 
 /**
@@ -323,7 +348,15 @@ export default function activate(ctx: ExtensionContext): void {
 
   /** Private folder: pi's sessions and the run file, bound into the jail. */
   let piDir: string | null = null;
-  const sessionDir = (): string => (piDir ??= mkdtempSync(join(tmpdir(), "agent-sh-pi-")));
+  const sessionDir = (): string => {
+    if (!piDir) {
+      piDir = mkdtempSync(join(tmpdir(), "agent-sh-pi-"));
+      // Kept until agent-sh exits: pi stopping (another backend, another
+      // jail) must find its session files still there when it comes back.
+      removeOnExit(piDir);
+    }
+    return piDir;
+  };
   const runFile = (): string => join(sessionDir(), "run.json");
 
   const RPC_EXTENSION = fileURLToPath(new URL("./rpc-extension.js", import.meta.url));
@@ -352,6 +385,10 @@ export default function activate(ctx: ExtensionContext): void {
     jail: JailSpawn | null;
   }
   let running: Running | null = null;
+  /** The session file the running pi writes its conversation to, with the
+   *  folder it runs in. Kept when pi stops, so a pi started again in that same
+   *  folder goes on with the conversation instead of starting a new one. */
+  let session: { dir: string; file: string } | null = null;
   /** A start on its way: a submit arriving meanwhile waits for it. */
   let starting: Promise<void> | null = null;
 
@@ -520,6 +557,21 @@ export default function activate(ctx: ExtensionContext): void {
     } catch { /* keep the last list */ }
   };
 
+  /** Ask the running pi where its conversation is now, and keep that with the
+   *  folder it runs in. pi answers with a session file of its own after a
+   *  reset or a fork, so the kept one is asked again rather than assumed. */
+  const keepSessionFile = async (): Promise<void> => {
+    const pi = running;
+    if (!pi) return;
+    try {
+      const state = await pi.rpc.request<any>({ type: "get_state" }, 10_000);
+      // Restarted meanwhile: that start already kept where it writes.
+      if (running?.rpc !== pi.rpc) return;
+      const file = state?.sessionFile;
+      if (typeof file === "string" && file) session = { dir: pi.dir, file };
+    } catch { /* keep the last one: an older pi may not say */ }
+  };
+
   /** An event from pi: suggest_command is staged here (its own extension
    *  cannot reach agent-sh), what its jail says is noted as the turn ends,
    *  the rest goes on as it came. */
@@ -532,6 +584,9 @@ export default function activate(ctx: ExtensionContext): void {
       const note = running?.jail?.check().note;
       if (note) bus.emit("ui:info", { message: note });
       void refreshForks();
+      // The turn may have moved pi on (a reset or a fork inside it): keep the
+      // session file it writes now, for a pi started again here later.
+      void keepSessionFile();
     }
     handleEvent(event as PiEvent);
   };
@@ -615,6 +670,10 @@ export default function activate(ctx: ExtensionContext): void {
     const state = await client.request<any>({ type: "get_state" }, 30_000);
     rpcModel = state?.model ? { id: state.model.id, provider: state.model.provider } : null;
     rpcThinking = typeof state?.thinkingLevel === "string" ? state.thinkingLevel : "off";
+    // Where this pi writes its conversation: a pi started here later goes on
+    // from that file rather than a new conversation.
+    const sessionFile = state?.sessionFile;
+    if (typeof sessionFile === "string" && sessionFile) session = { dir, file: sessionFile };
     await Promise.all([refreshRpcModels(), refreshForks()]);
     bus.emit("agent:info", { name: "pi", version: piVersion(program), model: rpcModel ? `${rpcModel.provider}/${rpcModel.id}` : undefined });
   };
@@ -622,13 +681,11 @@ export default function activate(ctx: ExtensionContext): void {
   /** The conversation so far, as a session file the next pi can open (null:
    *  nothing said yet, or pi could not say where its session is). */
   const carryOut = async (): Promise<string | null> => {
-    if (!running) return null;
-    try {
-      const state = await running.rpc.request<any>({ type: "get_state" }, 10_000);
-      return typeof state?.sessionFile === "string" && existsSync(state.sessionFile) ? state.sessionFile : null;
-    } catch {
-      return null;
-    }
+    await keepSessionFile();
+    const pi = running;
+    const kept = session;
+    if (!pi || !kept || kept.dir !== pi.dir || !existsSync(kept.file)) return null;
+    return kept.file;
   };
 
   /** pi restarted in `dir` (as `want` says; null: no jail), going on from
@@ -727,6 +784,9 @@ export default function activate(ctx: ExtensionContext): void {
     const onReset = async () => {
       await running?.rpc.request({ type: "new_session" }).catch(() => {});
       forkCache = [];
+      // A fresh conversation is a session file of its own: keep that one, so
+      // a pi started here later does not open the one just left behind.
+      await keepSessionFile();
     };
 
     // Esc on an empty agent prompt: your prompts in pi's session tree, and
@@ -744,6 +804,9 @@ export default function activate(ctx: ExtensionContext): void {
         // pi forks its session just before that prompt (as its own /fork does).
         const result = await running.rpc.request<{ cancelled?: boolean }>({ type: "fork", entryId: id });
         await refreshForks();
+        // A fork writes a session file of its own: keep it, for a pi started
+        // here later.
+        await keepSessionFile();
         if (result?.cancelled) bus.emit("ui:error", { message: "pi: going back was cancelled." });
       } catch (err) {
         bus.emit("ui:error", { message: `pi: could not go back: ${err instanceof Error ? err.message : String(err)}` });
@@ -887,9 +950,20 @@ export default function activate(ctx: ExtensionContext): void {
     start: async () => {
       wireListeners();
       registerCommands();
+      const dir = cwd();
       // pi starts now, in the folder agent-sh gives it, so its models and
       // agent:info are there before the first query.
-      starting = startRpc(cwd(), null, null);
+      //
+      // Coming back to pi in the folder it was left in (another backend was
+      // active meanwhile): its conversation goes on from the session file
+      // kept there. Another folder is another conversation, which agent-sh
+      // announces itself, so a session file kept for one is of no use.
+      const kept = session;
+      const carried = kept && kept.dir === dir && existsSync(kept.file) ? kept.file : null;
+      // Used once: a start carries what was there, and says itself where the
+      // conversation goes on (startRpc keeps that).
+      session = null;
+      starting = startRpc(dir, null, carried);
       await starting.catch((err) => {
         bus.emit("ui:error", { message: `pi: ${err instanceof Error ? err.message : String(err)}` });
       });
@@ -901,11 +975,10 @@ export default function activate(ctx: ExtensionContext): void {
       const old = running;
       running = null;
       starting = null;
-      const dir = piDir;
-      piDir = null;
-      const drop = () => { if (dir) rmSync(dir, { recursive: true, force: true }); };
-      if (old) void old.rpc.stop().then(drop, drop);
-      else drop();
+      // pi stops, but its session folder and the session file kept for this
+      // folder stay: switched away to another backend and back, pi finds its
+      // conversation still there. The folder goes when agent-sh exits.
+      if (old) void old.rpc.stop();
       // modelCache stays: it answers `models` while pi is inactive, and the
       // next start refreshes it (config:get-models checks the session first).
     },

@@ -3,7 +3,8 @@
 // the program the bridge runs as a process of its own. Its arguments are pi's
 // (`--mode rpc --session-dir … [--session …] -e …`).
 //
-//   FAKE_PI_LOG = <file>   append every record it receives; its argv and cwd first
+//   FAKE_PI_LOG = <file>   append every record it receives; its argv, cwd and
+//                          the session file it writes first
 //
 // `pi --version` prints 9.9.9-fake and leaves. A prompt answers
 // "echo: <message>", with what AGENT_SH_PI_RUN said of the run
@@ -24,19 +25,20 @@ if (args.includes("--version")) {
 const log = (record) => {
   if (process.env.FAKE_PI_LOG) fs.appendFileSync(process.env.FAKE_PI_LOG, JSON.stringify(record) + "\n");
 };
-log({ argv: args, cwd: process.cwd() });
 const arg = (name) => {
   const at = args.indexOf(name);
   return at >= 0 ? args[at + 1] : undefined;
 };
+// The session file: the one it was given (carried over), else one of its own.
+const sessionFile = arg("--session") ?? path.join(arg("--session-dir") ?? "/tmp", "fake-session.jsonl");
+// Logged with argv and cwd, so a test can tell which file a process writes to.
+log({ argv: args, cwd: process.cwd(), sessionFile });
 
 const send = (record) => process.stdout.write(JSON.stringify(record) + "\n");
 const respond = (id, command, data) => send({ id, type: "response", command, success: true, ...(data === undefined ? {} : { data }) });
 const MODELS = [{ id: "m1", provider: "p" }, { id: "m2", provider: "p" }];
 let model = MODELS[0];
 let thinking = "low";
-// The session file: the one it was given (carried over), else one of its own.
-const sessionFile = arg("--session") ?? path.join(arg("--session-dir") ?? "/tmp", "fake-session.jsonl");
 const prompts = [];
 /** The run a "slow" prompt left open: a followUp or an abort ends it. */
 let open = null;

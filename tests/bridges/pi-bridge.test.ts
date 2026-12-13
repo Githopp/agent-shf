@@ -29,8 +29,9 @@ interface Loaded {
   spawns: any[];
   /** Every record the fake pi received; its argv and cwd first, per process. */
   received(): any[];
-  /** What each pi process was started with. */
-  starts(): Array<{ argv: string[]; cwd: string }>;
+  /** What each pi process was started with: its argv, its folder, and the
+   *  session file it writes the conversation to. */
+  starts(): Array<{ argv: string[]; cwd: string; sessionFile: string }>;
   setCwd(dir: string): void;
   of(name: string): any[];
 }
@@ -436,6 +437,68 @@ test("a cd to another folder starts a new pi there, with nothing of the old conv
   assert.equal(b.of("agent:response-done").at(-1).response, "echo: there");
   assert.deepEqual(b.of("ui:info").filter((i) => /^\(pi:/.test(i.message)), [], "agent-sh announces the new conversation itself");
   assert.deepEqual(b.of("agent:error"), []);
+});
+
+test("another backend taking over and pi coming back in the same folder: the conversation goes on", async () => {
+  const b = await load();
+  await ask(b, { query: "remember this" });
+  const first = b.starts()[0]!;
+  assert.equal(b.starts().length, 1);
+  // An empty backend to switch to, as `>` on another mode does.
+  b.bus.emit("agent:register-backend", { name: "other", kill: () => {}, start: async () => {} });
+
+  // Switched away: pi stops, as its kill() says.
+  await b.core.activateBackend("other");
+  // `?` on ash, then `>` on pi again: a new pi process, in the same folder.
+  await b.core.activateBackend("pi");
+  const starts = b.starts();
+  assert.equal(starts.length, 2);
+  assert.equal(starts[1]!.cwd, b.dir, "the folder pi was left in");
+  assert.equal(starts[1]!.argv[starts[1]!.argv.indexOf("--session") + 1], first.sessionFile,
+    "the second pi opens the session file the first one wrote");
+
+  await ask(b, { query: "and now this" });
+  assert.equal(b.of("agent:response-done").at(-1).response, "echo: and now this");
+  assert.match(fs.readFileSync(first.sessionFile, "utf8"), /remember this/,
+    "the earlier prompt is in the file the second pi opened");
+  assert.deepEqual(b.of("agent:error"), []);
+});
+
+test("pi coming back in another folder starts a new conversation there", async () => {
+  const b = await load();
+  await ask(b, { query: "here" });
+  b.bus.emit("agent:register-backend", { name: "other", kill: () => {}, start: async () => {} });
+  await b.core.activateBackend("other");
+
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "pi-bridge-back-"));
+  cleanups.push(() => fs.rmSync(elsewhere, { recursive: true, force: true }));
+  b.setCwd(elsewhere);
+
+  await b.core.activateBackend("pi");
+  const starts = b.starts();
+  assert.equal(starts.length, 2, "another process");
+  assert.equal(starts[1]!.cwd, elsewhere, "in the folder the shell is in now");
+  assert.ok(!starts[1]!.argv.includes("--session"), "another folder is another conversation");
+
+  await ask(b, { query: "there" });
+  assert.equal(b.of("agent:response-done").at(-1).response, "echo: there");
+  assert.deepEqual(b.of("agent:error"), []);
+});
+
+test("kill() stops pi but keeps its session folder while agent-sh runs", async () => {
+  const b = await load();
+  await ask(b, { query: "keep me" });
+  const first = b.starts()[0]!;
+  const sessions = first.argv[first.argv.indexOf("--session-dir") + 1]!;
+  assert.ok(first.sessionFile.startsWith(sessions + path.sep), "the file lives in that folder");
+
+  b.bus.emit("agent:register-backend", { name: "other", kill: () => {}, start: async () => {} });
+  await b.core.activateBackend("other");
+  // pi's process stopping deletes nothing: only agent-sh exiting does.
+  await new Promise((r) => setTimeout(r, 100));
+
+  assert.ok(fs.existsSync(sessions), "the session folder is still there");
+  assert.match(fs.readFileSync(first.sessionFile, "utf8"), /keep me/, "and the carried file with it");
 });
 
 test("without a pi program: a clear error at start and on submit, and nothing hangs", async () => {
