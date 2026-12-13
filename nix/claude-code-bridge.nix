@@ -1,51 +1,38 @@
 {
   lib,
-  buildNpmPackage,
-  nodejs_22,
+  stdenvNoCC,
   src,
 }:
 
-# Prebuilt claude-code-bridge extension for agent-sh: sources + npm-resolved
-# node_modules in one store path, loadable read-only from
-# ~/.agent-sh/extensions (same layout as nix/pi-bridge.nix).
-#
-# The Agent SDK ships the Claude Code CLI as eight per-platform optional
-# packages (~220 MB each). They are left out: their entries are stripped
-# from the STANDALONE package-lock.json and npm runs with --omit=optional,
-# so the bridge falls back to `claude` on PATH (or settings
-# "claude-code": { "executable": ... }). nix/update-bridges.sh moves the
-# lock to the newest Agent SDK release, strips those entries, rewrites
-# npmDepsHash below and test-builds the result.
-buildNpmPackage {
+# Prebuilt claude-code-bridge extension for agent-sh (same layout as
+# nix/pi-bridge.nix and nix/acp-bridge.nix): one store path, loadable
+# read-only from ~/.agent-sh/extensions. The bridge has no npm dependencies —
+# it runs the `claude` on PATH (or claude-code.executable in settings), e.g.
+# `pkgs.claude-code` from the system — so this is a plain copy, and a new
+# Claude Code comes with the system's own update.
+stdenvNoCC.mkDerivation {
   pname = "agent-sh-claude-code-bridge";
   version =
     (builtins.fromJSON (builtins.readFile (src + "/examples/extensions/claude-code-bridge/package.json"))).version;
 
   src = src + "/examples/extensions/claude-code-bridge";
 
-  # Computed from the standalone package-lock.json; nix/update-bridges.sh
-  # rewrites it (nix build reports the expected hash on mismatch).
-  npmDepsHash = "sha256-fo77megctDlniii9dF7KbGsni9/qBxX62QIsaP3Q0cs=";
-
-  nodejs = nodejs_22;
-
-  npmFlags = [
-    "--omit=optional"
-    "--ignore-scripts"
-  ];
-
-  # package.json has no build script — just resolve deps.
-  dontNpmBuild = true;
+  dontBuild = true;
 
   installPhase = ''
     runHook preInstall
+    # The tree agent-sh loads: package.json ("type": "module") + index.ts
+    # resolved by tsx at load, suggest-command-mcp.js (the MCP server claude
+    # starts for suggest_command) and restrict-hook.js (the read-only and
+    # terminal-only runs' PreToolUse hook). Read-only store modes are fine —
+    # the loader never writes inside an extension.
     mkdir -p $out
-    cp -r package.json package-lock.json index.ts README.md node_modules $out/
+    cp package.json index.ts suggest-command-mcp.js restrict-hook.js README.md $out/
     runHook postInstall
   '';
 
   meta = with lib; {
-    description = "Claude Code backend for agent-sh (prebuilt extension tree; uses `claude` from PATH)";
+    description = "Claude Code backend for agent-sh (prebuilt extension tree; runs `claude` from PATH)";
     license = licenses.mit;
     platforms = platforms.unix;
   };

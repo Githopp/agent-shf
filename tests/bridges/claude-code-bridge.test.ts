@@ -1,446 +1,486 @@
-import { register } from "node:module";
-import { pathToFileURL } from "node:url";
-import * as path from "node:path";
+/**
+ * claude-code-bridge against a scripted `claude` (tests/fixtures/fake-claude.mjs),
+ * run as a process of its own per query: the flags each mode gives it, what
+ * it is told on stdin, and how its stream-json messages reach agent-sh's bus.
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
 
 import { createCore } from "../../src/core/index.js";
+import { createSettingsService } from "../../src/core/settings.js";
 import type { AppConfig } from "../../src/shell/host-types.js";
 
-register(new URL("../fixtures/claude-sdk-mock-loader.mjs", import.meta.url));
-
-const stubModule = await import(
-  new URL("../fixtures/claude-sdk-stub.mjs", import.meta.url).href
-) as {
-  __reset(): void;
-  __queryCalls(): Array<{ prompt: string; options: Record<string, unknown> }>;
-  __pushMessage(msg: unknown): void;
-  __endQuery(): void;
-  __wasInterrupted(): boolean;
+const BRIDGE_DIR = path.resolve("examples/extensions/claude-code-bridge");
+const BRIDGE_URL = pathToFileURL(path.join(BRIDGE_DIR, "index.ts")).href;
+const SUGGEST_SERVER = path.join(BRIDGE_DIR, "suggest-command-mcp.js");
+const RESTRICT_HOOK = path.join(BRIDGE_DIR, "restrict-hook.js");
+const FAKE = path.resolve("tests/fixtures/fake-claude.mjs");
+const bridge = await import(BRIDGE_URL) as typeof import("../../examples/extensions/claude-code-bridge/index.ts");
+const hook = await import(pathToFileURL(RESTRICT_HOOK).href) as {
+  decide(run: unknown, input: unknown): { hookSpecificOutput: { permissionDecision: string; updatedInput?: Record<string, unknown> } };
 };
 
-const BRIDGE_URL = pathToFileURL(path.resolve("examples/extensions/claude-code-bridge/index.ts")).href;
-
-interface LoadedBridge {
+interface Loaded {
+  dir: string;
   core: ReturnType<typeof createCore>;
   bus: ReturnType<typeof createCore>["bus"];
+  /** Every request to build a jail: none when unjailed. */
+  spawns: any[];
+  /** What each claude process was started with, in order. */
+  starts(): Array<{ argv: string[]; cwd: string }>;
+  /** The last start's argv. */
+  argv(): string[];
+  /** Every record the claude processes received on stdin. */
+  received(): any[];
+  of(name: string): any[];
 }
 
-const microtask = () => new Promise<void>((r) => setImmediate(r));
-async function flush(n = 8): Promise<void> {
-  for (let i = 0; i < n; i++) await microtask();
+const cleanups: Array<() => Promise<void> | void> = [];
+test.afterEach(async () => {
+  while (cleanups.length) await cleanups.pop()!();
+  await new Promise((r) => setTimeout(r, 20));
+});
+
+interface LoadOptions {
+  /** false: no `claude.executable` setting (claude looked up on PATH). */
+  executable?: boolean;
+  /** Define the host's jail handlers, with this note after each jailed run. */
+  jail?: { note: string };
+  context?: string;
+  settings?: Record<string, unknown>;
 }
 
-async function loadBridge(): Promise<LoadedBridge> {
-  stubModule.__reset();
-  const core = createCore({} as AppConfig);
+/**
+ * The bridge, on a core whose `claude-code.executable` is a wrapper script
+ * around the fake (as an installed `claude` is a program of its own).
+ */
+async function load(opts: LoadOptions = {}): Promise<Loaded> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-code-bridge-test-"));
+  const logFile = path.join(dir, "received.jsonl");
+  const executable = path.join(dir, "bin", "claude");
+  fs.mkdirSync(path.dirname(executable), { recursive: true });
+  fs.writeFileSync(executable, [
+    "#!/bin/sh",
+    `export FAKE_CLAUDE_LOG='${logFile}'`,
+    `exec '${process.execPath}' '${FAKE}' "$@"`,
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const work = path.join(dir, "work");
+  fs.mkdirSync(work);
+  const claudeSettings = { ...(opts.executable === false ? {} : { executable }), ...(opts.settings ?? {}) };
+  const core = createCore({
+    settingsService: createSettingsService({ "claude-code": claudeSettings }),
+  } as unknown as AppConfig);
+  const events: Array<{ name: string; payload: any }> = [];
+  core.bus.onAny((name, payload) => events.push({ name, payload }));
   const ctx = core.extensionContext({ quit: () => {} });
+  ctx.define("cwd", () => work);
+  if (opts.context) ctx.define("query-context:build", () => opts.context!);
+  const spawns: any[] = [];
+  if (opts.jail) {
+    const note = opts.jail.note;
+    // The host's handlers (src/agent/index.ts), as agent-sh defines them.
+    ctx.define("sandbox:jail-status", () => ({ available: true, web: "pasta" }));
+    ctx.define("sandbox:jail-instructions", (req: { jail: { web?: boolean } }) =>
+      ({ text: "# Jailed mode\n(the jail)", web: req.jail.web !== false }));
+    ctx.define("sandbox:jail-spawn", (req: any) => {
+      spawns.push(req);
+      // Not a jail: the fake claude, with claude's own arguments (after the program).
+      return {
+        file: process.execPath,
+        args: [FAKE, ...req.argv.slice(1)],
+        env: { ...process.env, FAKE_CLAUDE_LOG: logFile },
+        done: () => ({ moved: [], denied: [], note }),
+      };
+    });
+  }
   const mod = await import(`${BRIDGE_URL}?t=${Date.now()}`);
-  const activate = (mod.default ?? mod.activate) as (c: typeof ctx) => void;
-  activate(ctx);
+  (mod.default as typeof bridge.default)(ctx);
   await core.activateBackend("claude-code");
-  return { core, bus: core.bus };
+  core.bus.emit("agent:register-backend", { name: "none", kill: () => {} });
+  cleanups.push(async () => {
+    await core.handlers.call("backend:activate", "none", { persist: false });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const records = () => fs.existsSync(logFile)
+    ? fs.readFileSync(logFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
+    : [];
+  const starts = () => records().filter((r) => Array.isArray(r.argv));
+  return {
+    dir: work, core, bus: core.bus, spawns,
+    starts,
+    argv: () => starts().at(-1)!.argv,
+    received: () => records().filter((r) => !Array.isArray(r.argv)),
+    of: (name) => events.filter((e) => e.name === name).map((e) => e.payload),
+  };
 }
 
-function collect<T>(bus: LoadedBridge["bus"], event: string): T[] {
-  const buf: T[] = [];
-  bus.on(event as any, (e: T) => buf.push(e));
-  return buf;
+async function waitFor(check: () => boolean, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await new Promise((r) => setTimeout(r, 10));
+  }
 }
+
+/** Submit one query and wait until the bridge says the turn is over. */
+async function ask(b: Loaded, event: Record<string, unknown>): Promise<void> {
+  const before = b.of("agent:processing-done").length;
+  b.bus.emit("agent:submit", event as never);
+  await waitFor(() => b.of("agent:processing-done").length > before);
+}
+
+/** A flag's value in `argv` (`--name=value`), or undefined. */
+function flag(argv: string[], name: string): string | undefined {
+  const hit = argv.find((a) => a.startsWith(`${name}=`));
+  return hit === undefined ? undefined : hit.slice(name.length + 1);
+}
+
+const responseText = (b: Loaded) =>
+  b.of("agent:response-chunk").flatMap((c) => c.blocks.map((x: { text: string }) => x.text)).join("");
 
 test("claude-code-bridge registers backend 'claude-code' after activate", async () => {
-  const { bus } = await loadBridge();
-  const { names, active } = bus.emitPipe("config:get-backends", { names: [] as string[], active: null });
+  const b = await load();
+  const { names, active } = b.bus.emitPipe("config:get-backends", { names: [] as string[], active: null });
   assert.ok(names.includes("claude-code"), `expected backend "claude-code" in ${names.join(", ")}`);
   assert.equal(active, "claude-code");
+  assert.deepEqual(b.of("agent:info").at(-1), { name: "claude-code", version: "1.0", provider: "claude-code" });
 });
 
-test("claude-code-bridge emits agent:info after boot", async () => {
-  const infos: Array<{ name: string; version?: string }> = [];
-  const core = createCore({} as AppConfig);
-  core.bus.on("agent:info", (info) => { infos.push(info); });
-  const ctx = core.extensionContext({ quit: () => {} });
-  stubModule.__reset();
-  const mod = await import(`${BRIDGE_URL}?t=${Date.now()}`);
-  (mod.default ?? mod.activate)(ctx);
-  await core.activateBackend("claude-code");
+test("a query runs the installed claude in the agent's folder: the prompt on stdin, the standard flags, suggest_command from its MCP server", async () => {
+  const b = await load();
+  await ask(b, { query: "do the thing" });
 
-  assert.equal(infos.length, 1);
-  assert.equal(infos[0]!.name, "claude-code");
-  assert.equal(infos[0]!.version, "1.0");
+  const [start] = b.starts();
+  assert.equal(start!.cwd, fs.realpathSync(b.dir));
+  const argv = start!.argv;
+  for (const f of ["-p", "--output-format=stream-json", "--verbose", "--input-format=stream-json", "--include-partial-messages"]) {
+    assert.ok(argv.includes(f), `${f} in ${argv.join(" ")}`);
+  }
+  assert.equal(flag(argv, "--allowedTools"), "Read,Edit,Write,Bash,Glob,Grep,mcp__agent-sh__suggest_command");
+  assert.equal(flag(argv, "--permission-mode"), "acceptEdits");
+  assert.equal(flag(argv, "--setting-sources"), undefined, "your settings load as Claude Code loads them");
+  assert.equal(flag(argv, "--resume"), undefined, "the first query starts a session");
+  const mcp = JSON.parse(argv[argv.indexOf("--mcp-config") + 1]!);
+  assert.deepEqual(mcp, { mcpServers: { "agent-sh": { type: "stdio", command: process.execPath, args: [SUGGEST_SERVER] } } });
+  assert.match(flag(argv, "--append-system-prompt")!, /You are running inside agent-sh/);
+
+  assert.deepEqual(b.received(), [{
+    type: "user", message: { role: "user", content: "do the thing" }, parent_tool_use_id: null, session_id: "",
+  }]);
+  assert.equal(responseText(b), "echo: do the thing");
+  assert.deepEqual(b.of("agent:response-done"), [{ response: "echo: do the thing" }]);
+  assert.deepEqual(b.of("agent:error"), []);
 });
 
-test("agent:submit calls query() with the user prompt and standard options", async () => {
-  const { bus } = await loadBridge();
-  bus.emit("agent:submit", { query: "do the thing" });
-  await flush();
-
-  const calls = stubModule.__queryCalls();
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0]!.prompt, "do the thing");
-  const opts = calls[0]!.options as { allowedTools: string[]; permissionMode: string; includePartialMessages: boolean };
-  assert.deepEqual(opts.allowedTools, ["Read", "Edit", "Write", "Bash", "Glob", "Grep", "mcp__agent-sh__suggest_command"]);
-  assert.equal(opts.permissionMode, "acceptEdits");
-  assert.equal(opts.includePartialMessages, true);
+test("per-query context goes before the prompt", async () => {
+  const b = await load({ context: "<shell_events>ls</shell_events>" });
+  await ask(b, { query: "what did I run" });
+  assert.equal(b.received()[0]!.message.content, "<shell_events>ls</shell_events>\n\nwhat did I run");
 });
 
-test("text_delta stream events flow to agent:response-chunk", async () => {
-  const { bus } = await loadBridge();
-  const chunks = collect<{ blocks: Array<{ type: string; text: string }> }>(bus, "agent:response-chunk");
-
-  bus.emit("agent:submit", { query: "hello" });
-  await flush();
-
-  stubModule.__pushMessage({
-    type: "stream_event",
-    event: {
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "text_delta", text: "hello" },
-    },
-  });
-  stubModule.__pushMessage({
-    type: "stream_event",
-    event: {
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "text_delta", text: " world" },
-    },
-  });
-  stubModule.__endQuery();
-  await flush();
-
-  const text = chunks.flatMap((c) => c.blocks.map((b) => b.text)).join("");
-  assert.equal(text, "hello world");
+test("thinking streams to agent:thinking-chunk", async () => {
+  const b = await load();
+  await ask(b, { query: "think" });
+  assert.deepEqual(b.of("agent:thinking-chunk").map((t) => t.text), ["considering"]);
+  assert.equal(responseText(b), "thought");
 });
 
-test("thinking_delta stream events flow to agent:thinking-chunk", async () => {
-  const { bus } = await loadBridge();
-  const thinks = collect<{ text: string }>(bus, "agent:thinking-chunk");
-
-  bus.emit("agent:submit", { query: "ponder" });
-  await flush();
-
-  stubModule.__pushMessage({
-    type: "stream_event",
-    event: {
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "thinking_delta", thinking: "considering" },
-    },
-  });
-  stubModule.__endQuery();
-  await flush();
-
-  assert.deepEqual(thinks.map((t) => t.text), ["considering"]);
+test("a tool call shows as started, then completed with its output", async () => {
+  const b = await load();
+  await ask(b, { query: "tool" });
+  const [started] = b.of("agent:tool-started");
+  assert.equal(started.title, "Bash");
+  assert.equal(started.toolCallId, "tool-1");
+  assert.equal(started.kind, "execute");
+  assert.equal(started.displayDetail, "$ ls");
+  const [completed] = b.of("agent:tool-completed");
+  assert.equal(completed.toolCallId, "tool-1");
+  assert.equal(completed.exitCode, 0);
+  assert.equal(completed.rawOutput, "file1.txt\nfile2.txt\n");
 });
 
-test("tool_use streamed via content_block_* events flows to agent:tool-started", async () => {
-  const { bus } = await loadBridge();
-  const started = collect<{ title: string; toolCallId: string; kind: string }>(bus, "agent:tool-started");
-
-  bus.emit("agent:submit", { query: "list files" });
-  await flush();
-
-  stubModule.__pushMessage({
-    type: "stream_event",
-    event: {
-      type: "content_block_start",
-      index: 0,
-      content_block: { type: "tool_use", id: "tool-1", name: "Bash" },
-    },
-  });
-  stubModule.__pushMessage({
-    type: "stream_event",
-    event: {
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "input_json_delta", partial_json: "{\"command\":\"ls\"}" },
-    },
-  });
-  stubModule.__pushMessage({
-    type: "stream_event",
-    event: { type: "content_block_stop", index: 0 },
-  });
-  stubModule.__endQuery();
-  await flush();
-
-  assert.equal(started.length, 1);
-  assert.equal(started[0]!.title, "Bash");
-  assert.equal(started[0]!.toolCallId, "tool-1");
-  assert.equal(started[0]!.kind, "execute");
+test("suggest_command stages its command at the shell prompt, on one line", async () => {
+  const b = await load();
+  await ask(b, { query: "suggest" });
+  assert.deepEqual(b.of("shell:queue-command"), [{ command: "ls -la | wc -l" }]);
 });
 
-test("tool_result user message flows to agent:tool-completed", async () => {
-  const { bus } = await loadBridge();
-  const completed = collect<{ toolCallId: string; exitCode: number }>(bus, "agent:tool-completed");
-
-  bus.emit("agent:submit", { query: "run ls" });
-  await flush();
-
-  stubModule.__pushMessage({
-    type: "stream_event",
-    event: {
-      type: "content_block_start",
-      index: 0,
-      content_block: { type: "tool_use", id: "tool-1", name: "Bash" },
-    },
-  });
-  stubModule.__pushMessage({
-    type: "stream_event",
-    event: {
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "input_json_delta", partial_json: "{\"command\":\"ls\"}" },
-    },
-  });
-  stubModule.__pushMessage({
-    type: "stream_event",
-    event: { type: "content_block_stop", index: 0 },
-  });
-  stubModule.__pushMessage({
-    type: "user",
-    message: {
-      content: [
-        {
-          type: "tool_result",
-          tool_use_id: "tool-1",
-          is_error: false,
-          content: "file1.txt\nfile2.txt\n",
-        },
-      ],
-    },
-  });
-  stubModule.__endQuery();
-  await flush();
-
-  assert.equal(completed.length, 1);
-  assert.equal(completed[0]!.toolCallId, "tool-1");
-  assert.equal(completed[0]!.exitCode, 0);
+test("a Write shows its diff, from the host's diff:compute", async () => {
+  const b = await load();
+  fs.writeFileSync(path.join(b.dir, "notes.txt"), "old\n");
+  await ask(b, { query: "edit" });
+  const [completed] = b.of("agent:tool-completed");
+  assert.equal(completed.resultDisplay.summary, "+2 -1");
+  assert.equal(completed.resultDisplay.body.kind, "diff");
+  assert.equal(completed.resultDisplay.body.filePath, path.join(b.dir, "notes.txt"));
 });
 
-test("agent:cancel-request calls .interrupt() on the active query", async () => {
-  const { bus } = await loadBridge();
-  bus.emit("agent:submit", { query: "long task" });
-  await flush();
-  assert.equal(stubModule.__wasInterrupted(), false);
-
-  bus.emit("agent:cancel-request" as any, {});
-  await flush();
-
-  assert.equal(stubModule.__wasInterrupted(), true);
+test("cancel sends claude an interrupt: the turn ends quietly with what was said", async () => {
+  const b = await load();
+  b.bus.emit("agent:submit", { query: "slow" } as never);
+  await waitFor(() => responseText(b) === "partial");
+  b.bus.emit("agent:cancel-request" as any, {});
+  await waitFor(() => b.of("agent:processing-done").length === 1);
+  assert.equal(b.received().filter((r) => r.type === "control_request" && r.request?.subtype === "interrupt").length, 1);
+  assert.deepEqual(b.of("agent:error"), [], "an interrupted turn is no error (claude leaves with exit code 1)");
+  assert.deepEqual(b.of("agent:response-done"), [{ response: "partial" }]);
 });
 
-test("iterator end fires agent:response-done with accumulated text", async () => {
-  const { bus } = await loadBridge();
-  const dones = collect<{ response: string }>(bus, "agent:response-done");
-  const procDones = collect<unknown>(bus, "agent:processing-done");
+test("claude leaving without an answer is an error with what it said on stderr", async () => {
+  const b = await load();
+  await ask(b, { query: "fail" });
+  assert.equal(b.of("agent:error").length, 1);
+  assert.match(b.of("agent:error")[0].message, /claude-code stopped \(exit code 2\):\nboom: not logged in/);
+});
 
-  bus.emit("agent:submit", { query: "say hi" });
-  await flush();
+test("an error result with no text is said as an error", async () => {
+  const b = await load();
+  await ask(b, { query: "apierror" });
+  assert.deepEqual(b.of("agent:error").map((e) => e.message), ["claude-code: Invalid API key · Please run /login"]);
+});
 
-  stubModule.__pushMessage({
-    type: "stream_event",
-    event: {
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "text_delta", text: "hi there" },
-    },
-  });
-  stubModule.__endQuery();
-  await flush();
+test("a control request from claude is refused, not left waiting", async () => {
+  const b = await load();
+  await ask(b, { query: "ask" });
+  const answer = b.received().find((r) => r.type === "control_response");
+  assert.equal(answer?.response.subtype, "error");
+  assert.equal(answer?.response.request_id, "ask-1");
+  assert.equal(responseText(b), "echo: ask");
+});
 
-  assert.equal(dones.length, 1);
-  assert.equal(dones[0]!.response, "hi there");
-  assert.equal(procDones.length, 1);
+test("without a claude on PATH or in settings, a query says so", async () => {
+  const b = await load({ executable: false });
+  const saved = process.env.PATH;
+  process.env.PATH = path.join(b.dir, "nothing-here");
+  try {
+    await ask(b, { query: "hello" });
+  } finally {
+    process.env.PATH = saved;
+  }
+  assert.match(b.of("agent:error")[0].message, /no `claude` program found on PATH/);
+  assert.deepEqual(b.starts(), []);
+});
+
+test("claudeProgram: the setting, else claude on PATH, else none", () => {
+  assert.equal(bridge.claudeProgram("/opt/claude"), "/opt/claude");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-path-"));
+  const saved = process.env.PATH;
+  try {
+    process.env.PATH = dir;
+    assert.equal(bridge.claudeProgram(undefined), null);
+    fs.writeFileSync(path.join(dir, "claude"), "#!/bin/sh\n", { mode: 0o755 });
+    assert.equal(bridge.claudeProgram(""), path.join(dir, "claude"));
+  } finally {
+    process.env.PATH = saved;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // ── Agent-mode restrictions ─────────────────────────────────────────
 
-type HookResult = { hookSpecificOutput?: { permissionDecision?: string; updatedInput?: Record<string, unknown> } };
-type RestrictedOptions = {
-  tools: string[];
-  allowedTools: string[];
-  permissionMode: string;
-  settingSources: string[];
-  strictMcpConfig: boolean;
-  systemPrompt: string | { append: string };
-  hooks: { PreToolUse: Array<{ hooks: Array<(input: unknown) => Promise<HookResult>> }> };
-};
-
-async function submitAndGetOptions(bus: LoadedBridge["bus"], payload: Record<string, unknown>): Promise<RestrictedOptions> {
-  bus.emit("agent:submit", payload as never);
-  await flush();
-  const calls = stubModule.__queryCalls();
-  stubModule.__endQuery();
-  await flush();
-  return calls.at(-1)!.options as unknown as RestrictedOptions;
-}
-
 test("claude-code declares the restrictions it enforces", async () => {
-  const { core } = await loadBridge();
-  const active = core.handlers.call("backend:active") as { name: string; capabilities: Record<string, boolean> };
+  const b = await load();
+  const active = b.core.handlers.call("backend:active") as { name: string; capabilities: Record<string, boolean> };
   assert.deepEqual(active, {
     name: "claude-code",
     capabilities: { readOnly: true, terminalOnly: true, systemPrompt: true, jail: false },
   }, "no jail on a host that cannot build one");
-  core.handlers.define("sandbox:jail-status", () => ({ available: true, web: "pasta" }));
-  assert.equal((core.handlers.call("backend:capabilities", "claude-code") as { jail: boolean }).jail, true);
+  b.core.handlers.define("sandbox:jail-status", () => ({ available: true, web: "pasta" }));
+  assert.equal((b.core.handlers.call("backend:capabilities", "claude-code") as { jail: boolean }).jail, true);
 });
 
-test("j: Claude Code's process starts in the host's jail, asks nothing there, and says what the jail did after the answer", async () => {
-  const { core, bus } = await loadBridge();
-  const spawns: Array<Record<string, unknown>> = [];
-  core.handlers.define("sandbox:jail-instructions", (req: { jail: { web?: boolean } }) =>
-    ({ text: "# Jailed mode\n(the jail)", web: req.jail.web !== false }));
-  core.handlers.define("sandbox:jail-spawn", (req: Record<string, unknown>) => {
-    spawns.push(req);
-    return {
-      file: "/bin/sh", args: ["-c", "cat >/dev/null"], env: { PATH: process.env.PATH ?? "" },
-      done: () => ({ moved: [".mcp.json"], denied: [], note: "[jail: .mcp.json moved]" }),
-    };
-  });
-  const infos = collect<{ message: string }>(bus, "ui:info");
+test("j: claude starts in the host's jail, asks nothing there, and the jail's note comes after the answer", async () => {
+  const b = await load({ jail: { note: "[jail: .mcp.json moved]" } });
   const order: string[] = [];
-  bus.on("ui:info", () => order.push("info"));
-  bus.on("agent:processing-done", () => order.push("done"));
+  b.bus.on("ui:info", () => order.push("info"));
+  b.bus.on("agent:processing-done", () => order.push("done"));
 
-  bus.emit("agent:submit", { query: "build it", jail: { web: false } } as never);
-  await flush();
-  const opts = stubModule.__queryCalls().at(-1)!.options as Record<string, any>;
-  assert.equal(opts.permissionMode, "bypassPermissions");
-  assert.equal(opts.allowDangerouslySkipPermissions, true);
-  assert.deepEqual(opts.disallowedTools, ["WebSearch", "WebFetch"], "web off: no web tools (WebSearch runs on Anthropic's side)");
-  assert.match(opts.systemPrompt.append, /# Jailed mode\n\(the jail\)/);
+  await ask(b, { query: "build it", jail: { web: false } });
+  assert.equal(b.spawns.length, 1);
+  const req = b.spawns[0];
+  assert.equal(req.argv[0], path.join(path.dirname(b.dir), "bin", "claude"), "the installed claude, by its full path");
+  assert.deepEqual(req.argv.slice(1), b.argv(), "claude's own flags, as unjailed");
+  assert.equal(req.cwd, b.dir);
+  assert.equal(req.harness, "claude-code");
+  assert.deepEqual(req.jail, { web: false });
+  assert.ok(req.support.includes(BRIDGE_DIR), "its MCP server is readable in the jail");
+  assert.ok(req.support.includes(path.dirname(process.execPath)), "and the Node that runs it");
 
-  const child = opts.spawnClaudeCodeProcess({
-    command: "/x/claude", args: ["--output-format", "stream-json"], cwd: "/", env: { CLAUDE_X: "1" }, signal: new AbortController().signal,
-  });
-  assert.deepEqual(spawns, [{
-    argv: ["/x/claude", "--output-format", "stream-json"], cwd: "/", env: { CLAUDE_X: "1" }, harness: "claude-code", jail: { web: false },
-  }]);
-  child.stdin.end();
-  await new Promise((r) => child.on("exit", r));
-  stubModule.__endQuery();
-  await flush(20);
-  assert.deepEqual(infos.map((i) => i.message), ["[jail: .mcp.json moved]"]);
+  const argv = b.argv();
+  assert.equal(flag(argv, "--permission-mode"), "bypassPermissions");
+  assert.ok(argv.includes("--allow-dangerously-skip-permissions"));
+  assert.equal(flag(argv, "--disallowedTools"), "WebSearch,WebFetch", "web off: no web tools (WebSearch runs on Anthropic's side)");
+  assert.match(flag(argv, "--append-system-prompt")!, /# Jailed mode\n\(the jail\)/);
+  assert.deepEqual(b.of("ui:info").map((i) => i.message), ["[jail: .mcp.json moved]"]);
   assert.deepEqual(order, ["info", "done"], "the note comes after the answer, before the prompt returns");
 
-  const webOn = await submitAndGetOptions(bus, { query: "q", jail: { web: true } });
-  assert.equal((webOn as any).disallowedTools, undefined);
-  const plain = await submitAndGetOptions(bus, { query: "q" });
-  assert.equal(plain.permissionMode, "acceptEdits", "outside the jail: as before");
-  assert.equal((plain as any).spawnClaudeCodeProcess, undefined);
+  await ask(b, { query: "q", jail: { web: true } });
+  assert.equal(flag(b.argv(), "--disallowedTools"), undefined);
+  await ask(b, { query: "q" });
+  assert.equal(flag(b.argv(), "--permission-mode"), "acceptEdits", "outside the jail: as before");
+  assert.equal(b.spawns.length, 2, "no jail asked for the last one");
 });
 
-test("a read-only run keeps only read tools and runs Bash through the host's sandbox argv", async () => {
-  const { core, bus } = await loadBridge();
-  core.handlers.define("sandbox:read-only-argv", (cmd: string) => ["bwrap", "--ro-bind", "/", "/", "--", "bash", "-c", cmd]);
-  const opts = await submitAndGetOptions(bus, { query: "inspect", readOnly: true });
+/** The restricted run's hook: its command and the run it was given. */
+function restrictHook(argv: string[]): { command: string; run: any } {
+  const settings = JSON.parse(flag(argv, "--settings")!);
+  const command = settings.hooks.PreToolUse[0].hooks[0].command as string;
+  assert.equal(settings.hooks.PreToolUse[0].matcher, "*");
+  const b64 = command.split(" ").at(-1)!;
+  return { command, run: JSON.parse(Buffer.from(b64, "base64").toString("utf8")) };
+}
 
-  assert.deepEqual(opts.tools, ["Read", "Glob", "Grep", "Bash"]);
-  assert.equal(opts.permissionMode, "dontAsk");
-  assert.deepEqual(opts.settingSources, []);
-  assert.equal(opts.strictMcpConfig, true);
+test("a read-only run keeps only read tools and its hook runs Bash through the host's sandbox argv", async () => {
+  const b = await load();
+  b.core.handlers.define("sandbox:read-only-argv", (cmd: string) => ["bwrap", "--ro-bind", "/", "/", "--", "bash", "-c", cmd]);
+  await ask(b, { query: "inspect", readOnly: true });
 
-  const guard = opts.hooks.PreToolUse[0]!.hooks[0]!;
-  const bash = await guard({ tool_name: "Bash", tool_input: { command: "touch x; echo 'hi'" } });
-  assert.equal(bash.hookSpecificOutput?.permissionDecision, "allow");
-  assert.equal(bash.hookSpecificOutput?.updatedInput?.command, `bwrap --ro-bind / / -- bash -c 'touch x; echo '\\''hi'\\'''`);
+  const argv = b.argv();
+  assert.equal(flag(argv, "--tools"), "Read,Glob,Grep,Bash");
+  assert.equal(flag(argv, "--allowedTools"), "Read,Glob,Grep,Bash,mcp__agent-sh__suggest_command");
+  assert.equal(flag(argv, "--permission-mode"), "dontAsk");
+  assert.equal(flag(argv, "--setting-sources"), "", "no user or project settings");
+  assert.ok(argv.includes("--strict-mcp-config"));
+  assert.match(flag(argv, "--append-system-prompt")!, /Read-only mode/);
 
-  for (const name of ["Write", "Edit", "NotebookEdit", "WebFetch", "Task", "mcp__other__tool"]) {
-    const out = await guard({ tool_name: name, tool_input: {} });
-    assert.equal(out.hookSpecificOutput?.permissionDecision, "deny", `${name} must be denied`);
+  const { command, run } = restrictHook(argv);
+  assert.deepEqual(run, {
+    mode: "read-only",
+    allowed: ["Read", "Glob", "Grep", "Bash", "mcp__agent-sh__suggest_command"],
+    sandbox: { before: ["bwrap", "--ro-bind", "/", "/", "--", "bash", "-c"], after: [] },
+  });
+  // The hook as claude runs it: the command line through a shell, the tool call on stdin.
+  const asClaudeRunsIt = (input: unknown) =>
+    JSON.parse(execFileSync("sh", ["-c", command], { input: JSON.stringify(input), encoding: "utf8" }));
+  const bash = asClaudeRunsIt({ tool_name: "Bash", tool_input: { command: "touch x; echo 'hi'", description: "d" } });
+  assert.equal(bash.hookSpecificOutput.permissionDecision, "allow");
+  assert.deepEqual(bash.hookSpecificOutput.updatedInput, {
+    command: `bwrap --ro-bind / / -- bash -c 'touch x; echo '\\''hi'\\'''`, description: "d",
+  });
+  assert.equal(asClaudeRunsIt({ tool_name: "Write", tool_input: {} }).hookSpecificOutput.permissionDecision, "deny");
+
+  for (const name of ["Write", "Edit", "NotebookEdit", "WebFetch", "Task", "mcp__other__tool", ""]) {
+    assert.equal(hook.decide(run, { tool_name: name, tool_input: {} }).hookSpecificOutput.permissionDecision, "deny", `${name} must be denied`);
   }
-  const read = await guard({ tool_name: "Read", tool_input: { file_path: "/etc/hosts" } });
-  assert.equal(read.hookSpecificOutput?.permissionDecision, "allow");
+  assert.equal(hook.decide(run, { tool_name: "Read", tool_input: { file_path: "/etc/hosts" } }).hookSpecificOutput.permissionDecision, "allow");
+  assert.equal(hook.decide(null, { tool_name: "Read" }).hookSpecificOutput.permissionDecision, "deny", "no run: nothing allowed");
 });
 
 test("without a sandbox a read-only run has no Bash at all", async () => {
-  const { core, bus } = await loadBridge();
-  core.handlers.define("sandbox:read-only-argv", () => null);
-  const opts = await submitAndGetOptions(bus, { query: "inspect", readOnly: true });
-  assert.deepEqual(opts.tools, ["Read", "Glob", "Grep"]);
-  const out = await opts.hooks.PreToolUse[0]!.hooks[0]!({ tool_name: "Bash", tool_input: { command: "ls" } });
-  assert.equal(out.hookSpecificOutput?.permissionDecision, "deny");
+  const b = await load();
+  b.core.handlers.define("sandbox:read-only-argv", () => null);
+  await ask(b, { query: "inspect", readOnly: true });
+  assert.equal(flag(b.argv(), "--tools"), "Read,Glob,Grep");
+  const { run } = restrictHook(b.argv());
+  assert.equal(run.sandbox, null);
+  assert.equal(hook.decide(run, { tool_name: "Bash", tool_input: { command: "ls" } }).hookSpecificOutput.permissionDecision, "deny");
+  assert.match(flag(b.argv(), "--append-system-prompt")!, /Bash is unavailable/);
 });
 
 test("a terminal-only run has no built-in tools, only suggest_command", async () => {
-  const { bus } = await loadBridge();
-  const opts = await submitAndGetOptions(bus, { query: "why did that fail", terminalOnly: true });
-  assert.deepEqual(opts.tools, []);
-  assert.deepEqual(opts.allowedTools, ["mcp__agent-sh__suggest_command"]);
-  assert.match((opts.systemPrompt as { append: string }).append, /Terminal-only mode/);
+  const b = await load();
+  await ask(b, { query: "why did that fail", terminalOnly: true });
+  const argv = b.argv();
+  assert.equal(flag(argv, "--tools"), "");
+  assert.equal(flag(argv, "--allowedTools"), "mcp__agent-sh__suggest_command");
+  assert.match(flag(argv, "--append-system-prompt")!, /Terminal-only mode/);
+  assert.equal(restrictHook(argv).run.mode, "terminal-only");
 });
 
 test("mode system prompts append to, or replace, Claude Code's", async () => {
-  const { bus } = await loadBridge();
-  const appended = await submitAndGetOptions(bus, { query: "q", systemPrompt: { text: "Explain every flag.", mode: "append" } });
-  assert.match((appended.systemPrompt as { append: string }).append, /Explain every flag\./);
-  const replaced = await submitAndGetOptions(bus, { query: "q", systemPrompt: { text: "Only this.", mode: "replace" } });
-  assert.equal(replaced.systemPrompt, "Only this.");
+  const b = await load();
+  await ask(b, { query: "q", systemPrompt: { text: "Explain every flag.", mode: "append" } });
+  assert.match(flag(b.argv(), "--append-system-prompt")!, /Explain every flag\./);
+  assert.equal(flag(b.argv(), "--system-prompt"), undefined);
+  await ask(b, { query: "q", systemPrompt: { text: "Only this.", mode: "replace" } });
+  assert.equal(flag(b.argv(), "--system-prompt"), "Only this.");
+  assert.equal(flag(b.argv(), "--append-system-prompt"), undefined);
 });
 
 test("config:switch-model sets the model for the next query and announces it", async () => {
-  const { bus } = await loadBridge();
-  const infos = collect<{ name: string; model?: string }>(bus, "agent:info");
-  bus.emit("config:switch-model", { id: "opus", provider: "", persist: false });
-  assert.deepEqual(infos.at(-1), { name: "claude-code", version: "1.0", provider: "claude-code", model: "opus" });
-  const opts = await submitAndGetOptions(bus, { query: "q" }) as unknown as { model?: string };
-  assert.equal(opts.model, "opus");
+  const b = await load();
+  b.bus.emit("config:switch-model", { id: "opus", provider: "", persist: false });
+  assert.deepEqual(b.of("agent:info").at(-1), { name: "claude-code", version: "1.0", provider: "claude-code", model: "opus" });
+  await ask(b, { query: "q" });
+  assert.equal(flag(b.argv(), "--model"), "opus");
 
-  const errors = collect<{ message: string }>(bus, "ui:error");
-  bus.emit("config:switch-model", { id: "qwen", provider: "strata" });
-  assert.match(errors[0]!.message, /cannot use strata models/);
+  b.bus.emit("config:switch-model", { id: "qwen", provider: "strata" });
+  assert.match(b.of("ui:error")[0].message, /cannot use strata models/);
+});
+
+test("the model setting is used from the first query", async () => {
+  const b = await load({ settings: { model: "haiku" } });
+  await ask(b, { query: "q" });
+  assert.equal(flag(b.argv(), "--model"), "haiku");
 });
 
 test("backend:models lists claude-code's models before it was ever activated", async () => {
   const core = createCore({} as AppConfig);
   const ctx = core.extensionContext({ quit: () => {} });
-  stubModule.__reset();
   const mod = await import(`${BRIDGE_URL}?t=${Date.now()}`);
-  (mod.default ?? mod.activate)(ctx);
+  (mod.default as typeof bridge.default)(ctx);
   const listed = core.handlers.call("backend:models", "claude-code") as Array<{ id: string; provider: string }>;
-  assert.ok(listed.length > 0);
+  assert.deepEqual(listed.map((m) => m.id), ["opus", "sonnet", "haiku"]);
   assert.ok(listed.every((m) => m.provider === "claude-code"));
   assert.deepEqual(core.handlers.call("backend:models", "nope"), []);
 });
 
-test("going back to a prompt resumes a fork of the session just before it; the first prompt starts afresh", async () => {
-  const { bus } = await loadBridge();
-  const turn = async (query: string, uuid: string) => {
-    bus.emit("agent:submit", { query });
-    await flush();
-    stubModule.__pushMessage({ type: "assistant", uuid, session_id: "s1", message: { content: [{ type: "text", text: "ok" }] } });
-    stubModule.__pushMessage({ type: "result", session_id: "s1" });
-    stubModule.__endQuery();
-    await flush();
-  };
-  await turn("first", "u1");
-  await turn("second", "u2");
-  await turn("third", "u3");
+test("the next query resumes the session; going back to a prompt resumes a fork just before it; the first prompt starts afresh", async () => {
+  const b = await load();
+  await ask(b, { query: "first" });
+  await ask(b, { query: "second" });
+  assert.equal(flag(b.argv(), "--resume"), "sess-new", "the conversation goes on");
+  await ask(b, { query: "third" });
 
-  const prompts = () => bus.emitPipe("agent:get-prompts", { prompts: [] }).prompts;
+  const prompts = () => b.bus.emitPipe("agent:get-prompts", { prompts: [] }).prompts;
   assert.deepEqual(prompts().map((p) => p.text), ["first", "second", "third"]);
 
-  bus.emit("agent:rewind", { id: prompts()[2]!.id });
+  b.bus.emit("agent:rewind", { id: prompts()[2]!.id });
   assert.deepEqual(prompts().map((p) => p.text), ["first", "second"]);
-  bus.emit("agent:submit", { query: "third, again" });
-  await flush();
-  const options = stubModule.__queryCalls().at(-1)!.options;
-  assert.equal(options.resume, "s1");
-  assert.equal(options.resumeSessionAt, "u2", "the last entry of the turn kept");
-  assert.equal(options.forkSession, true, "the old transcript stays as it was");
-  stubModule.__endQuery();
-  await flush();
+  await ask(b, { query: "third, again" });
+  assert.equal(flag(b.argv(), "--resume"), "sess-new");
+  assert.equal(flag(b.argv(), "--resume-session-at"), "u-second", "the last entry of the turn kept");
+  assert.ok(b.argv().includes("--fork-session"), "the old transcript stays as it was");
+  await ask(b, { query: "fourth" });
+  assert.equal(flag(b.argv(), "--resume"), "sess-new-fork", "the fork goes on");
+  assert.equal(flag(b.argv(), "--resume-session-at"), undefined);
 
-  bus.emit("agent:rewind", { id: prompts()[0]!.id });
+  b.bus.emit("agent:rewind", { id: prompts()[0]!.id });
   assert.deepEqual(prompts(), []);
-  bus.emit("agent:submit", { query: "first, again" });
-  await flush();
-  const fresh = stubModule.__queryCalls().at(-1)!.options;
-  assert.equal(fresh.resume, undefined, "a fresh session");
-  assert.equal(fresh.resumeSessionAt, undefined);
-  stubModule.__endQuery();
-  await flush();
+  await ask(b, { query: "first, again" });
+  assert.equal(flag(b.argv(), "--resume"), undefined, "a fresh session");
+  assert.equal(flag(b.argv(), "--resume-session-at"), undefined);
+});
+
+test("suggest-command-mcp.js answers MCP over stdio: initialize, tools/list, tools/call", async () => {
+  const proc = spawn(process.execPath, [SUGGEST_SERVER], { stdio: ["pipe", "pipe", "inherit"] });
+  const replies = createInterface({ input: proc.stdout! })[Symbol.asyncIterator]();
+  const rpc = async (message: Record<string, unknown>) => {
+    proc.stdin!.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+    return JSON.parse((await replies.next()).value as string);
+  };
+  try {
+    const init = await rpc({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {} } });
+    assert.equal(init.result.protocolVersion, "2025-06-18");
+    assert.deepEqual(init.result.capabilities, { tools: {} });
+    proc.stdin!.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+    const list = await rpc({ id: 2, method: "tools/list" });
+    assert.deepEqual(list.result.tools.map((t: { name: string }) => t.name), ["suggest_command"]);
+    assert.deepEqual(list.result.tools[0].inputSchema.required, ["command"]);
+    const called = await rpc({ id: 3, method: "tools/call", params: { name: "suggest_command", arguments: { command: "ls\n-la" } } });
+    assert.deepEqual(called.result, { content: [{ type: "text", text: "Will place at the shell prompt: ls -la" }] });
+    const cleared = await rpc({ id: 4, method: "tools/call", params: { name: "suggest_command", arguments: { command: "" } } });
+    assert.equal(cleared.result.content[0].text, "Cleared pending command suggestion.");
+    const unknown = await rpc({ id: 5, method: "resources/list" });
+    assert.equal(unknown.error.code, -32601);
+  } finally {
+    proc.kill();
+  }
 });

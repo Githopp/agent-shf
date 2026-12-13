@@ -1,10 +1,12 @@
 /**
- * Claude Code bridge — runs Claude Code Agent SDK in-process as agent-sh's backend.
- *
- * Pure protocol translator between the SDK's event stream and agent-sh's bus,
- * plus the per-query restrictions agent modes ask for:
+ * Claude Code bridge — runs the installed `claude` program as agent-sh's
+ * backend: one process per query (`claude -p`), spoken to in JSON lines over
+ * its stdin and stdout (`--input-format/--output-format stream-json`). Pure
+ * protocol translator between Claude Code's messages and agent-sh's bus, plus
+ * the per-query restrictions agent modes ask for, as `claude` flags:
  *  - readOnly: only Read/Glob/Grep, and Bash rewritten to run inside the
- *    host's bubblewrap read-only sandbox (no bwrap → no Bash at all)
+ *    host's bubblewrap read-only sandbox (no bwrap → no Bash at all), by the
+ *    PreToolUse hook restrict-hook.js
  *  - terminalOnly: no built-in tools; answers come from <shell_events>
  *  - systemPrompt: appended to (or replacing) Claude Code's system prompt
  *  - jail: the Claude Code process itself starts in agent-sh's jail (files
@@ -14,28 +16,40 @@
  * Restricted runs also load no filesystem settings, plugins or MCP servers,
  * so nothing outside this list can hand the model a write path.
  *
+ * suggest_command comes from suggest-command-mcp.js, a small MCP server
+ * `claude` starts (--mcp-config); agent-sh sees the tool call in Claude
+ * Code's output and stages the command at your shell prompt.
+ *
+ * No npm packages: the bridge, its MCP server and its hook are plain Node, so
+ * the Claude Code you run is the one your system installs, and nothing here
+ * needs updating when it moves on.
+ *
  * Requires Claude Code CLI authentication (claude login) or ANTHROPIC_API_KEY.
  *
  * Settings (~/.agent-sh/settings.json, all optional):
  *   "claude-code": {
  *     "model": "opus",                       // default model (CLI default if unset)
  *     "models": ["opus", "sonnet", "haiku"], // what /model offers
- *     "executable": "/run/current-system/sw/bin/claude" // default: the SDK's bundled CLI, else `claude` on PATH
+ *     "executable": "/run/current-system/sw/bin/claude" // default: `claude` on PATH
  *   }
  */
-import { createSdkMcpServer, query, tool, type Query, type SpawnOptions, type SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
-import { z } from "zod";
-import { spawn } from "node:child_process";
+import type { ExtensionContext } from "agent-sh/types";
+import type { DiffResult } from "agent-sh/utils/diff";
+import { spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { delimiter, join, resolve } from "node:path";
-import type { ExtensionContext } from "agent-sh/types";
-import { computeDiff, type DiffResult } from "agent-sh/utils/diff";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const SUGGEST_TOOL = "mcp__agent-sh__suggest_command";
 const READ_ONLY_TOOLS = ["Read", "Glob", "Grep"];
 const DEFAULT_MODELS = ["opus", "sonnet", "haiku"];
+const SUGGEST_SERVER = fileURLToPath(new URL("./suggest-command-mcp.js", import.meta.url));
+const RESTRICT_HOOK = fileURLToPath(new URL("./restrict-hook.js", import.meta.url));
+/** After its answer, how long `claude` may take to leave before it is stopped. */
+const EXIT_GRACE_MS = 10_000;
+/** After an interrupt, how long it may take to end the turn before it is stopped. */
+const INTERRUPT_GRACE_MS = 5_000;
 
 interface BridgeSettings extends Record<string, unknown> {
   model?: string;
@@ -60,19 +74,12 @@ interface JailSpawn {
 }
 
 /**
- * The Claude Code CLI to run. The SDK ships it as a per-platform optional
- * package (~220 MB each); builds that skip optional deps (the Nix package)
- * fall back to `claude` on PATH. An explicit setting always wins.
+ * The installed `claude` program: the setting, else `claude` on PATH as a
+ * full path (a bare name may not be on the jail's PATH). Null when there is
+ * none.
  */
-function claudeExecutable(configured: unknown): string | undefined {
+export function claudeProgram(configured: unknown): string | null {
   if (typeof configured === "string" && configured) return configured;
-  const req = createRequire(import.meta.url);
-  for (const suffix of ["", "-musl"]) {
-    try {
-      req.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}${suffix}/package.json`);
-      return undefined; // bundled binary present: let the SDK use it
-    } catch { /* not installed */ }
-  }
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     if (!dir) continue;
     const candidate = join(dir, "claude");
@@ -81,12 +88,113 @@ function claudeExecutable(configured: unknown): string | undefined {
       return candidate;
     } catch { /* keep looking */ }
   }
-  return undefined;
+  return null;
 }
 
 /** POSIX single-quote one argument. */
 function shellQuote(arg: string): string {
   return /^[A-Za-z0-9_\/.,:=+@%-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * One query's `claude` process: its messages handed on one line at a time,
+ * the turn ended (an interrupt, or stdin closed once the answer is in), and
+ * the way it ended.
+ */
+class ClaudeRun {
+  interrupted = false;
+  /** The result message arrived: the turn is over. */
+  answered = false;
+  private stderr = "";
+  private buffer = "";
+  private nextRequest = 1;
+  /** Resolves when the process has gone, with how. */
+  readonly closed: Promise<{ code: number | null; signal: NodeJS.Signals | null; error?: Error }>;
+
+  constructor(readonly proc: ChildProcess, private readonly onMessage: (message: any) => void) {
+    proc.stdout!.setEncoding("utf8");
+    proc.stdout!.on("data", (chunk: string) => this.feed(chunk));
+    proc.stderr!.setEncoding("utf8");
+    proc.stderr!.on("data", (chunk: string) => { this.stderr = (this.stderr + chunk).slice(-4000); });
+    proc.stdin!.on("error", () => { /* reported by its exit */ });
+    this.closed = new Promise((done) => {
+      proc.once("error", (error) => done({ code: null, signal: null, error }));
+      proc.once("close", (code, signal) => done({ code, signal }));
+    });
+  }
+
+  /** The last lines it wrote to stderr. */
+  stderrTail(): string {
+    return this.stderr.trim().split("\n").slice(-6).join("\n");
+  }
+
+  /** Records end at LF only (U+2028 may sit inside a JSON string). */
+  private feed(chunk: string): void {
+    this.buffer += chunk;
+    let nl: number;
+    while ((nl = this.buffer.indexOf("\n")) !== -1) {
+      const line = this.buffer.slice(0, nl).replace(/\r$/, "");
+      this.buffer = this.buffer.slice(nl + 1);
+      if (!line.trim()) continue;
+      let message: any;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (message?.type === "control_request") {
+        // Nothing here asks agent-sh (no permission prompt tool, no hooks or
+        // MCP servers in this process): whatever it is, it is refused rather
+        // than left waiting.
+        this.send({
+          type: "control_response",
+          response: { subtype: "error", request_id: message.request_id, error: "agent-sh does not answer this request" },
+        });
+        continue;
+      }
+      if (message?.type === "control_response") continue;
+      if (message?.type === "result") {
+        this.answered = true;
+        this.endInput();
+      }
+      this.onMessage(message);
+    }
+  }
+
+  send(record: Record<string, unknown>): void {
+    if (this.proc.exitCode !== null || this.proc.signalCode !== null) return;
+    try {
+      this.proc.stdin!.write(JSON.stringify(record) + "\n");
+    } catch { /* reported by its exit */ }
+  }
+
+  /** The user's message: the turn starts. */
+  prompt(text: string): void {
+    this.send({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, session_id: "" });
+  }
+
+  /** Nothing more to say: it leaves once its turn is over. Stopped if it
+   *  has not after a while. */
+  endInput(): void {
+    try { this.proc.stdin!.end(); } catch { /* gone already */ }
+    this.stopAfter(EXIT_GRACE_MS);
+  }
+
+  /** Stop the turn: it ends it with a result of its own, then leaves. */
+  interrupt(): void {
+    if (this.interrupted || this.answered) return;
+    this.interrupted = true;
+    this.send({ type: "control_request", request_id: `agent-sh-${this.nextRequest++}`, request: { subtype: "interrupt" } });
+    this.stopAfter(INTERRUPT_GRACE_MS);
+  }
+
+  private stopAfter(ms: number): void {
+    const timer = setTimeout(() => {
+      if (this.proc.exitCode === null && this.proc.signalCode === null) this.proc.kill("SIGTERM");
+    }, ms);
+    timer.unref();
+    void this.closed.then(() => clearTimeout(timer));
+  }
 }
 
 // ── Extension entry point ─────────────────────────────────────────
@@ -97,7 +205,6 @@ export default function activate(ctx: ExtensionContext): void {
     ? settings.models.filter((m): m is string => typeof m === "string")
     : DEFAULT_MODELS;
   let model: string | undefined = typeof settings.model === "string" && settings.model ? settings.model : undefined;
-  const executable = claudeExecutable(settings.executable);
 
   // PTY-tracked cwd from shell-context; falls back when no PTY frontend.
   const cwd = (): string => {
@@ -114,6 +221,15 @@ export default function activate(ctx: ExtensionContext): void {
     } catch {
       return null;
     }
+  };
+
+  /** The read-only sandbox around one Bash command, as the hook builds it:
+   *  the argv before the command and after it (null: no sandbox here). */
+  const readOnlySandbox = (): { before: string[]; after: string[] } | null => {
+    const marker = "__agent_sh_bash_command__";
+    const argv = readOnlyArgv(marker);
+    const at = argv ? argv.indexOf(marker) : -1;
+    return argv && at >= 0 ? { before: argv.slice(0, at), after: argv.slice(at + 1) } : null;
   };
 
   /** Whether the host can build a jail here (older hosts cannot). */
@@ -138,48 +254,18 @@ export default function activate(ctx: ExtensionContext): void {
     }
   };
 
-  /** One jailed query's process: when it ended, and what the jail said then. */
-  interface JailedRun {
-    ended?: Promise<string>;
-  }
-
-  /**
-   * Claude Code's process, started in the host's jail around the project.
-   * Its stderr is kept for the message when it fails; what the jail moved
-   * away or refused is said after the answer (run.ended).
-   */
-  const spawnJailed = (e: SubmitEvent, run: JailedRun) => (opts: SpawnOptions): SpawnedProcess => {
-    const where = opts.cwd ?? cwd();
-    const jail = call("sandbox:jail-spawn", {
-      argv: [opts.command, ...opts.args], cwd: where, env: opts.env, harness: "claude-code", jail: e.jail,
-    }) as JailSpawn | { error: string } | null | undefined;
-    if (!jail || "error" in jail) {
-      throw new Error(`jail: ${jail && "error" in jail ? jail.error : "this agent-sh cannot build one"}`);
-    }
-    const child = spawn(jail.file, jail.args, { cwd: where, env: jail.env, stdio: ["pipe", "pipe", "pipe"], signal: opts.signal });
-    let stderr = "";
-    child.stderr!.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-4000); });
-    run.ended = new Promise((resolve) => {
-      const end = (failed: string) => resolve([jail.done().note, failed].filter(Boolean).join("\n"));
-      child.once("error", (err) => end(`claude-code (jail): cannot start: ${err.message}`));
-      child.once("exit", (code) => end(code !== 0 && code !== null && stderr.trim() ? `claude-code (jail): ${stderr.trim()}` : ""));
-    });
-    return child as SpawnedProcess;
-  };
-
-  /** After a jailed query: what its jail said, once the process has ended
-   *  (it closes right after the answer; a few seconds at most). */
-  const reportJail = async (run: JailedRun): Promise<void> => {
-    if (!run.ended) return;
-    const said = await Promise.race([run.ended, new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
-    if (said === null) {
-      void run.ended.then((late) => { if (late) bus.emit("ui:info", { message: late }); });
-    } else if (said) {
-      bus.emit("ui:info", { message: said });
+  /** A write's diff from the host (an older host without `diff:compute`
+   *  leaves it out: the write shows without its diff body). */
+  const hostDiff = (oldText: string | null, newText: string): DiffResult | null => {
+    try {
+      const diff = call("diff:compute", oldText, newText) as DiffResult | null;
+      return diff && !diff.isIdentical ? diff : null;
+    } catch {
+      return null;
     }
   };
 
-  let activeQuery: Query | null = null;
+  let active: ClaudeRun | null = null;
   let sessionId: string | null = null;
   /** Your prompts in this session, and where the conversation stood before
    *  each: the session then, and its last chain entry (null: a fresh session).
@@ -198,34 +284,6 @@ export default function activate(ctx: ExtensionContext): void {
       name: "claude-code", version: "1.0", provider: "claude-code", ...(model ? { model } : {}),
     } as any);
   };
-
-  // ── suggest_command: stage a command at the user's shell prompt ──
-
-  const suggestServer = createSdkMcpServer({
-    name: "agent-sh",
-    version: "1.0.0",
-    tools: [
-      tool(
-        "suggest_command",
-        "Stage a shell command at the user's prompt. After this response completes, the command " +
-          "appears in their shell prompt, ready to edit or run with Enter. Use it whenever the user " +
-          "asks for a command, and in read-only or terminal-only mode for any change they would need " +
-          "to make: explain briefly, then stage the command instead of trying to run it. " +
-          "Only the most recent call matters. Call with an empty string to clear.",
-        { command: z.string().describe("The shell command; multi-line commands are collapsed to one line.") },
-        async ({ command }) => {
-          const cmd = command.trim().replace(/\n/g, " ");
-          bus.emit("shell:queue-command" as any, { command: cmd });
-          return {
-            content: [{
-              type: "text" as const,
-              text: cmd ? `Will place at the shell prompt: ${cmd}` : "Cleared pending command suggestion.",
-            }],
-          };
-        },
-      ),
-    ],
-  });
 
   // ── Tool display helpers ────────────────────────────────────────
 
@@ -267,12 +325,14 @@ export default function activate(ctx: ExtensionContext): void {
     return name;
   }
 
-  // ── Per-run options ─────────────────────────────────────────────
+  // ── Per-run flags ───────────────────────────────────────────────
 
-  /** SDK options for one query, from the mode flags agent-sh passed along. */
-  function runOptions(e: SubmitEvent, run: JailedRun): Record<string, unknown> {
+  /** `claude` flags for one query, from the mode flags agent-sh passed
+   *  along, and the jail it runs in (null: none). */
+  function runArgs(e: SubmitEvent): { args: string[]; jailed: boolean } {
     const restricted = e.readOnly === true || e.terminalOnly === true;
-    const bashSandboxed = e.readOnly === true && e.terminalOnly !== true && readOnlyArgv("true") !== null;
+    const sandbox = e.readOnly === true && e.terminalOnly !== true ? readOnlySandbox() : null;
+    const bashSandboxed = sandbox !== null;
 
     const modeText = e.terminalOnly
       ? "# Terminal-only mode\nThis run has no tools for reading files or running commands. Answer from the " +
@@ -298,84 +358,106 @@ export default function activate(ctx: ExtensionContext): void {
     const jailInstructions = jail?.text ?? null;
 
     const systemPrompt = e.systemPrompt?.mode === "replace"
-      ? [e.systemPrompt.text, modeText, jailInstructions ?? ""].filter(Boolean).join("\n\n")
-      : {
-          type: "preset" as const,
-          preset: "claude_code" as const,
-          append: [hostText, modeText, jailInstructions ?? "", e.systemPrompt?.text ?? ""].filter((s) => s.trim()).join("\n\n"),
-        };
+      ? `--system-prompt=${[e.systemPrompt.text, modeText, jailInstructions ?? ""].filter(Boolean).join("\n\n")}`
+      : `--append-system-prompt=${[hostText, modeText, jailInstructions ?? "", e.systemPrompt?.text ?? ""].filter((s) => s.trim()).join("\n\n")}`;
 
-    const base: Record<string, unknown> = {
-      cwd: cwd(),
+    const mcpConfig = { mcpServers: { "agent-sh": { type: "stdio", command: process.execPath, args: [SUGGEST_SERVER] } } };
+    const base = [
+      "-p",
+      "--output-format=stream-json",
+      "--verbose",
+      "--input-format=stream-json",
+      "--include-partial-messages",
       systemPrompt,
-      includePartialMessages: true,
-      mcpServers: { "agent-sh": suggestServer },
-      ...(model ? { model } : {}),
-      ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
-      ...(sessionId ? { resume: sessionId } : {}),
-      ...(sessionId && resumeAt ? { resumeSessionAt: resumeAt, forkSession: true } : {}),
-      ...(jailed ? { spawnClaudeCodeProcess: spawnJailed(e, run) } : {}),
-    };
+      "--mcp-config", JSON.stringify(mcpConfig),
+      ...(model ? [`--model=${model}`] : []),
+      ...(sessionId ? [`--resume=${sessionId}`] : []),
+      ...(sessionId && resumeAt ? [`--resume-session-at=${resumeAt}`, "--fork-session"] : []),
+    ];
 
     if (jail) {
       // The jail is the boundary: nothing in it asks first (there is no one
       // to ask). With web off the web tools go too; WebSearch would run on
       // Anthropic's side, out of the jail's reach.
       return {
-        ...base,
-        permissionMode: "bypassPermissions",
-        allowDangerouslySkipPermissions: true,
-        ...(jail.web ? {} : { disallowedTools: ["WebSearch", "WebFetch"] }),
+        args: [
+          ...base,
+          "--permission-mode=bypassPermissions",
+          "--allow-dangerously-skip-permissions",
+          ...(jail.web ? [] : ["--disallowedTools=WebSearch,WebFetch"]),
+        ],
+        jailed: true,
       };
     }
 
     if (!restricted) {
       return {
-        ...base,
-        allowedTools: ["Read", "Edit", "Write", "Bash", "Glob", "Grep", SUGGEST_TOOL],
-        permissionMode: "acceptEdits",
+        args: [
+          ...base,
+          `--allowedTools=${["Read", "Edit", "Write", "Bash", "Glob", "Grep", SUGGEST_TOOL].join(",")}`,
+          "--permission-mode=acceptEdits",
+        ],
+        jailed: false,
       };
     }
 
     const builtins = e.terminalOnly ? [] : [...READ_ONLY_TOOLS, ...(bashSandboxed ? ["Bash"] : [])];
-    const allowed = new Set([...builtins, SUGGEST_TOOL]);
-    const deny = (reason: string) => ({
-      hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason },
-    });
-
-    // Every tool call passes through here, whatever the permission rules say:
-    // Bash is re-pointed into bubblewrap, anything off the list is refused.
-    const guard = async (input: any) => {
-      const name = String(input?.tool_name ?? "");
-      if (!allowed.has(name)) {
-        return deny(`${name} is not available in ${e.terminalOnly ? "terminal-only" : "read-only"} mode.`);
-      }
-      if (name === "Bash") {
-        const toolInput = (input?.tool_input ?? {}) as Record<string, unknown>;
-        const argv = typeof toolInput.command === "string" ? readOnlyArgv(toolInput.command) : null;
-        if (!argv) return deny("No read-only sandbox (bubblewrap) is available, so Bash is disabled.");
-        return {
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse" as const,
-            permissionDecision: "allow" as const,
-            updatedInput: { ...toolInput, command: argv.map(shellQuote).join(" ") },
-          },
-        };
-      }
-      return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const } };
-    };
-
+    const allowed = [...builtins, SUGGEST_TOOL];
+    // Every tool call passes through restrict-hook.js, whatever the
+    // permission rules say: Bash is re-pointed into bubblewrap, anything off
+    // the list is refused.
+    const run = { mode: e.terminalOnly ? "terminal-only" : "read-only", allowed, sandbox };
+    const hook = [process.execPath, RESTRICT_HOOK].map(shellQuote).join(" ") +
+      " " + Buffer.from(JSON.stringify(run)).toString("base64");
+    const hookSettings = { hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: hook }] }] } };
     return {
-      ...base,
-      tools: builtins,
-      allowedTools: [...allowed],
-      permissionMode: "dontAsk",
-      // No user/project settings, plugins or extra MCP servers: none of them
-      // can add a tool behind the allowlist's back.
-      settingSources: [],
-      strictMcpConfig: true,
-      hooks: { PreToolUse: [{ hooks: [guard] }] },
+      args: [
+        ...base,
+        `--tools=${builtins.join(",")}`,
+        `--allowedTools=${allowed.join(",")}`,
+        "--permission-mode=dontAsk",
+        // No user/project settings, plugins or extra MCP servers: none of
+        // them can add a tool behind the allowlist's back. The hook comes in
+        // with --settings, which still applies.
+        "--setting-sources=",
+        "--strict-mcp-config",
+        `--settings=${JSON.stringify(hookSettings)}`,
+      ],
+      jailed: false,
     };
+  }
+
+  /** `claude` started for one query, in the host's jail when `e` asks for
+   *  one; `jail` gives what the jail said once it is over. */
+  function startClaude(e: SubmitEvent, onMessage: (message: any) => void): { run: ClaudeRun; jail: JailSpawn | null } {
+    const program = claudeProgram(settings.executable);
+    if (!program) throw new Error('no `claude` program found on PATH (set "claude-code": { "executable": … } in settings)');
+    const { args, jailed } = runArgs(e);
+    const where = cwd();
+    let file = program;
+    let spawnArgs = args;
+    let env: NodeJS.ProcessEnv = process.env;
+    let jail: JailSpawn | null = null;
+    if (jailed) {
+      // The MCP server runs in the jail too: Node and this folder, readable there.
+      const made = call("sandbox:jail-spawn", {
+        argv: [program, ...args], cwd: where, env: process.env, harness: "claude-code", jail: e.jail,
+        support: [dirname(SUGGEST_SERVER), dirname(process.execPath)],
+      }) as JailSpawn | { error: string } | null | undefined;
+      if (!made || "error" in made) {
+        throw new Error(`jail: ${made && "error" in made ? made.error : "this agent-sh cannot build one"}`);
+      }
+      jail = made;
+      file = made.file;
+      spawnArgs = made.args;
+      env = made.env;
+    }
+    const proc = spawn(file, spawnArgs, { cwd: where, env, stdio: ["pipe", "pipe", "pipe"] });
+    // agent-sh leaving takes it along.
+    const stopWithUs = () => { if (proc.exitCode === null) proc.kill(); };
+    process.once("exit", stopWithUs);
+    proc.once("close", () => process.off("exit", stopWithUs));
+    return { run: new ClaudeRun(proc, onMessage), jail };
   }
 
   const wireListeners = () => {
@@ -386,6 +468,8 @@ export default function activate(ctx: ExtensionContext): void {
 
       let fullResponseText = "";
       let streamed = false;
+      /** The result message, once it came. */
+      let result: any = null;
       /** Track in-flight tool calls so we can emit tool-completed when results arrive. */
       const pendingTools = new Map<string, { name: string; kind: string; input?: Record<string, unknown> }>();
       /** Tool input JSON being streamed via input_json_delta events. */
@@ -394,194 +478,192 @@ export default function activate(ctx: ExtensionContext): void {
       const blockMeta = new Map<number, { name: string; id: string }>();
       /** Pre-edit file snapshots for diff display (Edit/Write tools). */
       const fileSnapshots = new Map<string, string | null>();
+      /** Messages are handled one at a time, in order (a tool result reads
+       *  the file it changed before the next message goes on). */
+      let handling: Promise<void> = Promise.resolve();
 
-      // Splice per-query context (e.g. <shell_events>) into the prompt — the
-      // SDK has no other channel for it. Mirrors pi-bridge.
+      // Splice per-query context (e.g. <shell_events>) into the prompt —
+      // stream-json has no other channel for it. Mirrors pi-bridge.
       const ctxText = String(call("query-context:build") ?? "").trim();
       const finalPrompt = ctxText ? `${ctxText}\n\n${userQuery}` : userQuery;
 
-      const jailRun: JailedRun = {};
-      try {
-        activeQuery = query({
-          prompt: finalPrompt,
-          options: runOptions(e, jailRun) as any,
+      const toolStarted = (name: string, id: string, input: Record<string, unknown>) => {
+        const kind = toolKind(name);
+        bus.emit("agent:tool-started", {
+          title: name,
+          name,
+          toolCallId: id,
+          kind,
+          icon: toolIcon(name),
+          locations: toolLocations(input),
+          rawInput: input,
+          displayDetail: formatToolCall(name, input),
         });
-        turns.push({ id: `${Date.now().toString(36)}-${turns.length}`, text: userQuery, session: sessionId, before: resumeAt ?? lastEntry });
-        resumeAt = null;
+        pendingTools.set(id, { name, kind, input });
 
-        for await (const message of activeQuery) {
-          const uuid = (message as any).uuid;
-          if ((message.type === "assistant" || message.type === "user") && typeof uuid === "string") lastEntry = uuid;
-          switch (message.type) {
-            case "stream_event": {
-              streamed = true;
-              const event = message.event;
-              if (event.type === "content_block_start") {
-                const cb = (event as any).content_block;
-                if (cb?.type === "tool_use") {
-                  blockMeta.set(event.index, { name: cb.name, id: cb.id });
-                  inputBuffers.set(event.index, "");
-                }
-              } else if (event.type === "content_block_delta") {
-                const delta = (event as any).delta;
-                if (delta?.type === "text_delta" && delta.text) {
-                  bus.emitTransform("agent:response-chunk", {
-                    blocks: [{ type: "text" as const, text: delta.text }],
-                  });
-                  fullResponseText += delta.text;
-                } else if (delta?.type === "thinking_delta" && delta.thinking) {
-                  bus.emit("agent:thinking-chunk", { text: delta.thinking });
-                } else if (delta?.type === "input_json_delta" && delta.partial_json != null) {
-                  // Accumulate tool input JSON as it streams in
-                  const buf = inputBuffers.get(event.index) ?? "";
-                  inputBuffers.set(event.index, buf + delta.partial_json);
-                }
-              } else if (event.type === "content_block_stop") {
-                const meta = blockMeta.get(event.index);
-                const inputJson = inputBuffers.get(event.index);
-                if (meta && inputJson != null) {
-                  blockMeta.delete(event.index);
-                  inputBuffers.delete(event.index);
+        // Snapshot file content before Edit/Write modifies it
+        if ((name === "Edit" || name === "Write") && typeof input.file_path === "string") {
+          const absPath = resolve(cwd(), input.file_path);
+          readFile(absPath, "utf-8")
+            .then(content => fileSnapshots.set(id, content))
+            .catch(() => fileSnapshots.set(id, null)); // file doesn't exist yet
+        }
+      };
 
-                  let input: Record<string, unknown> = {};
-                  try { input = JSON.parse(inputJson || "{}"); } catch {}
-
-                  const kind = toolKind(meta.name);
-                  bus.emit("agent:tool-started", {
-                    title: meta.name,
-                    name: meta.name,
-                    toolCallId: meta.id,
-                    kind,
-                    icon: toolIcon(meta.name),
-                    locations: toolLocations(input),
-                    rawInput: input,
-                    displayDetail: formatToolCall(meta.name, input),
-                  });
-                  pendingTools.set(meta.id, { name: meta.name, kind, input });
-
-                  // Snapshot file content before Edit/Write modifies it
-                  if ((meta.name === "Edit" || meta.name === "Write") && typeof (input as any).file_path === "string") {
-                    const absPath = resolve(cwd(), (input as any).file_path);
-                    readFile(absPath, "utf-8")
-                      .then(content => fileSnapshots.set(meta.id, content))
-                      .catch(() => fileSnapshots.set(meta.id, null)); // file doesn't exist yet
-                  }
-                }
-              }
-              break;
+      const handle = async (message: any): Promise<void> => {
+        const uuid = message.uuid;
+        if ((message.type === "assistant" || message.type === "user") && typeof uuid === "string") lastEntry = uuid;
+        switch (message.type) {
+          case "system": {
+            // The session this run writes to (a new one when it forks).
+            if (message.subtype === "init" && typeof message.session_id === "string" && message.session_id) {
+              sessionId = message.session_id;
             }
+            break;
+          }
 
-            case "assistant": {
-              const msg = message.message;
-              for (const block of msg.content) {
-                const b = block as any;
-                if (b.type === "text" && b.text && !streamed) {
-                  bus.emitTransform("agent:response-chunk", {
-                    blocks: [{ type: "text" as const, text: b.text }],
-                  });
-                  fullResponseText += b.text;
-                } else if (b.type === "tool_use" && !streamed) {
-                  // Non-streamed fallback: emit tool-started from full message
-                  const input = (b.input ?? {}) as Record<string, unknown>;
-                  const kind = toolKind(b.name);
-                  bus.emit("agent:tool-started", {
-                    title: b.name,
-                    name: b.name,
-                    toolCallId: b.id,
-                    kind,
-                    icon: toolIcon(b.name),
-                    locations: toolLocations(input),
-                    rawInput: input,
-                    displayDetail: formatToolCall(b.name, input),
-                  });
-                  pendingTools.set(b.id, { name: b.name, kind, input });
-
-                  // Snapshot file content before Edit/Write modifies it
-                  if ((b.name === "Edit" || b.name === "Write") && typeof (input as any).file_path === "string") {
-                    const absPath = resolve(cwd(), (input as any).file_path);
-                    readFile(absPath, "utf-8")
-                      .then(content => fileSnapshots.set(b.id, content))
-                      .catch(() => fileSnapshots.set(b.id, null));
-                  }
-                }
+          case "stream_event": {
+            streamed = true;
+            const event = message.event ?? {};
+            if (event.type === "content_block_start") {
+              const cb = event.content_block;
+              if (cb?.type === "tool_use") {
+                blockMeta.set(event.index, { name: cb.name, id: cb.id });
+                inputBuffers.set(event.index, "");
               }
-              break;
+            } else if (event.type === "content_block_delta") {
+              const delta = event.delta;
+              if (delta?.type === "text_delta" && delta.text) {
+                bus.emitTransform("agent:response-chunk", {
+                  blocks: [{ type: "text" as const, text: delta.text }],
+                });
+                fullResponseText += delta.text;
+              } else if (delta?.type === "thinking_delta" && delta.thinking) {
+                bus.emit("agent:thinking-chunk", { text: delta.thinking });
+              } else if (delta?.type === "input_json_delta" && delta.partial_json != null) {
+                // Accumulate tool input JSON as it streams in
+                const buf = inputBuffers.get(event.index) ?? "";
+                inputBuffers.set(event.index, buf + delta.partial_json);
+              }
+            } else if (event.type === "content_block_stop") {
+              const meta = blockMeta.get(event.index);
+              const inputJson = inputBuffers.get(event.index);
+              if (meta && inputJson != null) {
+                blockMeta.delete(event.index);
+                inputBuffers.delete(event.index);
+                let input: Record<string, unknown> = {};
+                try { input = JSON.parse(inputJson || "{}"); } catch {}
+                toolStarted(meta.name, meta.id, input);
+              }
             }
+            break;
+          }
 
-            case "user": {
-              // Tool results come back as user messages with tool_result content blocks
-              const msg = message.message as any;
-              if (msg?.content && Array.isArray(msg.content)) {
-                for (const block of msg.content) {
-                  if (block.type === "tool_result") {
-                    const toolUseId = block.tool_use_id as string;
-                    const pending = pendingTools.get(toolUseId);
-                    if (!pending) continue;
-                    pendingTools.delete(toolUseId);
+          case "assistant": {
+            const content = Array.isArray(message.message?.content) ? message.message.content : [];
+            for (const b of content) {
+              if (b.type === "text" && b.text && !streamed) {
+                bus.emitTransform("agent:response-chunk", {
+                  blocks: [{ type: "text" as const, text: b.text }],
+                });
+                fullResponseText += b.text;
+              } else if (b.type === "tool_use" && !streamed) {
+                // Non-streamed fallback: emit tool-started from full message
+                toolStarted(b.name, b.id, (b.input ?? {}) as Record<string, unknown>);
+              }
+            }
+            break;
+          }
 
-                    const isError = !!block.is_error;
-                    const content = typeof block.content === "string"
-                      ? block.content
-                      : Array.isArray(block.content)
-                        ? block.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
-                        : "";
+          case "user": {
+            // Tool results come back as user messages with tool_result content blocks
+            const content = Array.isArray(message.message?.content) ? message.message.content : [];
+            for (const block of content) {
+              if (block.type !== "tool_result") continue;
+              const toolUseId = block.tool_use_id as string;
+              const pending = pendingTools.get(toolUseId);
+              if (!pending) continue;
+              pendingTools.delete(toolUseId);
 
-                    // Compute diff for Edit/Write tools
-                    let resultDisplay: { summary?: string; body?: { kind: "diff"; diff: DiffResult; filePath: string } } | undefined;
-                    if (!isError && (pending.name === "Edit" || pending.name === "Write")) {
-                      const oldContent = fileSnapshots.get(toolUseId);
-                      fileSnapshots.delete(toolUseId);
-                      const filePath = (pending.input as any)?.file_path as string | undefined;
-                      if (filePath) {
-                        const absPath = resolve(cwd(), filePath);
-                        try {
-                          const newContent = await readFile(absPath, "utf-8");
-                          const diff = computeDiff(oldContent, newContent);
-                          if (!diff.isIdentical) {
-                            const summary = diff.isNewFile
-                              ? `+${diff.added}`
-                              : `+${diff.added} -${diff.removed}`;
-                            resultDisplay = {
-                              summary,
-                              body: { kind: "diff", diff, filePath: absPath },
-                            };
-                          }
-                        } catch { /* file may not exist after failed edit */ }
-                      }
-                    } else {
-                      fileSnapshots.delete(toolUseId);
+              const isError = !!block.is_error;
+              const output = typeof block.content === "string"
+                ? block.content
+                : Array.isArray(block.content)
+                  ? block.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
+                  : "";
+
+              // suggest_command: the command goes to the shell prompt.
+              if (pending.name === SUGGEST_TOOL && !isError) {
+                const command = String(pending.input?.command ?? "").trim().replace(/\n/g, " ");
+                bus.emit("shell:queue-command" as any, { command });
+              }
+
+              // Compute diff for Edit/Write tools
+              let resultDisplay: { summary?: string; body?: { kind: "diff"; diff: DiffResult; filePath: string } } | undefined;
+              if (!isError && (pending.name === "Edit" || pending.name === "Write")) {
+                const oldContent = fileSnapshots.get(toolUseId);
+                fileSnapshots.delete(toolUseId);
+                const filePath = pending.input?.file_path as string | undefined;
+                if (filePath) {
+                  const absPath = resolve(cwd(), filePath);
+                  try {
+                    const newContent = await readFile(absPath, "utf-8");
+                    const diff = hostDiff(oldContent ?? null, newContent);
+                    if (diff) {
+                      const summary = diff.isNewFile
+                        ? `+${diff.added}`
+                        : `+${diff.added} -${diff.removed}`;
+                      resultDisplay = {
+                        summary,
+                        body: { kind: "diff", diff, filePath: absPath },
+                      };
                     }
-
-                    const exitCode = isError ? 1 : 0;
-                    bus.emitTransform("agent:tool-completed", {
-                      toolCallId: toolUseId,
-                      exitCode,
-                      rawOutput: content,
-                      kind: pending.kind,
-                      resultDisplay,
-                    });
-                    bus.emit("agent:tool-output", {
-                      tool: pending.name,
-                      output: content,
-                      exitCode,
-                    });
-                  }
+                  } catch { /* file may not exist after failed edit */ }
                 }
+              } else {
+                fileSnapshots.delete(toolUseId);
               }
-              break;
-            }
 
-            case "tool_progress":
-              // Tool still running — nothing to do, TUI spinner already active
-              break;
-
-            case "result": {
-              const sid = (message as any).session_id;
-              if (typeof sid === "string" && sid) sessionId = sid;
-              break;
+              const exitCode = isError ? 1 : 0;
+              bus.emitTransform("agent:tool-completed", {
+                toolCallId: toolUseId,
+                exitCode,
+                rawOutput: output,
+                kind: pending.kind,
+                resultDisplay,
+              });
+              bus.emit("agent:tool-output", {
+                tool: pending.name,
+                output,
+                exitCode,
+              });
             }
+            break;
+          }
+
+          case "result": {
+            result = message;
+            const sid = message.session_id;
+            if (typeof sid === "string" && sid) sessionId = sid;
+            break;
           }
         }
+      };
+
+      let jail: JailSpawn | null = null;
+      try {
+        const started = startClaude(e, (message) => {
+          handling = handling.then(() => handle(message)).catch(() => {});
+        });
+        const run = started.run;
+        jail = started.jail;
+        active = run;
+        turns.push({ id: `${Date.now().toString(36)}-${turns.length}`, text: userQuery, session: sessionId, before: resumeAt ?? lastEntry });
+        resumeAt = null;
+        run.prompt(finalPrompt);
+
+        const ended = await run.closed;
+        await handling;
 
         // Emit completion for any tools still pending (edge case: interrupted query)
         for (const [id, pending] of pendingTools) {
@@ -593,6 +675,26 @@ export default function activate(ctx: ExtensionContext): void {
           });
         }
 
+        if (ended.error) {
+          throw new Error(`claude-code: cannot start ${claudeProgram(settings.executable)}: ${ended.error.message}`);
+        }
+        if (!run.interrupted) {
+          if (!result) {
+            const tail = run.stderrTail();
+            throw new Error(`claude-code stopped (${ended.signal ?? `exit code ${ended.code}`})${tail ? `:\n${tail}` : ""}`);
+          }
+          // An error it answered with (an API or login error, a turn limit):
+          // said, unless its text already was.
+          if (result.is_error && !fullResponseText.trim()) {
+            const said = typeof result.result === "string" && result.result.trim()
+              ? result.result.trim()
+              : Array.isArray(result.errors) && result.errors.length > 0
+                ? result.errors.join("\n")
+                : String(result.subtype ?? "error");
+            throw new Error(`claude-code: ${said}`);
+          }
+        }
+
         bus.emitTransform("agent:response-done", {
           response: fullResponseText,
         });
@@ -601,13 +703,15 @@ export default function activate(ctx: ExtensionContext): void {
           message: err instanceof Error ? err.message : String(err),
         });
       } finally {
-        activeQuery = null;
-        await reportJail(jailRun);
+        active = null;
+        // What the jail moved away or refused, after the answer.
+        const note = jail?.done().note;
+        if (note) bus.emit("ui:info", { message: note });
         bus.emit("agent:processing-done", {});
       }
     };
 
-    const onCancel = () => { activeQuery?.interrupt(); };
+    const onCancel = () => { active?.interrupt(); };
     const onReset = () => {
       sessionId = null;
       turns = [];
@@ -618,9 +722,9 @@ export default function activate(ctx: ExtensionContext): void {
     // Esc on an empty agent prompt: your prompts, and going back to just
     // before one — the next query resumes a fork of the session there.
     const onGetPrompts = (acc: { prompts: Array<{ id: string; text: string }> }) =>
-      activeQuery ? acc : { ...acc, prompts: turns.map(({ id, text }) => ({ id, text })) };
+      active ? acc : { ...acc, prompts: turns.map(({ id, text }) => ({ id, text })) };
     const onRewind = ({ id }: { id: string }) => {
-      if (activeQuery) {
+      if (active) {
         bus.emit("ui:error", { message: "claude-code: cannot go back while it is answering." });
         return;
       }
@@ -689,7 +793,7 @@ export default function activate(ctx: ExtensionContext): void {
   // ── Register as backend ───────────────────────────────────────
   bus.emit("agent:register-backend", {
     name: "claude-code",
-    // Enforced by runOptions(): tool allowlist + PreToolUse guard + bwrap;
+    // Enforced by runArgs(): tool allowlist + PreToolUse hook + bwrap;
     // jail: the whole process in the host's jail, where one can be built.
     capabilities: {
       readOnly: true, terminalOnly: true, systemPrompt: true,
@@ -702,7 +806,7 @@ export default function activate(ctx: ExtensionContext): void {
       emitIdentity();
     },
     kill: () => {
-      activeQuery?.interrupt();
+      active?.interrupt();
       unwireListeners();
     },
   } as any);
