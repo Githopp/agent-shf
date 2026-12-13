@@ -13,6 +13,7 @@ import type { CommandOption } from "../extensions/slash-commands/events.js";
 import type { AppConfig, ExtensionContext } from "../shell/host-types.js";
 import * as settingsMod from "./settings.js";
 import { HandlerRegistry } from "../utils/handler-registry.js";
+import { computeDiff } from "../utils/diff.js";
 import crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -75,6 +76,8 @@ export function createCore(config: AppConfig): AgentShellCore {
   handlers.define("config:get-app-config", () => config);
   handlers.define("config:settings", () => settings);
   handlers.define("cwd", () => process.cwd());
+  // Lets extensions without their own copy of agent-sh show diffs.
+  handlers.define("diff:compute", (oldText: string | null, newText: string) => computeDiff(oldText, newText));
 
   // Empty defaults so advisors can wrap these regardless of load order;
   // system-prompt:frontend is where the active frontend describes its surface.

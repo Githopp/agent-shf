@@ -349,6 +349,8 @@ test("a tool's output shown as it comes: pi sends all of it each time, only the 
 
 test("an edit's diff is shown, and a write's comes from agent-sh's own diff", async () => {
   const b = await load();
+  // The host's handler call, as the bridge's ctx gives it.
+  const call = (name: string, ...args: any[]) => b.core.handlers.call(name, ...args);
   await ask(b, { query: "edit notes" });
   const done = b.of("agent:tool-completed").find((c) => c.toolCallId === "t3");
   assert.equal(done.kind, "execute");
@@ -362,10 +364,10 @@ test("an edit's diff is shown, and a write's comes from agent-sh's own diff", as
   ]);
   assert.deepEqual([done.resultDisplay.body.diff.added, done.resultDisplay.body.diff.removed], [1, 1]);
 
-  assert.equal(bridge.buildDiffFromTexts("same", "same", false), null, "nothing changed: no diff");
-  const changed = bridge.buildDiffFromTexts("a\nb\n", "a\nc\n", false)!;
+  assert.equal(bridge.buildDiffFromTexts(call, "same", "same", false), null, "nothing changed: no diff");
+  const changed = bridge.buildDiffFromTexts(call, "a\nb\n", "a\nc\n", false)!;
   assert.deepEqual([changed.added, changed.removed, changed.isNewFile], [1, 1, false]);
-  const added = bridge.buildDiffFromTexts("", "one\ntwo", true)!;
+  const added = bridge.buildDiffFromTexts(call, "", "one\ntwo", true)!;
   assert.deepEqual([added.added, added.isNewFile, added.hunks.length], [2, true, 1], "a new file: every line added");
 });
 

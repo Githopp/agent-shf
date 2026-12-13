@@ -1,5 +1,6 @@
 /**
- * Updates for installed bundled bridges (pi-bridge, claude-code-bridge).
+ * Updates for installed bundled bridges with SDK packages (today
+ * claude-code-bridge).
  *
  * A bridge's package.json names its SDK packages under
  * `"agent-sh": { "sdk": [...] }`. Once a day an interactive agent-sh start

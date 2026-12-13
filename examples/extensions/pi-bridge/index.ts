@@ -34,7 +34,7 @@
  *   agent-sh -e examples/extensions/pi-bridge
  */
 import type { ExtensionContext } from "agent-sh/types";
-import { computeDiff, type DiffResult } from "agent-sh/utils/diff";
+import type { DiffResult } from "agent-sh/utils/diff";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants as fsConstants, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -212,12 +212,29 @@ const TOOL_KINDS: Record<string, string> = {
 };
 const kindForTool = (name: string): string => TOOL_KINDS[name] ?? "execute";
 
+/** The host's handler call, as an extension context gives it. */
+export type HostCall = (name: string, ...args: any[]) => any;
+
 /** A write's diff, as agent-sh shows it; null when nothing changed. A new
- *  file diffs against nothing, so every line reads as added. */
-export function buildDiffFromTexts(oldText: string, newText: string, isNewFile: boolean): DiffResult | null {
+ *  file diffs against nothing, so every line reads as added. The diff comes
+ *  from the host: this bridge has no copy of agent-sh to compute one, and an
+ *  older host without `diff:compute` leaves it null (a write shows without
+ *  its diff body, as other tools without diffs do). */
+export function buildDiffFromTexts(
+  call: HostCall,
+  oldText: string,
+  newText: string,
+  isNewFile: boolean,
+): DiffResult | null {
   if (oldText === newText) return null;
-  const diff = computeDiff(isNewFile ? null : oldText, newText);
-  return diff.isIdentical ? null : diff;
+  let diff: DiffResult | null;
+  try {
+    diff = call("diff:compute", isNewFile ? null : oldText, newText) as DiffResult | null;
+  } catch {
+    return null;
+  }
+  if (!diff || diff.isIdentical) return null;
+  return diff;
 }
 
 // Pi's edit returns a custom diff string: prefix(+/-/space) + lineNum + " " + text, "..." between hunks.
@@ -450,7 +467,7 @@ export default function activate(ctx: ExtensionContext): void {
           if (ev.toolCallId) pendingWriteSnapshot.delete(ev.toolCallId);
           if (snap) {
             const newContent = typeof args.content === "string" ? args.content : "";
-            const built = buildDiffFromTexts(snap.oldContent, newContent, snap.isNewFile);
+            const built = buildDiffFromTexts(call, snap.oldContent, newContent, snap.isNewFile);
             if (built) {
               resultDisplay = {
                 body: { kind: "diff", diff: built, filePath: args.path },

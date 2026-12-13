@@ -2,7 +2,7 @@
 # Move the Nix-built bridges to the newest upstream SDK releases.
 #
 #   nix/update-bridges.sh                      # every bridge with a nix/<name>.nix
-#   nix/update-bridges.sh pi-bridge            # one of them
+#   nix/update-bridges.sh claude-code-bridge   # one of them
 #
 # The scheduled update-bridges workflow runs this daily and commits the
 # result, so `nix flake update agent-shf` + a rebuild is all a Nix host
@@ -51,7 +51,7 @@ bridges=("$@")
 if [[ ${#bridges[@]} -eq 0 ]]; then
   for f in "$repo"/nix/*-bridge.nix; do
     b=$(basename "$f" .nix)
-    # A bridge without SDK packages (acp-bridge) has nothing to update.
+    # A bridge without SDK packages (acp-bridge, pi-bridge) has nothing to update.
     if [[ -n "$(sdk_packages "$repo/examples/extensions/$b" 2>/dev/null)" ]]; then bridges+=("$b"); fi
   done
 fi
