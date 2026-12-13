@@ -6,7 +6,7 @@ import "./events.js";
 import type { ExtensionContext } from "../shell/host-types.js";
 import type { AgentContext, Model, ModelEndpoint, AgentSurface, ProviderRegistration } from "../agent/host-types.js";
 import type { AppConfig } from "../shell/host-types.js";
-import { AgentLoop } from "./agent-loop.js";
+import { AgentLoop, type AgentSnapshot } from "./agent-loop.js";
 import { LlmClient } from "./llm-client.js";
 import { attachAgentSurface } from "./surface.js";
 import { bindLlmClient } from "./llm-binding.js";
@@ -257,6 +257,8 @@ export default function agentBackend(ctx: ExtensionContext): void {
   // Gates late-reconcile so config:switch-model doesn't misroute under a non-ash backend.
   let ashActive = false;
   let agentLoop: AgentLoop | null = null;
+  // What ash was talking about when another backend took over (see kill/start).
+  let keptConversation: AgentSnapshot | null = null;
   let loadedExtensionNames: string[] = [];
 
   bus.on("agent:providers:changed", () => {
@@ -367,6 +369,14 @@ export default function agentBackend(ctx: ExtensionContext): void {
         ashActive = false;
         bus.emit("command:unregister", { name: "/compact" });
         bus.emit("command:unregister", { name: "/context" });
+        // Answering a key on another backend must not cost ash its
+        // conversation: keep it, and start() hands it back. A run in flight
+        // has no settled conversation to keep.
+        try {
+          keptConversation = agentLoop?.snapshot() ?? null;
+        } catch {
+          keptConversation = null;
+        }
         agentLoop?.kill();
         agentLoop = null;
       },
@@ -380,6 +390,15 @@ export default function agentBackend(ctx: ExtensionContext): void {
           instanceId: ctx.instanceId,
         });
         agentLoop.wire();
+        // Back from another backend: carry on where the last conversation stopped.
+        if (keptConversation) {
+          try {
+            agentLoop.restore(keptConversation);
+          } catch {
+            // A snapshot the new loop cannot take: start empty, as before.
+          }
+          keptConversation = null;
+        }
         ashActive = true;
         bus.emit("command:register", {
           name: "/compact",
