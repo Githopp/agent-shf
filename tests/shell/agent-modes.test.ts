@@ -325,6 +325,13 @@ test("? on pi: the card says ash answers and why; ← ↑↓ steps ash's models,
   assert.deepEqual(h.submits, [{ query: "q", terminalOnly: true }]);
 });
 
+test("← past the leftmost switch opens /backend for the mode's own key, also when an alias opened it", () => {
+  const modes = registerAgentModes(captureModes().bus, resolveAgentModes({ "#": "?" }));
+  const explain = modes.find((m) => m.trigger === "?")!;
+  assert.equal(explain.picker!("?")!.settings!(), "/backend ?");
+  assert.equal(explain.picker!("#")!.settings!(), "/backend ?", "the alias's picks are saved to ? too");
+});
+
 test("a terminal-only mode leaves after the answer; > opens again", () => {
   const modes = registerAgentModes(captureModes().bus, resolveAgentModes({}));
   const mode = (trigger: string) => modes.find((m) => m.trigger === trigger)!;

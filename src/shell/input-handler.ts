@@ -164,6 +164,10 @@ export class InputHandler {
   private autocompleteItems: { name: string; description: string; active?: boolean; menu?: boolean; edit?: boolean }[] = [];
   /** Set while a bare command's choices are open as a menu (see openCommandMenu). */
   private commandMenu = false;
+  /** The mode's settings menu (`/backend ?`) while ← past the picker's
+   *  leftmost choice has it open: Esc in one of its fields and a field set
+   *  come back to it; Esc on it closes it. */
+  private settingsMenu: string | null = null;
   /** The earlier prompts listed by Esc on an empty agent prompt, newest
    *  first, while that list is open (see openRewindMenu). */
   private rewindMenu: Array<{ id: string; text: string }> | null = null;
@@ -614,6 +618,7 @@ export class InputHandler {
     this.activeMode = mode;
     this.modeTextBefore = "";
     this.picking = null;
+    this.settingsMenu = null;
     this.editor.clear();
   }
 
@@ -643,6 +648,7 @@ export class InputHandler {
     this.dismissAutocomplete();
     this.commandMenu = false;
     this.picking = null;
+    this.settingsMenu = null;
     this.activeMode = null;
     this.editor.clear();
     this.view.disableModeKeys();
@@ -663,6 +669,8 @@ export class InputHandler {
     this.view.disableModeKeys();
     const currentMode = this.activeMode!;
     const currentKey = this.modeKey;
+    const settings = this.settingsMenu;
+    this.settingsMenu = null;
     this.activeMode = null;
     this.editor.clear();
     this.view.resetCursor();
@@ -689,6 +697,11 @@ export class InputHandler {
       const again = currentMode.returnToSelf ? this.modesById.get(currentMode.id) : undefined;
       if (again) {
         this.enterMode(again);
+        // A field set in the settings ← opened: back to them, on that field.
+        if (settings && query.startsWith(`${settings} `)) {
+          const field = query.slice(settings.length + 1).split(/\s+/)[0];
+          if (this.openCommandMenu(settings, `${settings} ${field}`)) this.settingsMenu = settings;
+        }
       } else {
         this.ctx.freshPrompt();
       }
@@ -884,13 +897,23 @@ export class InputHandler {
     this.renderModeInput();
   }
 
+  /** Open the mode's settings menu again from one of its fields, on that
+   *  field; false (nothing done) when the input is not one of them. */
+  private backToSettings(settings: string): boolean {
+    const text = this.editor.text;
+    if (!text.startsWith(`${settings} `)) return false;
+    const field = text.slice(settings.length + 1).split(/\s+/)[0];
+    return this.openCommandMenu(settings, field ? `${settings} ${field}` : undefined);
+  }
+
   /**
    * A bare `/command` whose argument has choices (anything answering
    * autocomplete:request for it, e.g. /model, /thinking, /backend) opens
    * those choices as a menu instead of running: ↑↓ move, typing filters,
-   * enter runs the command with the pick, esc closes the menu.
+   * enter runs the command with the pick, esc closes the menu. `select`
+   * names the item to start on, else the current setting.
    */
-  private openCommandMenu(query: string): boolean {
+  private openCommandMenu(query: string, select?: string): boolean {
     if (!query.startsWith("/") || query.includes("\n")) return false;
     const space = query.search(/\s/);
     const command = space === -1 ? query : query.slice(0, space);
@@ -909,7 +932,8 @@ export class InputHandler {
     this.historyIndex = -1;
     this.autocompleteItems = items;
     this.autocompleteActive = true;
-    this.autocompleteIndex = Math.max(0, items.findIndex((it) => it.active));
+    const selected = select === undefined ? -1 : items.findIndex((it) => it.name === select);
+    this.autocompleteIndex = selected >= 0 ? selected : Math.max(0, items.findIndex((it) => it.active));
     this.commandMenu = true;
     this.view.beginFrame();
     try {
@@ -989,7 +1013,17 @@ export class InputHandler {
           this.pickerQuery = "";
         }
         if (key === "prev" || key === "next") picker.cycle(key === "prev" ? -1 : 1);
-        else if (key === "left") picker.focus?.(-1);
+        // ← past the leftmost choice keeps the picks and opens the mode's
+        // settings (/backend <key>) in the input.
+        else if (key === "left" && !picker.focus?.(-1) && picker.settings) {
+          const settings = picker.settings();
+          this.picking = null;
+          picker.commit?.();
+          if (this.openCommandMenu(settings)) {
+            this.settingsMenu = settings;
+            return;
+          }
+        }
         // → moves right through the segments; from the rightmost it returns
         // to the input, keeping and saving every pick.
         else if (key === "right" && !picker.focus?.(1)) {
@@ -1121,6 +1155,11 @@ export class InputHandler {
             this.dismissAutocomplete();
             this.exitMode();
           } else if (this.autocompleteActive) {
+            // In the settings ← opened, Esc in a field's values (or a typed
+            // filter) goes back to the mode's menu, then closes it.
+            const settings = this.commandMenu ? this.settingsMenu : null;
+            if (settings && this.editor.text.trim() !== settings && this.backToSettings(settings)) return;
+            this.settingsMenu = null;
             this.view.beginFrame();
             try {
               this.dismissAutocomplete();
@@ -1132,6 +1171,9 @@ export class InputHandler {
               this.view.endFrame();
             }
           } else if (this.editor.text !== "") {
+            // Typing a field's value (a label, a prompt): back to the settings.
+            if (this.settingsMenu && this.backToSettings(this.settingsMenu)) return;
+            this.settingsMenu = null;
             this.editor.clear();
             this.historyIndex = -1;
             this.renderModeInput();

@@ -949,6 +949,9 @@ export function registerAgentModes(
           return true;
         },
         card: (columns) => modeCard(columns, key ?? mode.trigger),
+        // The mode's own key, also when an alias opened it: the picks are
+        // saved there too (commit).
+        settings: () => `/backend ${mode.trigger}`,
       };
     };
 

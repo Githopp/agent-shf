@@ -91,8 +91,12 @@ export interface ModePicker {
    *  has the model (or preset) only. */
   segments?(): PickerSegment[];
   /** Move the focus one segment left (-1) or right (+1); false at the edge
-   *  (→ on the rightmost segment then closes the picker). */
+   *  (→ on the rightmost segment then closes the picker, ← on the leftmost
+   *  opens `settings`). */
   focus?(delta: -1 | 1): boolean;
+  /** The command whose menu sets the mode up (`/backend ?`): ← past the
+   *  leftmost choice keeps the picks and opens that menu in the input. */
+  settings?(): string;
   /** Lines printed above the prompt for Enter: the mode at a glance,
    *  at most `columns` wide. */
   card?(columns: number): string[];

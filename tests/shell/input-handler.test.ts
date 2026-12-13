@@ -703,8 +703,9 @@ test("Esc and Ctrl-C restore the model from before ←; typing keeps the pick an
   assert.deepEqual(h.log, ["open", "large", "cancel", "open", "large", "cancel", "open", "large"]);
 });
 
-/** A picker with segments left of the model, like agent modes register. */
-function segmentHarness() {
+/** A picker with segments left of the model, like agent modes register;
+ *  `settings` is the command ← past the leftmost one opens. */
+function segmentHarness(settings?: string) {
   const segs = ["h:on", "rw"];
   let focus = segs.length;                    // the model
   const values: Record<string, string> = { "h:on": "h:on", rw: "rw" };
@@ -729,6 +730,7 @@ function segmentHarness() {
           return true;
         },
         card: (columns: number) => [`CARD ${values["h:on"]} ${values.rw} w${columns}`],
+        ...(settings ? { settings: () => settings } : {}),
       }),
     },
   });
@@ -775,6 +777,55 @@ test("segments: Enter prints the mode card above the prompt and sends nothing (a
     h.handler.handleInput("\r");
     assert.deepEqual(h.submitted, ["x"], "the picker closed: typing goes to the input");
   }
+});
+
+test("segments: ← past the leftmost one opens the mode's settings with the picks kept; without settings it stays", async () => {
+  const esc = async (h: Harness) => {
+    h.handler.handleInput("\x1b");
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  };
+  const h = segmentHarness("/set ?");
+  withSetMenu(h);
+  h.handler.handleInput(">");
+  h.handler.handleInput("\x1b[D");                 // the model
+  h.handler.handleInput("\x1b[D");                 // rw
+  h.handler.handleInput("\x1b[B");                 // rw → r
+  h.handler.handleInput("\x1b[D");                 // h:on
+  h.screen.length = 0;
+  h.handler.handleInput("\x1b[D");                 // past it: the settings
+  assert.equal(h.commits(), 1, "the picks are kept and saved");
+  assert.equal(h.values.rw, "r");
+  const shown = h.screen.join("").replace(/\x1b\[[0-9;?<>]*[a-zA-Z]/g, "");
+  assert.match(shown, /\n {3}access +\n/, "the mode's fields are listed");
+  assert.match(shown, /\n {3}label +(\n|$)/);
+
+  h.handler.handleInput("\r");                     // access → its values
+  await esc(h);                                    // Esc: back to the fields
+  h.handler.handleInput("\x1b[B");                 // label
+  h.handler.handleInput("\r");                     // type it
+  type(h, "why");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [{ name: "/set", args: "? label why" }]);
+  h.screen.length = 0;
+  // Set, and back on the fields, on label: Enter types it again.
+  h.handler.handleInput("\r");
+  type(h, "x");
+  await esc(h);                                    // Esc: back to the fields
+  h.handler.handleInput("\r");                     // still on label
+  type(h, "y");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands.at(-1), { name: "/set", args: "? label y" });
+  await esc(h);                                    // Esc on the fields closes them
+  type(h, "hi");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["hi"]);
+  assert.equal(h.commands.length, 2);
+
+  const plain = segmentHarness();
+  plain.handler.handleInput(">");
+  for (let i = 0; i < 4; i++) plain.handler.handleInput("\x1b[D");
+  plain.handler.handleInput("\x1b[B");             // still in the picker, on h
+  assert.equal(plain.values["h:on"], "h:off");
 });
 
 test("segments: Esc restores every segment", async () => {
