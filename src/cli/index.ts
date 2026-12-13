@@ -197,6 +197,7 @@ async function main(): Promise<void> {
         agentPresets.length > 0 ? `${p.warning}←← ↑↓${p.muted} preset` : `${p.warning}←← ↑↓${p.muted} model`,
         `${p.warning}←←← ↑↓${p.muted} rw→r→j→t`,
         `${p.warning}←←←← ↑↓${p.muted} history`,
+        `${p.warning}←←←←←${p.muted} settings`,
         `${p.warning}⏎${p.muted} mode card`,
         `${p.warning}Esc${p.muted} undo`,
       ].join(`${p.muted} · `) + p.reset,

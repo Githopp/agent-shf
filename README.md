@@ -59,7 +59,7 @@ In the agent prompt, press **←**. The thinking level is highlighted, right of 
 | `rw` → `r` → `j` → `t` | what the agent may do: `●` read-write, `○` read-only, `◐` only this project (jailed, step 6), `t` no tools, the terminal alone (step 8) |
 | `h:on` ⇄ `h:off` | terminal history: on, the agent sees your recent commands; off, a fresh *folder agent* that sees none |
 
-With the model highlighted, **type** to search: `deeps` lists every model whose name or provider contains it (the matched letters in white), picks the first, and **↑/↓** step through just those; **⌫** takes a letter back. **→** moves back, **Esc** undoes every change, and any other key keeps the picks and lets you type. What you keep here is saved to `settings.json` when the picker closes.
+With the model highlighted, **type** to search: `deeps` lists every model whose name or provider contains it (the matched letters in white), picks the first, and **↑/↓** step through just those; **⌫** takes a letter back. **→** moves back, **←** past the leftmost switch opens that key's `/backend` menu (its backend, model, system prompt, …), **Esc** undoes every change, and any other key keeps the picks and lets you type. What you keep here is saved to `settings.json` when the picker closes.
 
 ### 4. Enter: the mode at a glance
 
@@ -113,7 +113,7 @@ More in [Make it yours](#make-it-yours) and [Agent modes and presets](docs/usage
 
 ### 9. `/backend`: set up the keys
 
-`> /backend` lists your backend and every key with what it asks and may do. Pick a key, then a field (backend, model, access, history, label, remove), then a value: it is saved to `settings.json` and works at once, no restart. A free key becomes a new key the same way. Here `@ → access → r` made `@` a read-only key, and the menu, opened again, lists it:
+`> /backend` lists your backend and every key with what it asks and may do. Pick a key, then a field (backend, model, access, history, prompt, label, remove), then a value: it is saved to `settings.json` and works at once, no restart. A free key becomes a new key the same way. Here `@ → access → r` made `@` a read-only key, and the menu, opened again, lists it:
 
 ![/backend after @ was set up: the saved line, then the menu with your backend, each key and the free ones](assets/tour/backend.svg)
 

@@ -367,9 +367,15 @@ current one marked:
    model      ash's current model     r    read-only …
    access     terminal only           j    jailed …
    history    on — …                  t    terminal only … (active)
+   prompt     the terminal explainer (built in), added to the backend's own
    label      explain — type a new one
    remove     take ? away
 ```
+
+In an agent prompt, ← past the picker's leftmost switch opens this menu for
+the key you are in (below). There a field you set brings you back to the
+key's menu, on that field, and Esc in a field's values goes back to it; Esc
+on the key's menu closes it.
 
 | Field | Values |
 |---|---|
@@ -378,6 +384,8 @@ current one marked:
 | `access` | `rw`, `r` (read-only), `j` (jailed), `t` (terminal only) |
 | `web` | only with access `j`: `on`, `off` (the key's own `jail.web`) or `default` (the `jail` section's) |
 | `history` | `on`, `off` (a folder agent) |
+| `prompt` | `default` (the terminal helper or explainer agent-sh adds, or with history off the backend's own), a file from `~/.agent-sh/prompts` (each is listed; a path names any other file, saved as `systemPromptFile`), or `text`: Enter leaves `/backend ? prompt text ` in the input to type the instructions on one line (saved as `systemPrompt`). The key's line in `/backend` names its prompt file |
+| `prompt-mode` | only once the key has a prompt of its own: `append` (added to the backend's own instructions) or `replace` (sent instead of them; the access rules stay), as `systemPromptMode` |
 | `label` | Enter leaves `/backend ? label ` in the input: type the name |
 | `remove` | takes the key away; a built-in key (`?`) is turned off (`"?": false`), and the aliases of a removed key go with it. `>` stays |
 
@@ -437,6 +445,7 @@ The ← picker, in an agent mode with the cursor at the start of the input:
   ← ← ←     h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j → t   read-only, jailed, terminal only
             in j, w comes first:  h:on  j  [w:on]  ash … ◐ ❯   ↑↓  the jail's web on ⇄ off
   ← ← ← ←   [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
+  ← ← ← ← ← the mode's settings: the /backend menu of this key (backend, model, prompt, …)
   type  with the model highlighted: search the models (deeps → every deepseek)
   →  back to the right (past the model: back to typing)
   ⏎  show the mode card · Esc  undo every change · changes are saved to settings.json
@@ -444,7 +453,7 @@ The ← picker, in an agent mode with the cursor at the start of the input:
 
 | Key | While the picker is open |
 |---|---|
-| ← / → | move to the switch on the left / right; → past the model goes back to the input |
+| ← / → | move to the switch on the left / right; → past the model goes back to the input, ← past the leftmost switch keeps the picks and opens the mode's settings (the key's [`/backend` menu](#backend-set-up-the-keys): backend, model, system prompt, …) |
 | ↑ / ↓ | change the highlighted switch, or step to the previous / next model |
 | letters | with the model highlighted: search. The models whose name or provider contains the text are listed under the prompt (the matched letters in white), the first is picked, ↑/↓ step through just those; ⌫ takes a letter back |
 | Enter | print the mode card (below) and go back to the input; nothing is sent |
@@ -1056,7 +1065,7 @@ On launch, agent-sh displays a structured startup banner showing:
 - **Model** — current model with provider in brackets (e.g. `deepseek-v4-flash [deepseek]`)
 - **Extensions** — loaded extensions (from CLI `-e`, settings, or `~/.agent-sh/extensions/`)
 - **Skills** — discovered skills (global + project)
-- **Keys** — the characters that open an agent mode, the ← picker as pictograms (`← ↑↓ thinking · ←← ↑↓ model · ←←← ↑↓ rw→r→j→t · ←←←← ↑↓ history · ⏎ mode card · Esc undo`), and the **configurable keys**: the safe keys still free for `agentModes` (see [Choosing trigger characters](#choosing-trigger-characters))
+- **Keys** — the characters that open an agent mode, the ← picker as pictograms (`← ↑↓ thinking · ←← ↑↓ model · ←←← ↑↓ rw→r→j→t · ←←←← ↑↓ history · ←←←←← settings · ⏎ mode card · Esc undo`), and the **configurable keys**: the safe keys still free for `agentModes` (see [Choosing trigger characters](#choosing-trigger-characters))
 
 Set `startupBanner: false` in settings to disable.
 
@@ -1076,7 +1085,7 @@ This means you can run a failing command, then type `> fix this` and the agent k
 |---|---|
 | `/help` | Show available commands |
 | `/model [name]` | Pick a model from a menu; with a name, switch to it directly |
-| `/backend [name]` | In the shell: set up the keys (backend, model, access, history, label; new keys, remove) from menus, saved and live; see [`/backend`](#backend-set-up-the-keys). With a backend name, or `default <name>`, switch your backend. Other frontends: pick a backend from a menu |
+| `/backend [name]` | In the shell: set up the keys (backend, model, access, history, prompt, label; new keys, remove) from menus, saved and live; see [`/backend`](#backend-set-up-the-keys). With a backend name, or `default <name>`, switch your backend. Other frontends: pick a backend from a menu |
 | `/theme [name]` | Switch the colour theme and save it: alone, to the next one (with `default` and `vibe`, a toggle); with a name, to that one |
 | `/thinking [level]` | Pick a reasoning effort from a menu, or set one directly (off, low, medium, high) |
 | `/output [quiet\|normal\|full]` | How much of a turn is drawn; alone, the mode that is on. With a mode it is set and saved as `outputMode`; Ctrl-O cycles them |

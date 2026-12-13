@@ -55,7 +55,9 @@ the access (\fBrw\fR/\fBr\fR/\fBj\fR/\fBt\fR: read-write, read-only, jailed,
 terminal only) and the history (\fBh:on\fR/\fBh:off\fR; off makes a folder
 agent). With a jailed key, the jail's web (\fBw:on\fR/\fBw:off\fR) sits right of
 the access.
-Right moves back; past the model it returns to the input.
+Right moves back; past the model it returns to the input. Left past the
+leftmost switch keeps the picks and opens the mode's settings, the
+\fB/backend\fR menu of that key (backend, model, prompt, ...).
 With the model highlighted, typing searches the models: the ones whose name
 or provider contain the text are listed under the prompt, the first is
 picked, and Up/Down step through just those; Backspace takes a letter back.
@@ -72,6 +74,7 @@ Going between \fBt\fR and the other levels starts a new conversation.
   \(<- \(<- \(<-     h:on  [rw]  ash (strata/swift)  Up/Down: rw/r/j/t
             in j, w comes first:  h:on  j  [w:on]  ash ...  Up/Down: web on/off
   \(<- \(<- \(<- \(<-   [h:on]  rw  ash (strata/swift)  Up/Down: history
+  \(<- \(<- \(<- \(<- \(<- the mode's settings: /backend <key>
 .fi
 .TP
 .B Ctrl-P / Ctrl-N
@@ -179,8 +182,11 @@ with a note to suggest a narrower command.
 .PP
 \fB/backend\fR sets the keys up from the agent prompt: a menu of your backend
 and every key, then a key's fields (\fBbackend\fR, \fBmodel\fR, \fBaccess\fR
-rw/r/j/t, \fBweb\fR for a jailed key, \fBhistory\fR, \fBlabel\fR, \fBremove\fR), then a field's
-values. Each level can be typed: \fB/backend ? backend claude-code\fR,
+rw/r/j/t, \fBweb\fR for a jailed key, \fBhistory\fR, \fBprompt\fR, \fBprompt-mode\fR once
+the key has its own prompt, \fBlabel\fR, \fBremove\fR), then a field's values.
+\fBprompt\fR is \fBdefault\fR, a file from ~/.agent-sh/prompts (or a path), or
+\fBtext\fR followed by the instructions on one line; \fBprompt-mode\fR is
+\fBappend\fR or \fBreplace\fR. Each level can be typed: \fB/backend ? backend claude-code\fR,
 \fB/backend @ access r\fR. A change is saved to \fBagentModes\fR and the keys are
 registered again at once. \fB/backend\fR \fIname\fR or \fB/backend default\fR \fIname\fR
 switches your backend, the one keys without their own ask.

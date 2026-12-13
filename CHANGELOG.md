@@ -10,6 +10,15 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- ← past the leftmost switch of the ← picker keeps the picks and opens the
+  mode's settings: the `/backend <key>` menu of the key you are in (also
+  when an alias opened it). A field set there comes back to that menu, on
+  the field; Esc in a field's values goes back to it, Esc on it closes it.
+  The banner's hint names it (`←←←←← settings`).
+- `/backend <key>` sets the key's system prompt: a `prompt` field
+  (`default`, a file from `~/.agent-sh/prompts` or a path, or `text` typed
+  on one line) and, once the key has its own, `prompt-mode` (`append` or
+  `replace`). The key's line in `/backend` names its prompt file.
 - The ← picker's first switch is the thinking level, right of the model
   (`h:on  rw  ash (strata/swift)  [think:high] ↕ ● ❯`): ↑/↓ step the levels
   the backend declares (ash by default: off, low, medium, high, xhigh; a
