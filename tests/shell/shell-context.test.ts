@@ -237,6 +237,59 @@ test("a backend switched to gets the recent commands the previous backend alread
   assert.doesNotMatch(next, /\$ make/, "after that, only new commands");
 }));
 
+test("a backend that answered before gets the commands it missed, and not the ones it saw", withWindow(10, async () => {
+  const { core } = setup();
+  const activate = withTwoBackends(core);
+  await activate("pi");
+  run(core, "make");
+  assert.match(captureQueryContext(core), /\$ make/, "pi's first query starts at the recent window");
+  run(core, "ls");
+  await activate("claude-code");
+  assert.match(captureQueryContext(core), /\$ make[\s\S]*\$ ls/, "claude-code's conversation never saw them");
+  run(core, "git status");
+  await activate("pi");
+  const back = captureQueryContext(core);
+  assert.match(back, /\$ ls[\s\S]*\$ git status/, "what pi missed while claude-code answered");
+  assert.doesNotMatch(back, /\$ make/, "pi's conversation already had make");
+}));
+
+test("agent:reset-session resets the backend answering then, and leaves the other one's place", withWindow(10, async () => {
+  const { core } = setup();
+  const activate = withTwoBackends(core);
+  await activate("pi");
+  run(core, "make");
+  assert.match(captureQueryContext(core), /\$ make/);
+  await activate("claude-code");
+  run(core, "ls");
+  assert.match(captureQueryContext(core), /\$ make[\s\S]*\$ ls/, "claude-code's first query gets the window");
+  await activate("pi");
+  core.bus.emit("agent:reset-session", {}); // pi answers now: its conversation starts over
+  const reset = captureQueryContext(core);
+  assert.match(reset, /\$ make[\s\S]*\$ ls/, "pi's new conversation gets the recent commands again");
+  run(core, "git status");
+  await activate("claude-code");
+  const other = captureQueryContext(core);
+  assert.match(other, /\$ git status/, "claude-code gets what it missed");
+  assert.doesNotMatch(other, /\$ make|\$ ls/, "claude-code kept what its conversation saw");
+}));
+
+test("history off marks the commands as seen for the backend asking, and for no other", withWindow(10, async () => {
+  const { core } = setup();
+  const activate = withTwoBackends(core);
+  await activate("pi");
+  run(core, "make");
+  core.handlers.call("shell:skip-history-once");
+  const hidden = captureQueryContext(core);
+  assert.doesNotMatch(hidden, /<shell_events>/, "the folder agent is not shown the command");
+  assert.doesNotMatch(hidden, /\$ make/);
+  run(core, "ls");
+  assert.match(captureQueryContext(core), /\$ ls/, "later commands still come");
+  await activate("claude-code");
+  assert.match(captureQueryContext(core), /\$ make[\s\S]*\$ ls/, "claude-code's conversation never saw them");
+  await activate("pi");
+  assert.doesNotMatch(captureQueryContext(core), /<shell_events>/, "pi's conversation had them, history off or not");
+}));
+
 test("a fresh conversation starts with at most shellHistoryWindow commands", withWindow(2, () => {
   const { core } = setup();
   run(core, "one", "two", "three", "four");
