@@ -19,9 +19,11 @@
  *
  * - Models: the ones the agent lists for its session (ACP `models`, or a
  *   `model` config option), switched with `/model` or ← ↑↓ in the prompt.
- * - Sessions: one per backend activation, made in the shell's directory. ACP
- *   cannot move a session, so after a `cd` the next query starts a new one
- *   there (your recent commands come along, as for any new conversation).
+ * - Sessions: made in the shell's directory, and kept: the conversation is
+ *   loaded again when you switch to another backend and back to this one in
+ *   the same folder (ACP loadSession). ACP cannot move a session, so after a
+ *   `cd` the next query starts a new one there (your recent commands come
+ *   along, as for any new conversation).
  * - Tools: the agent's own. Its permission requests are allowed once each,
  *   as agent-sh's other backends run their tools without asking; the
  *   agent's own approval settings still apply.
@@ -329,7 +331,8 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
   let session: { id: string; cwd: string; told?: string } | null = null;
   /** The running process: how it runs, its jail, and whether it can load a session. */
   let running: { key: string; jail: JailSpawn | null; canLoad: boolean } | null = null;
-  /** A session to load in the next process (it was restarted for a change of jail). */
+  /** A session to load in the next process: the agent was restarted for a
+   *  change of jail, or another backend took over and this one is back. */
   let carried: { id: string; cwd: string; told?: string } | null = null;
   let models: ModelState | null = null;
   /** A model picked before the session existed, applied when it opens. */
@@ -402,7 +405,12 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
 
   const disconnect = () => {
     turn?.fail(new Error(`${name} was stopped`));
-    carried = null;
+    // Another backend taking over stops this agent, but the conversation is
+    // not over: the session is kept, and when this backend comes back in the
+    // same folder openSession loads it again (ACP loadSession). In another
+    // folder, or for an agent that cannot load sessions, it opens a new one
+    // there, as it does after a cd.
+    if (session) carried = session;
     stopProcess();
   };
 

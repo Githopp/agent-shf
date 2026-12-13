@@ -92,6 +92,20 @@ async function waitFor(check: () => boolean, ms = 5000): Promise<void> {
   }
 }
 
+/** What the fake agent got from its `n`-th process (1: after the first restart). */
+function sinceProcess(b: Loaded, n = 1): any[] {
+  const all = b.received();
+  let seen = 0;
+  const at = all.findIndex((m) => m.method === "initialize" && ++seen === n + 1);
+  return at === -1 ? [] : all.slice(at + 1);
+}
+
+/** Another backend takes over and this one comes back, as /backend does. */
+async function awayAndBack(b: Loaded): Promise<void> {
+  await b.core.activateBackend("none");
+  await b.core.activateBackend("fake");
+}
+
 test("connects on activation: identity, models for the picker, the ACP handshake", async () => {
   const b = await load();
   assert.deepEqual(b.of("agent:info").at(-1), { name: "fake", version: "9.9", provider: "fake", model: "devstral-small" });
@@ -207,6 +221,57 @@ test("after a cd the next query opens a new session there, bringing recent comma
   assert.match(b.of("ui:info").at(-1).message, /new session in/);
   const prompts = b.received().filter((m) => m.method === "session/prompt").map((m) => m.params.sessionId);
   assert.deepEqual(prompts, ["s1", "s2"]);
+});
+
+test("another backend and back in the same folder: the conversation is loaded, not started anew", async () => {
+  const b = await load({ FAKE_ACP_LOAD: "1" });
+  await ask(b, "hi");
+  assert.equal(b.received().find((m) => m.method === "session/new").params.cwd, b.dir);
+
+  await awayAndBack(b);
+  await ask(b, "hi");
+
+  assert.equal(b.received().filter((m) => m.method === "initialize").length, 2, "the agent was restarted");
+  const again = sinceProcess(b);
+  assert.equal(again.filter((m) => m.method === "session/new").length, 0, "no new session in the same folder");
+  assert.deepEqual(again.filter((m) => m.method === "session/load").map((m) => m.params),
+    [{ sessionId: "s1", cwd: b.dir, mcpServers: [] }]);
+  assert.deepEqual(again.filter((m) => m.method === "session/prompt").map((m) => m.params.sessionId), ["s1"],
+    "the second query goes on in the first session");
+  assert.equal(b.of("agent:response-done").at(-1).response, "Hello world");
+  assert.deepEqual(b.of("agent:error"), []);
+});
+
+test("back in another folder: a new session there, the one from before is not loaded", async () => {
+  const b = await load({ FAKE_ACP_LOAD: "1" });
+  await ask(b, "hi");
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "acp-bridge-switch-"));
+  cleanups.push(() => fs.rmSync(elsewhere, { recursive: true, force: true }));
+  b.setCwd(elsewhere);
+
+  await awayAndBack(b);
+  await ask(b, "hi");
+
+  const again = sinceProcess(b);
+  assert.deepEqual(again.filter((m) => m.method === "session/new").map((m) => m.params.cwd), [elsewhere]);
+  assert.equal(again.filter((m) => m.method === "session/load").length, 0, "a session cannot move");
+  assert.equal(again.filter((m) => m.method === "session/prompt").length, 1);
+  assert.equal(b.of("agent:response-done").at(-1).response, "Hello world");
+});
+
+test("an agent that cannot load sessions opens a new one when this backend comes back", async () => {
+  const b = await load(); // no FAKE_ACP_LOAD: initialize reports loadSession false
+  await ask(b, "hi");
+
+  await awayAndBack(b);
+  await ask(b, "hi");
+
+  const again = sinceProcess(b);
+  assert.equal(again.filter((m) => m.method === "session/load").length, 0);
+  assert.deepEqual(again.filter((m) => m.method === "session/new").map((m) => m.params.cwd), [b.dir],
+    "nothing to load: a new session instead");
+  assert.equal(b.of("agent:response-done").at(-1).response, "Hello world");
+  assert.deepEqual(b.of("agent:error"), []);
 });
 
 test("agents come from settings; without any, vibe when vibe-acp is on PATH", () => {
