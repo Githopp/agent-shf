@@ -57,6 +57,8 @@ declare module "../core/event-bus.js" {
     "shell:prompt-ready": Record<string, never>;
 
     "input-mode:register": import("./host-types.js").InputModeConfig;
+    /** The user opened mode `id` with `key` (a trigger or an alias): the folder its prompt works in is taken now. */
+    "input-mode:activate": { id: string; key: string };
     /** Take the mode `id` back: its trigger and aliases open nothing until
      *  a mode registers them again (agent modes after /backend changed a key). */
     "input-mode:unregister": { id: string };

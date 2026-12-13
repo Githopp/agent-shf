@@ -35,14 +35,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { CONFIG_DIR, JAIL_WEB_DEFAULT, type JailSettings } from "../core/settings.js";
+import { projectRoot } from "../utils/project-root.js";
 
 // ── The project ────────────────────────────────────────────────────
 
 /** The project a jailed run may change: the git work tree around `cwd`, else `cwd`. */
 export function jailRoot(cwd: string): string {
-  const git = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", timeout: 5_000 });
-  const top = git.status === 0 ? git.stdout.trim() : "";
-  return realpathOr(top || cwd);
+  return projectRoot(cwd, 5_000);
 }
 
 /** Why `root` cannot be a jail (it holds the whole system or home), or null. */

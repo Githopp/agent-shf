@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { spawnSync } from "node:child_process";
 import { createCore } from "../../src/core/index.js";
 import activateShellContext from "../../src/shell/shell-context.js";
 import { setSessionOverlay, clearSessionOverlay } from "../../src/core/settings.js";
@@ -27,6 +31,106 @@ test("<cwd> is emitted only under the shell frontend (ctx.shell present)", () =>
   const compCtx = companion.extensionContext({ quit: () => {} });
   activateShellContext(compCtx); // no ctx.shell → agent keeps its own fixed cwd
   assert.doesNotMatch(captureQueryContext(companion), /<cwd>/);
+});
+
+// ── The folder a prompt works in ─────────────────────────────────
+
+const tmp = (prefix: string) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+
+/** A git project with a subfolder: the paths os.tmpdir() really leads to. */
+function gitProject(): { root: string; sub: string } {
+  const dir = tmp("shell-context-repo-");
+  assert.equal(spawnSync("git", ["init", "-q", dir], { encoding: "utf8" }).status, 0, "git init");
+  const root = fs.realpathSync(dir);
+  const sub = path.join(root, "src");
+  fs.mkdirSync(sub);
+  return { root, sub };
+}
+
+/** What `<name>…</name>` says, or null when the text has none. */
+function tag(text: string, name: string): string | null {
+  return new RegExp(`<${name}>([^<]*)</${name}>`).exec(text)?.[1] ?? null;
+}
+
+test("<cwd> before any prompt is the git root of the folder the shell is in", () => {
+  const { root, sub } = gitProject();
+  try {
+    const { core } = setup();
+    core.bus.emit("shell:cwd-change", { cwd: sub });
+    assert.equal(tag(captureQueryContext(core), "cwd"), root);
+    assert.equal(core.handlers.call("cwd"), root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a prompt opened in a subfolder works in the repository root, and says where the shell is", () => {
+  const { root, sub } = gitProject();
+  try {
+    const { core } = setup();
+    core.bus.emit("shell:cwd-change", { cwd: sub });
+    core.bus.emit("input-mode:activate", { id: "agent", key: ">" });
+    const text = captureQueryContext(core);
+    assert.equal(tag(text, "cwd"), root);
+    assert.equal(tag(text, "shell_cwd"), sub);
+    assert.equal(core.handlers.call("cwd"), root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a later cd moves <shell_cwd> only: the prompt's folder stays", () => {
+  const { root, sub } = gitProject();
+  const deep = path.join(sub, "deep");
+  fs.mkdirSync(deep);
+  try {
+    const { core } = setup();
+    core.bus.emit("shell:cwd-change", { cwd: sub });
+    core.bus.emit("input-mode:activate", { id: "agent", key: "?" });
+    core.bus.emit("shell:cwd-change", { cwd: deep });
+    const text = captureQueryContext(core);
+    assert.equal(tag(text, "cwd"), root);
+    assert.equal(tag(text, "shell_cwd"), deep);
+    assert.equal(core.handlers.call("cwd"), root, "tool calls stay in the folder the prompt opened in");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("outside a repository the folder itself is the project, and <shell_cwd> is left out when the shell is there", () => {
+  const dir = tmp("shell-context-plain-");
+  try {
+    const plain = fs.realpathSync(dir);
+    const { core } = setup();
+    core.bus.emit("shell:cwd-change", { cwd: plain });
+    assert.equal(tag(captureQueryContext(core), "cwd"), plain, "before any prompt");
+    core.bus.emit("input-mode:activate", { id: "agent", key: ">" });
+    const text = captureQueryContext(core);
+    assert.equal(tag(text, "cwd"), plain);
+    assert.equal(tag(text, "shell_cwd"), null, "the shell is where the agent works");
+    assert.equal(core.handlers.call("cwd"), plain);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a shell in the agent's folder through a symlink shows no <shell_cwd>: same folder, other spelling", () => {
+  const { root } = gitProject();
+  const linkDir = fs.realpathSync(tmp("shell-context-link-"));
+  const link = path.join(linkDir, "repo-through-link");
+  fs.symlinkSync(root, link, "dir");
+  try {
+    assert.notEqual(link, root, "the shell's spelling of the folder differs");
+    const { core } = setup();
+    core.bus.emit("shell:cwd-change", { cwd: link });
+    core.bus.emit("input-mode:activate", { id: "agent", key: ">" });
+    const text = captureQueryContext(core);
+    assert.equal(tag(text, "cwd"), root, "the agent's folder is the real one");
+    assert.equal(tag(text, "shell_cwd"), null, "the shell is in that same folder");
+  } finally {
+    fs.rmSync(linkDir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("user shell command lands in <shell_events> on next query-context", () => {

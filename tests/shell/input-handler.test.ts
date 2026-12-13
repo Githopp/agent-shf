@@ -1248,6 +1248,43 @@ test("typing at the shell prompt while the !command runs keeps the mode closed",
   assert.deepEqual(h.submitted, []);
 });
 
+test("input-mode:activate fires when the user opens a mode, never when it comes back by itself", async () => {
+  const opened: Array<{ id: string; key: string }> = [];
+  const h = makeHarness({ aliases: ["#"], mode: stayingMode });
+  h.bus.on("input-mode:activate", (e) => opened.push(e));
+
+  // The trigger keystroke, then an alias: each opens a prompt, on that key.
+  h.handler.handleInput(">");
+  h.handler.handleInput("\x03");
+  h.handler.handleInput("#");
+  assert.deepEqual(opened, [{ id: "agent", key: ">" }, { id: "agent", key: "#" }]);
+
+  // The answer comes back in the prompt the query was asked in.
+  type(h, "hi");
+  h.handler.handleInput("\r");
+  assert.equal(h.handler.handleProcessingDone(), true);
+  assert.equal(opened.length, 2, "the mode returning after an answer is the same prompt");
+
+  // So does a /command that leaves the mode open.
+  type(h, "/help\r");
+  assert.deepEqual(h.commands.map((c) => c.name), ["/help"]);
+  assert.equal(opened.length, 2, "the mode a command returns to is the same prompt");
+
+  // And a !command bringing it back.
+  type(h, "!ls\r");
+  commandDone(h, "ls");
+  h.bus.emit("shell:prompt-ready", {});
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(opened.length, 2, "the mode back after !command is the same prompt");
+
+  // input-mode:run does open one: on the key the mode was last opened with.
+  h.handler.handleInput("\x03");
+  h.bus.emit("input-mode:run", { id: "agent", query: "explain" });
+  assert.deepEqual(h.submitted, ["hi", "explain"]);
+  assert.deepEqual(opened.at(-1), { id: "agent", key: "#" });
+  assert.equal(opened.length, 3);
+});
+
 test("Ctrl-C leaves an open mode, dropping what was typed; the kitty form too", () => {
   const empty = makeHarness();
   empty.handler.handleInput(">");

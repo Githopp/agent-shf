@@ -467,7 +467,7 @@ export class InputHandler {
         // multi-char chunk), and never on a line the shell may already fill.
         if (mode && data.length === 1 && this.lineBuffer === "" && !this.lineUnknown
           && !this.ctx.isForegroundBusy()) {
-          this.enterMode(mode, ch);
+          this.openMode(mode, ch);
           return;
         }
         this.trackKey(ch);
@@ -629,6 +629,16 @@ export class InputHandler {
     this.drawPrompt(false);
   }
 
+  /** The user opened `mode` with `key` (its trigger keystroke, or a query
+   *  handed over by input-mode:run): the rest of the system takes the folder
+   *  its prompt works in now. A mode that comes back by itself (after an
+   *  answer, a /command or a !command) is the same prompt: it calls
+   *  enterMode directly. */
+  private openMode(mode: InputModeConfig, key?: string): void {
+    this.enterMode(mode, key);
+    this.bus.emit("input-mode:activate", { id: mode.id, key: this.modeKey });
+  }
+
   private exitMode(): void {
     this.dismissAutocomplete();
     this.commandMenu = false;
@@ -707,7 +717,7 @@ export class InputHandler {
     const mode = this.modesById.get(id);
     if (!mode || !query.trim() || this.activeMode || this.lineBuffer !== "" || this.lineUnknown || this.inPaste
       || this.ctx.isForegroundBusy() || this.ctx.isAgentActive()) return;
-    this.enterMode(mode);
+    this.openMode(mode);
     this.submitQuery(query.trim());
   }
 

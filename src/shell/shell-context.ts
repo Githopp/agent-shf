@@ -1,16 +1,21 @@
 /** Tracks PTY commands and cwd, spills long outputs, contributes per-query
  *  `<shell_events>` (fresh user exchanges) and — under the shell frontend —
- *  `<cwd>`. Frontends without a PTY skip this. */
+ *  the agent's folder as `<cwd>`, and the shell's as `<shell_cwd>` once they
+ *  differ. Frontends without a PTY skip this. */
 import type { ExtensionContext } from "./host-types.js";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { getSettings } from "../core/settings.js";
 import { spillOutput } from "../utils/shell-output-spill.js";
+import { projectRoot } from "../utils/project-root.js";
 
-// The cwd-drift note applies only under the shell frontend (where the agent shares
-// the user's cwd); other frontends own a fixed cwd.
+// The cwd notes apply only under the shell frontend: there the agent works in the
+// project folder taken when its prompt opened, while the user's shell moves on.
 const SHELL_EVENTS_NOTE = `When the user runs shell commands, they appear as \`<shell_events>\` inside \`<query_context>\` on your next turn — use them to ground "fix this" / "what just happened" requests.`;
 
-const CWD_DRIFT_NOTE = `\`<cwd>\` is the working directory your own tool calls run in: relative paths resolve against it, and it follows the user's shell \`cd\`, so it can change from one turn to the next. Always act on the latest \`<cwd>\`, not one from earlier in the conversation.`;
+const CWD_DRIFT_NOTE = `\`<cwd>\` is the project folder your tool calls run in (relative paths resolve there): the git root ` +
+  `of the folder the user was in when they opened this agent prompt, or that folder itself outside git. It does not ` +
+  `follow later \`cd\`s. \`<shell_cwd>\`, when present, is the folder the user's shell is in now; a command you suggest ` +
+  `for the user runs there.`;
 
 const PREFERENCES_NOTE = `Treat the user's commands as standing preferences: check them for recurring patterns and apply them proactively, without waiting to be asked.`;
 
@@ -36,13 +41,31 @@ interface ShellExchange {
 
 export default function activate(ctx: ExtensionContext): void {
   const { bus } = ctx;
-  // The agent shares the user's cwd only under the shell frontend (which installs
-  // ctx.shell); other frontends — e.g. ashi — keep their own fixed cwd.
+  // The agent's folder is the user's, learned from the shell, only under the
+  // shell frontend (which installs ctx.shell); other frontends — e.g. ashi —
+  // keep their own fixed cwd.
   const ownsAgentCwd = !!(ctx as { shell?: unknown }).shell;
 
   const exchanges: ShellExchange[] = [];
   let nextId = 1;
-  let currentCwd = process.cwd();
+  /** The folder the user's shell is in now. */
+  let shellCwd = process.cwd();
+  /** The folder the agent works in, taken from the shell when the user opened
+   *  a prompt; null before the first one. */
+  let agentFolder: string | null = null;
+  /** projectRoot per folder, asked once: the cwd advice runs on every tool call. */
+  const roots = new Map<string, string>();
+  const rootOf = (dir: string): string => {
+    let root = roots.get(dir);
+    if (root === undefined) {
+      root = projectRoot(dir);
+      roots.set(dir, root);
+    }
+    return root;
+  };
+  /** The agent's folder: the one its prompt opened in, or, before any, the
+   *  project of where the shell is now. */
+  const agentCwd = (): string => agentFolder ?? rootOf(shellCwd);
   let agentShellActive = false;
   let nextUserExcluded = false;
   /** Newest exchange id the agent's conversation has seen. */
@@ -107,12 +130,18 @@ export default function activate(ctx: ExtensionContext): void {
     });
   });
 
-  bus.on("shell:cwd-change", (e) => { currentCwd = e.cwd; });
+  // The shell moved: what an open prompt works in does not move with it.
+  bus.on("shell:cwd-change", (e) => { shellCwd = e.cwd; });
   bus.on("shell:agent-exec-start", () => { agentShellActive = true; });
   bus.on("shell:agent-exec-done", () => { agentShellActive = false; });
   bus.on("shell:user-exec-exclude-next", () => { nextUserExcluded = true; });
 
-  if (ownsAgentCwd) ctx.advise("cwd", () => currentCwd);
+  if (ownsAgentCwd) {
+    // A prompt opened: its folder is this one's project, whatever the shell
+    // does next.
+    bus.on("input-mode:activate", () => { agentFolder = projectRoot(shellCwd); });
+    ctx.advise("cwd", () => agentCwd());
+  }
 
   // Advise the core handler directly: this loads before the agent host
   // attaches `ctx.agent`, so the sugar isn't available yet.
@@ -140,9 +169,8 @@ export default function activate(ctx: ExtensionContext): void {
         : fresh.map(formatExchangeTruncated).filter(Boolean).join("\n");
       if (text) shellEvents = `<shell_events>\n${text}\n</shell_events>`;
     }
-    const part = ownsAgentCwd
-      ? [`<cwd>${currentCwd}</cwd>`, shellEvents].filter(Boolean).join("\n")
-      : shellEvents;
+    const part = [ownsAgentCwd ? cwdContext(agentCwd(), shellCwd) : "", shellEvents]
+      .filter(Boolean).join("\n");
     return [base, part].filter(Boolean).join("\n\n");
   });
 
@@ -201,6 +229,25 @@ export default function activate(ctx: ExtensionContext): void {
 
 function formatExchangeTruncated(ex: ShellExchange): string {
   return formatExchange(ex, ex.output);
+}
+
+/** `dir` with its symlinks followed; as given when it cannot be read that way. */
+function realPath(dir: string): string {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return dir;
+  }
+}
+
+/** The agent's folder as `<cwd>`, and the user's shell folder as `<shell_cwd>`
+ *  when it has moved elsewhere: a command suggested for them runs there. The
+ *  shell's real path is what decides, so a shell that reached the agent's
+ *  folder through a symlink is not shown a second spelling of it. */
+function cwdContext(agent: string, shell: string): string {
+  const lines = [`<cwd>${agent}</cwd>`];
+  if (realPath(shell) !== agent) lines.push(`<shell_cwd>${shell}</shell_cwd>`);
+  return lines.join("\n");
 }
 
 function formatExchange(ex: ShellExchange, output: string): string {

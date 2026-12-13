@@ -52,10 +52,12 @@ test("companion frontend (no ctx.shell): shell_events explained, but no cwd-drif
   assert.ok(!p.includes("tool calls run in"), "no cwd-drift guidance when the agent owns its own fixed cwd");
 });
 
-test("shell frontend (ctx.shell present): <cwd> is explained as following the user's cd", async () => {
+test("shell frontend (ctx.shell present): <cwd> is explained as the project folder taken when the prompt opened", async () => {
   const ctx = await activeAgentCtx();
   (ctx as { shell?: unknown }).shell = {};
   activateShellContext(ctx);
   const p = ctx.call("system-prompt:build") as string;
   assert.ok(p.includes("tool calls run in"), "cwd-drift guidance present under the shell frontend");
+  assert.ok(p.includes("does not follow later"), "the folder stays where the prompt opened");
+  assert.ok(p.includes("<shell_cwd>"), "the shell's own folder is explained alongside it");
 });
