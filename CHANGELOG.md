@@ -224,6 +224,26 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Changed
 
+- The agent's folder is taken when you open a mode, not followed: the git
+  root of the folder your shell is in then (or that folder itself outside
+  git), kept while the mode is open, also through `!cd`. Every backend works
+  there — ash's tools, claude-code, pi, Vibe, and the jail's project — and
+  the agent sees it as `<cwd>`, with your shell's folder as `<shell_cwd>`
+  when they differ. Asked from another folder than its last query, a backend
+  starts a new conversation and says `(new conversation in ~/path)`, with
+  your recent commands when history is on; from the same folder it goes on,
+  also after closing and reopening the mode.
+- pi-bridge runs the `pi` you have installed as a process of its own
+  (`pi --mode rpc`, from `pi.executable` in settings or `pi` on PATH), not an
+  embedded SDK: it is your pi, with its settings in `~/.pi/agent`, its
+  models, auth and extensions, and its updates come with it. Another folder
+  starts a new pi there; a change of jail restarts it in the same folder with
+  the conversation carried over. The bridge has no npm dependencies any more,
+  so `agent-sh install pi-bridge` only copies it and the Nix package
+  `.#pi-bridge` is a plain copy like `.#acp-bridge`; agent-sh's background
+  bridge updates and the daily CI job no longer touch pi. An existing install
+  keeps its old copy: reinstall with `agent-sh install pi-bridge --force`,
+  or, on Nix, link `.#pi-bridge` from the store again.
 - Every agent-mode key has a colour of its own (`>` takes the palette's
   accent, cyan unless a theme changes it, `#` is magenta, `?` yellow,
   `-` green …; no other key is cyan), used for its sign in
@@ -266,6 +286,14 @@ Releases before this file are recorded in the git tags and GitHub releases.
   typed, and when it is done the mode opens again by itself, the same key and
   an empty input, without asking the agent anything; the output reaches the
   agent with your next query. A `followUp` left in settings.json is ignored.
+
+### Removed
+
+- The opencode bridge (backend `opencode`), with its jail harness and the
+  jail's `ingressPort` / `ingress()` option, which only `opencode serve`
+  used. The `opencode` and `opencode-go` model providers for ash (OpenCode
+  Zen) stay, and so do `opencode.json` and `.opencode` in the jail's
+  protected files.
 
 ### Fixed
 

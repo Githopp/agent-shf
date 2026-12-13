@@ -115,7 +115,7 @@ Picking a narrower type makes host requirements explicit. Under a mismatch (exte
 
 ### `ctx.agent` — agent host surface
 
-Attached by `activateAgent(ctx)` (called from `src/cli/index.ts` and from library hosts). `ctx.agent` is present whenever the ash agent host has been activated, regardless of which backend is currently active. Bridges (claude-code, opencode, pi) coexist as alternate backends and still see `ctx.agent`; they simply don't drive AgentLoop.
+Attached by `activateAgent(ctx)` (called from `src/cli/index.ts` and from library hosts). `ctx.agent` is present whenever the ash agent host has been activated, regardless of which backend is currently active. Bridges (claude-code, pi, ACP agents) coexist as alternate backends and still see `ctx.agent`; they simply don't drive AgentLoop.
 
 | Property | Type | Description |
 |---|---|---|
@@ -300,10 +300,10 @@ bus.emit("agent:register-backend", {
 
 A getter is read each time a query is routed, so `jail` can say whether the host can build one here (`call("sandbox:jail-status")` → `{ available, web }`). A backend that runs its own tools holds a jail by starting its whole process in one:
 
-- `call("sandbox:jail-spawn", { argv, cwd, env, extraEnv?, harness?, jail, readOnlyProject?, own?, support?, ingressPort? })` returns `{ file, args, env, check(), done(), ingress? }` (or `{ error }`): spawn `file` with `args` and `env`. `harness` names the backend's own files to keep (`claude-code`, `pi`, `opencode`, `vibe`; another name gets an empty home), `own` adds writable folders of its own, `ingressPort` hands out a socket to a server inside (`ingress()` → `{ url, close }`). `check().note` after a turn and `done().note` when the process ends say what the jail moved or refused.
+- `call("sandbox:jail-spawn", { argv, cwd, env, extraEnv?, harness?, jail, readOnlyProject?, own?, support? })` returns `{ file, args, env, check(), done() }` (or `{ error }`): spawn `file` with `args` and `env`. `harness` names the backend's own files to keep (`claude-code`, `pi`, `vibe`; another name gets an empty home), `own` adds writable folders of its own, `support` read-only paths it needs (its own install, when under your home). `check().note` after a turn and `done().note` when the process ends say what the jail moved or refused.
 - `call("sandbox:jail-instructions", { cwd, jail, readOnlyProject?, harness?, shell?, suggest? })` returns `{ text, web }`: what to tell the agent about its jail.
 
-A jail is fixed when the process starts: a submit with other jail options (or none) means a restart. See the claude-code, ACP, opencode and pi bridges.
+A jail is fixed when the process starts: a submit with other jail options (or none) means a restart. See the claude-code, ACP and pi bridges.
 
 ### Event protocol
 
@@ -399,7 +399,7 @@ Built-in extensions load first (via a declarative manifest), then user extension
 
 ### Real-world bridges
 
-The echo-backend shows the protocol. The `examples/extensions/` directory has three production bridges that wire real agent SDKs into agent-sh. All are **pure protocol translators** — they map the external SDK's event stream to agent-sh's bus events, and that's it. None bundle any tools of their own; each external agent uses its own built-in tools as-is.
+The echo-backend shows the protocol. The `examples/extensions/` directory has three production bridges that wire real coding agents into agent-sh. All are **pure protocol translators** — they map the external agent's events to agent-sh's bus events, and that's it. None bundle any tools of their own; each external agent uses its own built-in tools as-is.
 
 PTY-access tools (`terminal_read`, `terminal_keys`, `user_shell`) are deliberately *not* part of a bridge's job. They're opt-in capabilities that live in their own extensions, registered per backend in that backend's tool format. Keeping this separation means bridges stay narrow and composable.
 
@@ -422,38 +422,22 @@ cd ~/.agent-sh/extensions/claude-code-bridge && npm install
 
 #### Pi Bridge (`pi-bridge/`)
 
-Runs [pi's coding agent](https://github.com/nickarrow/pi) in-process. Pi brings its own model registry, provider settings, session management, and tools.
+Runs the [pi](https://github.com/earendil-works/pi-mono) you have installed as a process of its own: `pi --mode rpc`, spoken to in JSON lines over its stdin and stdout. Pi brings its own models, provider settings, session management and tools.
 
 ```bash
-cp -r examples/extensions/pi-bridge ~/.agent-sh/extensions/
-cd ~/.agent-sh/extensions/pi-bridge && npm install
-# Requires: pi configured separately (~/.pi/settings.json)
+agent-sh install pi-bridge      # copies it; the bridge has no npm dependencies
+# Requires: pi itself, on PATH or named by pi.executable in settings.json
 ```
 
 **How it works:**
 
-1. **Registers as backend** with an async `start()` — pi needs to boot (load config from `~/.pi/`, create services, initialize tools)
-2. **Subscribes to pi's event stream** (`session.subscribe`) — maps pi events to agent-sh events:
+1. **Registers as backend** with an async `start()`, which starts `pi --mode rpc` in the agent's folder (`pi.executable`, else the `pi` on PATH)
+2. **Speaks pi's RPC protocol** — prompts and commands go in by id; pi's session events come back and map to agent-sh events:
    - `message_update` → `agent:response-chunk` or `agent:thinking-chunk`
    - `tool_execution_start/update/end` → `agent:tool-started`, `agent:tool-output-chunk`, `agent:tool-completed`
-   - `agent_end` → `agent:response-done` + `agent:processing-done`
-3. **Session management** — `agent:reset-session` creates a new pi session via `runtime.newSession()`
-
-#### OpenCode Bridge (`opencode-bridge/`)
-
-Runs [opencode](https://opencode.ai/) in-process via `@opencode-ai/sdk`. The SDK boots an embedded HTTP server the bridge talks to; opencode brings its own models, tools, and `opencode auth login` credentials.
-
-```bash
-cp -r examples/extensions/opencode-bridge ~/.agent-sh/extensions/
-cd ~/.agent-sh/extensions/opencode-bridge && npm install
-# Requires: opencode configured separately (opencode auth login)
-```
-
-**How it works:**
-
-1. **Registers as backend** with an async `start()` that calls `createOpencode()` to boot the embedded server and open a session
-2. **Subscribes to the SDK's event stream** (`client.event.subscribe()`, iterated with `for await`) — maps opencode events to agent-sh events (`agent:response-chunk`, `agent:tool-started`, …)
-3. **Cancellation and reset** — `agent:cancel-request` and `agent:reset-session` are wired to the SDK's abort and new-session calls
+   - `agent_end` → `agent:response-done`; `agent_settled` → `agent:processing-done`
+3. **One process per folder and jail** — another folder starts a new pi with a new conversation; a change of jail restarts it in the same folder, its session file carried over (`--session`)
+4. **Adds one pi extension** (`-e rpc-extension.js`) for what agent-sh's modes ask for: the mode's system prompt, the jail's notes, and `suggest_command`
 
 #### Adding PTY access to a bridge
 
@@ -464,7 +448,7 @@ None of the bridges bundle PTY tools. If you want the external agent to observe 
 - **`user_shell`** — emits `shell:exec-request` and awaits the result, for `cd`/`export`/`source`-level state mutation
 - **`command-suggest`** — registers `suggest_command`, which emits `shell:queue-command` so the command is typed into the next shell prompt for review
 
-For pi, this is a standalone extension that registers with pi's `customTools` (via `ctx.call` or a pi-specific hook). For Claude Code, the SDK accepts MCP servers in `query()` options — so the companion extension builds the MCP server and either forks the bridge or coordinates with it via a handler to attach the server.
+For pi, this is a pi extension loaded by the `pi` you have installed — the bridge passes its own `rpc-extension.js` the same way — registering the tool through pi's `registerTool`. For Claude Code, the SDK accepts MCP servers in `query()` options — so the companion extension builds the MCP server and either forks the bridge or coordinates with it via a handler to attach the server.
 
 #### Writing your own bridge
 
@@ -475,7 +459,7 @@ All three bridges follow the same 4-step structure:
 3. **Map the agent's events** to agent-sh bus events (response chunks, tool starts/completions, thinking, errors)
 4. **Handle cancellation and reset** — wire `agent:cancel-request` and `agent:reset-session`
 
-The difference between the bridges is just SDK shape: Claude Code and opencode expose async iterators you `for await` over; pi uses a subscription callback. The translation layer is the same. Keep PTY tools out — they belong in companion extensions.
+The difference between the bridges is the shape of what they speak: an SDK's async iterator you `for await` over (claude-code), JSON lines over a child process's stdin and stdout (pi), or an agent's protocol over the pipes of a subprocess (ACP). The translation layer is the same. Keep PTY tools out — they belong in companion extensions.
 
 ##### Forwarding query context
 
@@ -564,6 +548,15 @@ Multiple advisors chain — each wraps the last. First advisor to not call `next
 Handlers are reserved for **high-power use cases** where multiple independent extensions need to compose behavior on the same operation. Simple read/write access to internals is exposed as direct methods on `ExtensionContext` instead.
 
 ### Built-in handlers
+
+#### Core handlers
+
+Defined by `createCore()` before any extension loads, so every host has them:
+
+| Handler | Signature | Description |
+|---|---|---|
+| `cwd` | `() → string` | The folder the agent works in. The `shell-context` built-in advises it with the agent's folder: the git root of the folder the mode opened in, or that folder outside git, which a later `cd` does not move. Without the built-in: `process.cwd()`. |
+| `diff:compute` | `(oldText: string \| null, newText: string) → DiffResult` | Line-level diff of two texts (`oldText` null: a new file): `{ hunks, added, removed, isIdentical, isNewFile }`, a hunk being `{ lines }` and a line `{ type: "context" \| "added" \| "removed", oldNo, newNo, text }` — the type `render:result-body` draws diffs from. For extensions without their own copy of agent-sh. |
 
 #### Agent loop handlers
 

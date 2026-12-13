@@ -18,10 +18,15 @@ runs your normal shell (bash, zsh or fish) in a pseudo-terminal.
 Commands, aliases, vim and tmux behave as usual.
 Typing a trigger character at the start of an empty line, \fB>\fR by default,
 opens an agent prompt instead.
-The agent sees your working directory and your recent commands with their output.
+The agent works in the folder its prompt opened in: the git root of the folder
+your shell is in then, or that folder itself outside git. A later \fBcd\fR,
+also a \fB!cd\fR in the prompt, does not move it; opening a mode again does.
+The agent sees its folder as \fB<cwd>\fR, your shell's as \fB<shell_cwd>\fR
+when they differ, and your recent commands with their output.
 .PP
 Which agent answers is the \fIbackend\fR: \fBash\fR (built in, any OpenAI-compatible
-API), or a bridge to \fBclaude-code\fR, \fBpi\fR or \fBopencode\fR.
+API), or a bridge to \fBclaude-code\fR, \fBpi\fR, or an ACP agent such as
+\fBVibe\fR.
 .SH KEYS
 At an empty shell prompt:
 .TP
@@ -119,9 +124,9 @@ asked anything; the output reaches it with your next query.
 Text typed while an agent works does not reach the shell: it waits at the end
 of the spinner line and Enter hands it to the agent. ash takes it into the
 running turn at its next step (the spinner counts what waits, \fB1 queued\fR);
-claude-code, pi, opencode and ACP agents ask it as the next query of the same
-key when the turn ends. Backspace edits it, Esc clears it, Ctrl-C cancels the
-turn and says what was never taken (\fBnot sent (cancelled):\fR \fItext\fR).
+claude-code, pi and ACP agents ask it as the next query of the same key when
+the turn ends. Backspace edits it, Esc clears it, Ctrl-C cancels the turn and
+says what was never taken (\fBnot sent (cancelled):\fR \fItext\fR).
 Text left unsent goes back into the mode's input when the turn ends.
 .SH LEAVING AND RESTARTING
 Type \fBexit\fR or press \fBCtrl-D\fR at the shell prompt, run \fBagent-sh exit\fR,
@@ -184,8 +189,8 @@ The options of a mode:
 .TP
 .B readOnly
 No file writes. On ash and claude-code, shell commands run inside a
-bubblewrap read-only sandbox (none at all without bubblewrap); pi, opencode
-and ACP agents run whole in the jail (below) with the project read-only.
+bubblewrap read-only sandbox (none at all without bubblewrap); pi and ACP
+agents run whole in the jail (below) with the project read-only.
 Commands that would change something are staged at your prompt for you to
 review and run.
 .TP
@@ -196,12 +201,13 @@ command staged at your prompt, shown once as \fB\(-> at your prompt:\fR
 \fIcommand\fR and not as a tool run.
 .TP
 .B jail
-The agent changes files only in the project around your directory (its git
-work tree, else the directory itself). It works in a bubblewrap jail built
-from nothing: the system read-only, the project writable, an empty home, a
-private \fB/tmp\fR, and the nix daemon, so \fBnix run nixpkgs#\fIpackage\fR gives
-it any tool without installing it, also with the web off. On ash the jail
-holds its tools; claude-code, pi, opencode and ACP agents run whole in it,
+The agent changes files only in the agent's folder (the git work tree of the
+folder the mode opened in, else that folder itself). It works in a bubblewrap
+jail built from nothing: the system read-only, the project writable, an
+empty home, a private \fB/tmp\fR, and the nix daemon, so
+\fBnix run nixpkgs#\fIpackage\fR gives it any tool without installing it, also
+with the web off. On ash the jail
+holds its tools; claude-code, pi and ACP agents run whole in it,
 keeping their own settings read-only and their sessions shared. Files that
 run code later (\fB.git/config\fR, \fB.git/hooks\fR, agent settings) stay
 read-only; one that appears is moved to \fB~/.agent-sh/jail/quarantine\fR.
@@ -239,7 +245,7 @@ value left in settings.json is dropped when the key is saved.
 .PP
 A mode with \fBreadOnly\fR, \fBterminalOnly\fR, \fBjail\fR or a system prompt only
 runs on a backend that enforces it (ash and claude-code enforce all four; pi
-\fBreadOnly\fR, \fBjail\fR and system prompts; opencode and ACP agents
+\fBreadOnly\fR, \fBjail\fR and system prompts; ACP agents
 \fBreadOnly\fR and \fBjail\fR, both only where a jail can be built).
 On any other backend ash answers the query instead; the prompt names ash and
 says why. Only without ash is the query refused, never run unrestricted.

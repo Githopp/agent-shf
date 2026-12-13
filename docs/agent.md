@@ -29,7 +29,7 @@ The key insight: **the agent is a loop, not a single call**. The LLM calls tools
 
 Every query draws on two distinct streams of context:
 
-- **Shell context** — the user's terminal activity (commands + outputs) plus the live cwd. This is what lets ash understand "fix this" after you ran a failing command, and what keeps it anchored in the right working directory across compactions. The current cwd is wrapped as `<cwd>` (always) and new shell activity since the last turn as `<shell_events>` (when there is any), both nested inside the per-query `<query_context>` envelope and prepended to your user message.
+- **Shell context** — the user's terminal activity (commands + outputs) plus the agent's folder. This is what lets ash understand "fix this" after you ran a failing command, and what keeps it anchored in the right working directory across compactions. The agent's folder is wrapped as `<cwd>` (always), the user's shell folder as `<shell_cwd>` (when it differs) and new shell activity since the last turn as `<shell_events>` (when there is any), all nested inside the per-query `<query_context>` envelope and prepended to your user message.
 - **Conversation state** — the OpenAI chat messages array (`user`/`assistant`/`tool` messages). This is the LLM's memory of what it already said and did within this session.
 
 The two streams don't overlap: agent tool outputs live only in the conversation, and shell context tracks only user-initiated activity. When either stream grows large, ash has escape hatches rather than silent truncation:
@@ -41,7 +41,7 @@ Compaction is pluggable: the stock `conversation:compact` handler ships without 
 
 ## System Prompt
 
-The system prompt is assembled once per `cwd` and cached (invalidated when the working directory changes), so the prefix is stable for provider-side prompt caching. It includes:
+The system prompt is assembled once per `cwd` — the agent's folder — and cached (invalidated when that folder changes), so the prefix is stable for provider-side prompt caching. It includes:
 
 1. **Identity** — "You are ash, an AI coding assistant running inside agent-sh..." (advisable via `system-prompt:identity`)
 2. **Frontend surface** — the active frontend's self-description, placed right after the identity (advisable via `system-prompt:frontend`; omitted when none)
@@ -188,7 +188,7 @@ Extensions can add tools that cross the shell↔agent boundary via `shell:exec-r
 
 \* `conversation_recall` is not a core tool — it's registered by the `rolling-history` extension, which ships dormant (no backend activates it stock). Every other row is a core tool registered by `activateAgent(ctx)`.
 
-**Common pattern**: all file-based tools resolve relative paths from the current working directory, looked up via the `cwd` handler (`ctx.call("cwd")`). The shell-context built-in advises this with the PTY-tracked cwd; without it, tools fall back to `process.cwd()`.
+**Common pattern**: all file-based tools resolve relative paths from the working directory, looked up via the `cwd` handler (`ctx.call("cwd")`). The shell-context built-in advises this with the agent's folder, taken when the mode opened: the git root of the folder the user's shell was in then, or that folder outside git. A `cd` after that does not move it; opening a mode again does. Without the built-in, tools fall back to `process.cwd()`.
 
 ### Tool-specific enhancements
 

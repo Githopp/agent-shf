@@ -52,7 +52,7 @@ ashi -e claude-code-bridge --backend claude-code  # swap the agent backend
 -e, --extensions     Extra extensions to load (comma-separated)
 ```
 
-The built-in backend is `ash`. To use a different one (claude-code, opencode, pi), load the corresponding bridge extension with `-e` and pass `--backend <name>`.
+The built-in backend is `ash`. To use a different one (claude-code, pi), load the corresponding bridge extension with `-e` and pass `--backend <name>`.
 
 ### Management subcommands
 

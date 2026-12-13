@@ -156,7 +156,7 @@ that must surround custom execution adapters as well, advise `tool:execute`;
 | Method | Description |
 |---|---|
 | `bus` | The event bus — same one extensions use. See [Extensions: Event Bus](extensions.md#event-bus) |
-| `handlers` | Named handler registry for `define`/`advise`/`call`. Core defines `cwd` (returns `process.cwd()`); shell-context advises it with the PTY-tracked value when loaded |
+| `handlers` | Named handler registry for `define`/`advise`/`call`. Core defines `cwd` (returns `process.cwd()`) and `diff:compute(oldText \| null, newText)`, which returns a `DiffResult`; under the shell frontend, shell-context advises `cwd` with the agent's folder (taken when a mode opens) |
 | `activateBackend(name?)` | Activates the named (or persisted-default) agent backend. Call after loading extensions and emitting `core:extensions-loaded` |
 | `extensionContext(opts)` | Creates an `ExtensionContext` — use this to load extensions in library mode |
 | `kill()` | Clean shutdown |

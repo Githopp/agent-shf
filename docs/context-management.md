@@ -38,7 +38,7 @@ Owned by `LiveView` (`src/agent/live-view.ts`). This is the OpenAI-shaped messag
 - Assistant messages (the LLM's replies)
 - Tool calls and tool results
 
-The two streams merge at one point: when the user submits a new query, the current cwd is wrapped inside `<cwd>` and any new shell events inside `<shell_events>` (both nested in the per-query `<query_context>` envelope) and prepended to that user message. They then live inside the conversation array as regular bytes, but they are never stored separately in both places.
+The two streams merge at one point: when the user submits a new query, the agent's folder is wrapped inside `<cwd>` (the shell's own as `<shell_cwd>` when it differs) and any new shell events inside `<shell_events>` (all nested in the per-query `<query_context>` envelope) and prepended to that user message. They then live inside the conversation array as regular bytes, but they are never stored separately in both places.
 
 ## How shell activity reaches the LLM
 
@@ -46,7 +46,7 @@ Each exchange (a shell command + output) gets a sequential `id` as it's captured
 
 Shell context contributes to the per-query `query-context:build` handler (the `shell-context` extension advises it directly; extensions can equivalently use `ctx.agent.registerContextProducer(name, fn, { mode: "per-query" })`):
 
-1. The producer always emits `<cwd>...</cwd>` with the live PTY-tracked cwd, so every user message anchors where the agent is right now (immune to compaction confusion over historical cwds).
+1. The producer always emits `<cwd>...</cwd>` with the agent's folder — the git root of the folder the mode was opened in, or that folder itself outside git, kept while the mode is open — so every user message anchors where the agent works (immune to compaction confusion over historical cwds). The shell's own folder comes as `<shell_cwd>...</shell_cwd>` when it differs.
 2. If there are exchanges with id > `lastSeq`, it appends `<shell_events>...</shell_events>` with the deltas; the cursor then advances to the new high-water mark.
 3. The dispatcher composes the result with any other per-query producer output and wraps the whole bundle in `<query_context>...</query_context>`, prepended to the user's query inside a single user message.
 

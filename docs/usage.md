@@ -76,7 +76,7 @@ agent-sh init                   # scaffold ~/.agent-sh/ (settings.json + setting
 agent-sh install <name>         # install a bundled extension (e.g. agent-sh install pi-bridge)
 agent-sh install ./path/to/ext  # install from a local path
 agent-sh uninstall <name>       # remove an installed extension
-agent-sh update [bridge]        # update installed bridges to the newest SDK releases now (see Updating)
+agent-sh update [bridge]        # update installed bridges that carry SDK packages now (see Updating)
 agent-sh list                   # show extensions discovered from ~/.agent-sh/extensions/ and settings.json
 agent-sh auth login [provider]  # store an API key; provider list is discovered from built-ins, settings.json, and any extension that calls ctx.agent.providers.register
 agent-sh auth logout <provider> # remove a stored key
@@ -116,11 +116,13 @@ To pick up the latest changes, re-run the install command — npm replaces the g
 
 ### Bridges
 
-Installed bundled bridges (`pi-bridge`, `claude-code-bridge`) keep themselves on the newest SDK release. Once a day an interactive start checks npm in the background; when the SDK or the bridge code bundled with your agent-sh moved on, it builds the new version next to the current one, checks that the SDK still provides everything the bridge imports, and switches to it on the next start (a line at startup says what changed). A failed build leaves the current version in place and is reported once. Sessions already running keep the version they started with. `agent-sh update [bridge]` does the same immediately.
+Installed bundled bridges that carry SDK packages — today `claude-code-bridge` — keep themselves on the newest SDK release. Once a day an interactive start checks npm in the background; when the SDK or the bridge code bundled with your agent-sh moved on, it builds the new version next to the current one, checks that the SDK still provides everything the bridge imports, and switches to it on the next start (a line at startup says what changed). A failed build leaves the current version in place and is reported once. Sessions already running keep the version they started with. `agent-sh update [bridge]` does the same immediately.
 
 Versions live in `~/.agent-sh/bridges/<bridge>/` (the current one and the previous one); `~/.agent-sh/extensions/<bridge>` links to the current one. The worker logs to `~/.agent-sh/bridges/update.log`.
 
-**Nix:** a bridge linked from the Nix store is never touched, and background updates are off when agent-sh itself runs from the store. The agent-shf flake's bridge packages are bumped daily by CI, so `nix flake update agent-shf` and a rebuild bring the newest SDKs. Set `"autoUpdate": true` to have agent-sh update bridges you installed with `agent-sh install` anyway.
+`pi-bridge` is not one of them: it has no npm dependencies and runs the `pi` you have installed, as a process of its own, so its updates come with your pi. `agent-sh install pi-bridge` only copies it, and after the bridge changed you replace an old copy with `agent-sh install pi-bridge --force` (see [pi-bridge](../examples/extensions/pi-bridge/)).
+
+**Nix:** a bridge linked from the Nix store is never touched, and background updates are off when agent-sh itself runs from the store. The agent-shf flake's SDK bridge packages (`.#claude-code-bridge`) are bumped daily by CI, so `nix flake update agent-shf` and a rebuild bring the newest SDKs; `.#pi-bridge` is a plain copy like `.#acp-bridge`, linked from the store again when it changes. Set `"autoUpdate": true` to have agent-sh update bridges you installed with `agent-sh install` anyway.
 
 ```bash
 npm install -g agent-sh@latest             # latest npm release (recommended)
@@ -413,8 +415,8 @@ ls: cannot access '/srv/data': Permission denied
 ash (strata/swift-1.5) ○ ? why
 ```
 
-On a backend that cannot hold terminal-only (pi, opencode, ACP agents) ash
-answers `?` instead (below). Make it your own with `/backend ?`, or with a
+On a backend that cannot hold terminal-only (pi, ACP agents) ash answers `?`
+instead (below). Make it your own with `/backend ?`, or with a
 `"?"` entry in `agentModes`, which replaces it; `"?": false` turns it off.
 
 #### ← then ↑/↓: pick the thinking level, the model and the switches
@@ -457,9 +459,9 @@ The switches:
 | Switch | Values | Effect |
 |---|---|---|
 | `think` | the backend's own levels (ash by default: `off`, `low`, `medium`, `high`, `xhigh`; a model's `reasoningLevels` or pi's own list may differ) | the thinking level of this key's queries (as the `thinking` option). Shown only when the backend that answers this key has levels (ash, pi) and the key's queries go to the active backend; otherwise the first ← is the model, as before. On ash the level applies to that key's queries only: the global `thinkingLevel` (`/thinking`) is not changed, and the keys without a level of their own keep it. On pi the key's level is set on pi's session when its query is sent. |
-| `rw` | `rw` → `r` → `j` → `t` | read-write, read-only (as the `readOnly` option), jailed (as the `jail` option: files change only in the project, see [Jailed mode](#jailed-mode-the-agent-in-a-sandbox)) or terminal only (as the `terminalOnly` option: no tools, the answer from the terminal's text; the key closes after it). The indicator follows: `●` read-write, `○` read-only, `◐` jailed. Going between `t` and the other levels starts a new conversation. Where no jail can be built (no bubblewrap) pi, opencode and ACP agents cannot hold `r`, so ash answers instead and the prompt names it; the switch shows `r!` / `j!` only when no backend here can, and then queries are refused, never run unrestricted. |
+| `rw` | `rw` → `r` → `j` → `t` | read-write, read-only (as the `readOnly` option), jailed (as the `jail` option: files change only in the project, see [Jailed mode](#jailed-mode-the-agent-in-a-sandbox)) or terminal only (as the `terminalOnly` option: no tools, the answer from the terminal's text; the key closes after it). The indicator follows: `●` read-write, `○` read-only, `◐` jailed. Going between `t` and the other levels starts a new conversation. Where no jail can be built (no bubblewrap) pi and ACP agents cannot hold `r`, so ash answers instead and the prompt names it; the switch shows `r!` / `j!` only when no backend here can, and then queries are refused, never run unrestricted. |
 | `w` | `w:on` ⇄ `w:off` | only with `j`, right of it: the jail's web (as the `jail` option's `web`). On: the internet, nothing on your machine. Off: loopback only; nix still downloads through its daemon, and a whole agent still reaches its own API. |
-| `h` | `h:on` ⇄ `h:off` | terminal history (as the `history` option). On: your recent commands and their output reach the agent, a terminal helper. Off: a **folder agent**, a fresh coding agent in the current directory that sees none of your commands. Turning it over starts a new conversation. |
+| `h` | `h:on` ⇄ `h:off` | terminal history (as the `history` option). On: your recent commands and their output reach the agent, a terminal helper. Off: a **folder agent**, a fresh coding agent in the agent's folder that sees none of your commands. Turning it over starts a new conversation. |
 
 Enter prints the mode at a glance above the prompt:
 
@@ -550,9 +552,8 @@ type waits at the end of the spinner line, after `❯`:
 
 Enter sends it. ash takes the text into the running turn at its next step: it
 shows there as its own query box, and the spinner counts what waits
-(`1 queued`) until then. claude-code, pi, opencode and ACP agents cannot take
-it mid-turn; they ask it as the next query of the same key when the turn
-ends.
+(`1 queued`) until then. claude-code, pi and ACP agents cannot take it
+mid-turn; they ask it as the next query of the same key when the turn ends.
 
 Backspace edits the text, Esc clears it, and Ctrl-C cancels the turn. A
 message cancelled before the agent took it is said out loud, so it does not
@@ -630,9 +631,9 @@ refuses the query rather than answering with the previous model.
 
 | Option | Effect |
 |---|---|
-| `readOnly` | No file writes. ash and claude-code hide their write tools and run shell commands in a bubblewrap read-only sandbox; pi, opencode and ACP agents run whole in the jail with the project read-only (details below). |
+| `readOnly` | No file writes. ash and claude-code hide their write tools and run shell commands in a bubblewrap read-only sandbox; pi and ACP agents run whole in the jail with the project read-only (details below). |
 | `terminalOnly` | No tools at all: the answer comes from your terminal history (`<shell_events>`, recent commands with their output) and the conversation. `suggest_command` stays available. |
-| `jail` | Files change only in the project around your directory: the agent works in a bubblewrap jail built from nothing, where `nix run nixpkgs#<tool>` works ([Jailed mode](#jailed-mode-the-agent-in-a-sandbox)). `true`, or the jail's options (`{ "web": false }`) on top of the `jail` section. `readOnly` and `terminalOnly` win over it. |
+| `jail` | Files change only in the agent's folder: the agent works in a bubblewrap jail built from nothing, where `nix run nixpkgs#<tool>` works ([Jailed mode](#jailed-mode-the-agent-in-a-sandbox)). `true`, or the jail's options (`{ "web": false }`) on top of the `jail` section. `readOnly` and `terminalOnly` win over it. |
 | `systemPrompt` | Extra instructions for this mode. |
 | `systemPromptFile` | Same, from a file (`~` expands), read again on every query so you can edit it between questions. Used when `systemPrompt` is unset. |
 | `systemPromptMode` | `"append"` (default): added to the backend's system prompt. `"replace"`: only your text (plus the read-only/terminal-only rules, if set). |
@@ -658,25 +659,23 @@ them:
 | ash | ✓ | ✓ | ✓ its tools | ✓ |
 | claude-code | ✓ | ✓ | ✓ whole | ✓ |
 | pi | ✓ in a jail | — | ✓ whole | ✓ |
-| opencode | ✓ in a jail | — | ✓ whole | — |
 | ACP agents (vibe) | ✓ in a jail | — | ✓ whole | — |
 
 `jail`, and `readOnly` "in a jail", need bubblewrap ([Jailed
 mode](#jailed-mode-the-agent-in-a-sandbox)); without it those backends do
 not declare them.
 
-**Where a backend cannot enforce it, ash answers.** pi, opencode and ACP
-agents run their tools themselves, so agent-sh cannot hold them to
-terminal-only, and opencode and ACP take no system prompt; they hold
-read-only by running whole in a jail, so only where a jail can be built. A
-query that needs what its backend cannot hold goes to ash,
-which enforces them all: the prompt names it (`ash (strata/swift-1.5) ○ ?`
-while your backend is pi), the switch says why (`→ ash (pi cannot enforce
-terminal-only)`), the mode card's backend row too, and ← ↑↓ steps ash's
-models. A query that needs nothing goes back to your backend. Only when ash
-is not available (no provider set up) is the query **refused** with an
-error naming the gap, never run unrestricted. Switching backends costs what
-it always does: a fresh conversation on pi and ash.
+**Where a backend cannot enforce it, ash answers.** pi and ACP agents run
+their tools themselves, so agent-sh cannot hold them to terminal-only, and
+ACP agents take no system prompt; they hold read-only by running whole in a
+jail, so only where a jail can be built. A query that needs what its backend
+cannot hold goes to ash, which enforces them all: the prompt names it
+(`ash (strata/swift-1.5) ○ ?` while your backend is pi), the switch says why
+(`→ ash (pi cannot enforce terminal-only)`), the mode card's backend row too,
+and ← ↑↓ steps ash's models. A query that needs nothing goes back to your
+backend. Only when ash is not available (no provider set up) is the query
+**refused** with an error naming the gap, never run unrestricted. Switching
+backends costs what it always does: a fresh conversation on pi and ash.
 
 **The terminal helper.** A mode with history on (`h:on`, the default) and no
 system prompt of its own sends a short built-in one along: the agent stages
@@ -684,7 +683,7 @@ the next command at your prompt with `suggest_command` and says what it does,
 reads the result of what you ran from `<shell_events>`, and still uses its
 tools when you ask it to do the work. With `h:off` (a folder agent) nothing is
 added: the backend works from its own instructions (`CLAUDE.md`, `AGENTS.md`,
-skills), like a coding agent freshly started in the directory. A
+skills), like a coding agent freshly started in the agent's folder. A
 terminal-only mode (`?`) gets the **terminal explainer** instead: it sees only
 the terminal's text and explains it. A mode's own `systemPrompt` replaces the
 helper and explainer text. The helper is only sent where the
@@ -701,7 +700,7 @@ instructions a mode uses.
   passes a guard that rewrites Bash into the sandbox and denies anything else.
   The run loads no user/project settings, plugins or MCP servers, so nothing
   can add a tool behind that list.
-- **pi, opencode, ACP agents**: the whole agent runs in the jail ([A whole
+- **pi, ACP agents**: the whole agent runs in the jail ([A whole
   agent in the jail](#a-whole-agent-in-the-jail)) with the project read-only,
   and the jail's `rw` folders too; only its own sessions stay writable. Its
   write tools fail with "read-only file system", and it is told so. Moving
@@ -714,6 +713,28 @@ instructions a mode uses.
 - The agent gets a `suggest_command` tool. When a fix needs a write (restart a
   service, edit a config, install a package), it explains and stages one shell
   command at your prompt. Review it and press Enter to run it yourself.
+
+#### Which folder the agent works in
+
+The agent's folder is taken when the mode opens: the git root of the folder
+your shell is in then, or that folder itself outside git. From
+`~/projects/app/src`, type `>` and the agent works in `~/projects/app`. It
+stays there while the mode is open, also after `!cd ../other`: the agent's
+tools, its jail and the commands it stages all mean that folder.
+
+Close the mode, `cd ~/projects/other` and type `>`: the agent works in
+`~/projects/other`, and the backend starts a new conversation there — it
+says `(new conversation in ~/projects/other)`. Asked from the folder its last
+query worked in, a backend goes on with the conversation, also after the mode
+was closed and opened again. When another backend answers in between (a key
+pinned to another backend), claude-code takes its conversation up again, while
+ash, pi and Vibe start a new one. With history on, a new conversation still
+gets your recent commands (`shellHistoryWindow`); with history off (`h:off`)
+it gets none of them.
+
+The agent sees its folder as `<cwd>`. When your shell is somewhere else — a
+subfolder, or after `!cd` — it also sees `<shell_cwd>`, the folder your shell
+is in now: a command it stages for you runs there.
 
 #### Jailed mode: the agent in a sandbox
 
@@ -740,14 +761,15 @@ ash (strata/swift-1.5) ◐ ❯ the tests need jq, fix the failing one
   ✎ write tests/cases.test.ts ✓
 ```
 
-It works on every backend. On ash the jail holds its tools; claude-code,
-pi, opencode and ACP agents such as Vibe run **whole** in it, their own
-process and everything it starts ([below](#a-whole-agent-in-the-jail)).
+It works on every backend. On ash the jail holds its tools; claude-code, pi
+and ACP agents such as Vibe run **whole** in it, their own process and
+everything it starts ([below](#a-whole-agent-in-the-jail)).
 
-- **The jail** is the git work tree around your directory, or the directory
-  itself outside git: from `~/projects/app/src` the agent may change all of
-  `~/projects/app`. A jail of `/` or of your whole home is refused before
-  anything is sent: cd into a project first.
+- **The jail** is the agent's folder: the git work tree around the folder
+  you opened the mode in, or that folder itself outside git: from
+  `~/projects/app/src` the agent may change all of `~/projects/app`. A jail
+  of `/` or of your whole home is refused before anything is sent: cd into a
+  project first.
 - **Not in it:** your home's files (keys, `~/.ssh`, other projects, browser
   profiles), `/run/user/<uid>` (the session D-Bus, `systemd --user`, the
   gpg and ssh agents), `/run/secrets` and the host's `/tmp`. Environment
@@ -846,41 +868,39 @@ and its calls to your model's API, stay in agent-sh.
 
 ##### A whole agent in the jail
 
-claude-code, pi, opencode and ACP agents run their own tools, so the jail
+claude-code, pi and ACP agents run their own tools, so the jail
 holds their whole process: everything they run (commands, MCP servers,
 hooks) is in it too. Their home holds only their own settings and sessions:
 
 | Backend | What runs in the jail | Its own files there |
 |---|---|---|
 | claude-code | each query's `claude` process | `~/.claude` shared (sessions, credentials, history). Read-only: `settings*.json`, `CLAUDE.md`, plugins, skills, agents, commands, output styles, and the scripts your hooks and status line run. `~/.claude.json` is a fresh copy at each start (its writes do not come back); shell snapshots, jobs and its session registry are the jail's own. |
-| pi | `pi --mode rpc` (the bridge's own pi), for the session | `~/.pi/agent` shared. Read-only: `settings.json`, `trust.json`, `models.json`, `AGENTS.md`, `SYSTEM.md`, keybindings, extensions, skills, prompts, themes. |
-| opencode | `opencode serve`, for the session | its data and state shared, the programs in its `bin` read-only; its config read-only; its cache the jail's own. |
+| pi | `pi --mode rpc` (the pi you have installed), for the session | `~/.pi/agent` shared. Read-only: `settings.json`, `trust.json`, `models.json`, `AGENTS.md`, `SYSTEM.md`, keybindings, extensions, skills, prompts, themes. |
 | Vibe (ACP) | `vibe-acp`, for the session | `~/.vibe` shared. Read-only: `config.toml`, `trusted_folders.toml`, `.env`, `instructions.md`, agents, prompts, tools, skills. |
 | other ACP agents | their `command` | an empty home: give them their config with `jail.rw` or `jail.ro`, and their key in `env`. |
 
 - **Its environment**: locale and terminal variables, every `*_API_KEY`
   and `*_BASE_URL`, and the backend's own (`ANTHROPIC_*` and `CLAUDE_*`,
-  `MISTRAL_*` and `VIBE_*`, `PI_*`, `OPENCODE_*`); not `SSH_AUTH_SOCK`,
-  `GITHUB_TOKEN` and the like.
+  `MISTRAL_*` and `VIBE_*`, `PI_*`); not `SSH_AUTH_SOCK`, `GITHUB_TOKEN`
+  and the like.
 - **With `w:off`**, it reaches its API through agent-sh's proxy, which lets
   through only: Anthropic's hosts for claude-code (Bedrock or Vertex when
   claude-code is set up for them), Mistral's for Vibe, the common providers'
-  for pi and opencode (and, for pi, the https endpoints in its
-  `models.json`), any https `*_BASE_URL` you set, and your `egress` hosts.
+  for pi (and the https endpoints in its `models.json`), any https
+  `*_BASE_URL` you set, and your `egress` hosts.
 - **Switching `j`, `r` or `w` restarts it** in the new jail, or outside it
   (`(pi: starting in a jail)`), and the conversation goes along: claude-code
-  resumes its session, pi takes its session file along, opencode keeps its
-  session on disk, an ACP agent loads its session again when it can. The
-  agent is told about its jail at the start of the next prompt.
+  resumes its session, pi takes its session file along, an ACP agent loads
+  its session again when it can. The agent is told about its jail at the
+  start of the next prompt.
 - **No permission prompts**: in the jail claude-code runs with its own
   permission checks off, as the jail is the boundary.
 - **Not reachable**: a model server on your machine (Ollama or llama.cpp on
   `127.0.0.1`), with the web on or off: the jail has its own loopback. ash
   is not affected, since it asks its API from outside.
 
-`r` on pi, opencode and ACP agents is the same jail with the project
-read-only (and the `rw` folders too); claude-code keeps its own read-only
-mode (above).
+`r` on pi and ACP agents is the same jail with the project read-only (and
+the `rw` folders too); claude-code keeps its own read-only mode (above).
 
 ##### What stays outside the jail
 
@@ -905,7 +925,7 @@ holds less:
   are reachable from the jail. The mode card says so. Install `passt`.
 - **Without bubblewrap**, or where unprivileged user namespaces are off
   (macOS, some hardened distributions): there is no jail. A `j` query is
-  refused (the picker marks the switch `!`), and `r` on pi, opencode or an
+  refused (the picker marks the switch `!`), and `r` on pi or an
   ACP agent goes to ash, whose read-only mode then hides its shell tools.
 
 #### Aliases: more keys for one mode
@@ -1045,7 +1065,7 @@ Set `startupBanner: false` in settings to disable.
 
 The agent automatically receives structured context about your shell session with each query:
 
-- **Current working directory** — tracked via OSC 7 escape sequences
+- **The agent's folder** — the git root of the folder you opened the mode in (or that folder outside git), kept while the mode is open; see [Which folder the agent works in](#which-folder-the-agent-works-in). Your shell's own folder follows OSC 7 and comes as `<shell_cwd>` when it differs
 - **Recent commands and output** — new shell activity since the last turn is wrapped as `<shell_events>` inside `<query_context>` and prepended to your query
 - **Long outputs are spilled to tempfiles** — outputs over `shellTruncateThreshold` lines are written to `<tmpdir>/agent-sh-<pid>/<id>.out` at capture; the agent sees head+tail plus the path and recovers the full text via the built-in `read_file` tool. A terminal-only query (`?`), which has no tools, gets the whole output instead, up to `shellTerminalOnlyLines` lines, newest command first.
 
