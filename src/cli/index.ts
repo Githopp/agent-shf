@@ -16,7 +16,6 @@ import { registerKeySetup } from "../shell/key-setup.js";
 import { triggerColour } from "../shell/mode-style.js";
 import { activateCommandSuggest } from "../extensions/command-suggest.js";
 import { loadAllExtensions, requireBackends } from "./boot.js";
-import { maybeStartBackgroundCheck } from "./bridge-updates.js";
 import { runHeadless } from "./headless.js";
 import { parseRunArgs, runFile } from "./run.js";
 
@@ -158,8 +157,6 @@ async function main(): Promise<void> {
   const agentModes = resolveAgentModes(settings);
   const agentPresets = resolveAgentPresets(settings);
   await loadAllExtensions(extCtx, config.extensions);
-  // Once a day, prepare newer bridge SDKs in the background for the next start.
-  maybeStartBackgroundCheck();
   // Every mode can stage commands: read-only can be switched on with ←, and
   // the terminal helper (history on) stages its commands at your prompt.
   activateCommandSuggest(extCtx);

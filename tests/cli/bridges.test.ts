@@ -27,8 +27,6 @@ function runOnce(args: string[], home: string, timeoutMs: number): Promise<RunRe
         HOME: home,
         AGENT_SH_HOME: home,
         AGENT_SH_SKIP_SHELL_ENV: "1",
-        // No background bridge-update worker writing into the temp home.
-        AGENT_SH_NO_AUTO_UPDATE: "1",
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -52,8 +50,6 @@ function runUntilBanner(args: string[], home: string, timeoutMs = 30000): Promis
         HOME: home,
         AGENT_SH_HOME: home,
         AGENT_SH_SKIP_SHELL_ENV: "1",
-        // No background bridge-update worker writing into the temp home.
-        AGENT_SH_NO_AUTO_UPDATE: "1",
       },
       stdio: ["ignore", "pipe", "pipe"],
     });

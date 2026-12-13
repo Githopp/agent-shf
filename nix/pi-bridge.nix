@@ -8,8 +8,7 @@
 # nix/acp-bridge.nix): one store path, loadable read-only from
 # ~/.agent-sh/extensions. The bridge has no npm dependencies — it runs the
 # `pi` on PATH (or pi.executable in settings), e.g. a pi from the system —
-# so this is a plain copy and nix/update-bridges.sh has nothing to move for
-# it.
+# so this is a plain copy, and a new pi comes with the system's own update.
 stdenvNoCC.mkDerivation {
   pname = "agent-sh-pi-bridge";
   version =

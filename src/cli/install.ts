@@ -10,7 +10,6 @@ import {
   rewriteFileDeps,
   syncAgentShVersion,
 } from "./extension-tree.js";
-import { forgetBridgeVersions, writeBridgeStamp } from "./bridge-updates.js";
 
 // Kept in sync with extension-loader.ts SCRIPT_EXTS.
 const SCRIPT_EXTS = [".js", ".mjs", ".ts", ".tsx", ".mts"];
@@ -203,6 +202,16 @@ function linkBins(target: string, pkg: PackageJson): string[] {
   return linked;
 }
 
+/**
+ * The versions of a bridge that agent-sh's former background updater kept
+ * in ~/.agent-sh/bridges/<name> (its extension entry linked to one of them):
+ * gone with the entry they served.
+ */
+function forgetOldBridgeVersions(name: string): void {
+  if (!name || name.includes("/") || name.startsWith(".")) return;
+  fs.rmSync(path.join(CONFIG_DIR, "bridges", name), { recursive: true, force: true });
+}
+
 export async function runInstall(spec: string, opts: InstallOpts = {}): Promise<void> {
   if (!spec) {
     console.error(
@@ -232,6 +241,7 @@ export async function runInstall(spec: string, opts: InstallOpts = {}): Promise<
       process.exit(1);
     }
     fs.rmSync(target, { recursive: true, force: true });
+    forgetOldBridgeVersions(resolved.name);
   }
 
   let linkedBins: string[] = [];
@@ -252,9 +262,6 @@ export async function runInstall(spec: string, opts: InstallOpts = {}): Promise<
         maybeNpmInstall(target, pkg);
         maybeNpmBuild(target, pkg);
         linkedBins = linkBins(target, pkg);
-        // A bundled bridge records what it was built from, so the updater
-        // can tell when the bundled source or its SDK moves on.
-        if (path.dirname(resolved.sourcePath) === BUNDLED_DIR) writeBridgeStamp(target, resolved.sourcePath);
       }
     } catch (err) {
       console.error(`agent-sh: ${err instanceof Error ? err.message : String(err)}`);
@@ -305,7 +312,7 @@ export async function runUninstall(name: string): Promise<void> {
     }
   }
   fs.rmSync(target, { recursive: true, force: true });
-  forgetBridgeVersions(name);
+  forgetOldBridgeVersions(name);
   console.log(`Uninstalled: ${name}`);
 }
 

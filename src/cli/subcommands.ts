@@ -1,7 +1,6 @@
 import { runInit } from "./init.js";
 import { runInstall, runUninstall, runList } from "./install.js";
 import { runAuth } from "./auth/cli.js";
-import { runUpdate } from "./bridge-updates.js";
 
 type Subcommand = (args: string[]) => void | Promise<void>;
 
@@ -13,11 +12,24 @@ const SUBCOMMANDS: Record<string, Subcommand> = {
     dev: args.includes("--dev"),
   }),
   uninstall: (args) => runUninstall(args[0] ?? ""),
-  update: (args) => runUpdate(args),
+  update: () => runUpdateGone(),
   list: () => runList(),
   auth: (args) => runAuth(args),
   exit: () => runExit(),
 };
+
+/**
+ * `agent-sh update` updated the SDKs inside installed bridges. The bridges
+ * have none now (they run the claude, pi or vibe you install), so it only
+ * says how to refresh a bridge's own code.
+ */
+function runUpdateGone(): void {
+  console.error(
+    "agent-sh update: there is nothing to update any more: the bridges run the claude, pi or vibe programs you install.\n" +
+      "To refresh an installed bridge after upgrading agent-sh: agent-sh install <bridge> --force",
+  );
+  process.exit(1);
+}
 
 /**
  * `agent-sh exit`: leave the agent-sh session this shell runs in. Typing
