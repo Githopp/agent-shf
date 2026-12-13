@@ -102,10 +102,10 @@ export interface RouteResult {
 
 /**
  * Route a query that `needs` restrictions and was meant for `backend`: a
- * backend that cannot enforce them hands it to ash (pi, opencode and ACP
- * agents run their tools themselves, so read-only or terminal-only cannot
- * be held there), never runs it unrestricted. A backend whose capabilities
- * are unknown (no registry) is taken at its word.
+ * backend that cannot enforce them hands it to ash (pi and ACP agents run
+ * their tools themselves, so read-only or terminal-only cannot be held
+ * there), never runs it unrestricted. A backend whose capabilities are
+ * unknown (no registry) is taken at its word.
  */
 export function routeQuery(
   call: ((name: string, ...args: unknown[]) => unknown) | undefined,
@@ -362,6 +362,9 @@ export interface AgentModeMemory {
   /** Your backend: the one agent-sh started on, or your last /backend.
    *  Unset until first asked, then the active one. */
   home: string | null;
+  /** The folder each backend's last query worked in: asked from another one,
+   *  it gets a new conversation. */
+  folders: Map<string, string>;
 }
 
 /** The registered modes, and how to take them all back. */
@@ -394,6 +397,17 @@ function modelMatches(identity: Identity | null, target: Target): boolean {
 
 function expandHome(file: string): string {
   return file === "~" || file.startsWith("~/") ? path.join(os.homedir(), file.slice(1)) : file;
+}
+
+/** A folder with the home directory written as ~, for the user to read:
+ *  /home/u/x → ~/x, /home/u → ~. Only a leading match counts, so a folder
+ *  that merely starts like the home directory stays as it is. */
+function shownFolder(folder: string): string {
+  const home = os.homedir().replace(/\/+$/, "");
+  if (!home) return folder;
+  if (folder === home) return "~";
+  const under = `${home}${path.sep}`;
+  return folder.startsWith(under) ? `~${path.sep}${folder.slice(under.length)}` : folder;
 }
 
 /** The mode's system-prompt text, read fresh so a prompt file can be edited live. */
@@ -496,7 +510,8 @@ export function registerAgentModes(
     offs.push(() => bus.off(event, fn));
   };
 
-  const memory: AgentModeMemory = deps.memory ?? { identity: null, identities: new Map(), home: null };
+  const memory: AgentModeMemory = deps.memory
+    ?? { identity: null, identities: new Map(), home: null, folders: new Map() };
   if (deps.initialIdentity && !memory.identity) memory.identity = deps.initialIdentity;
   const identities = memory.identities;
   if (memory.identity && !identities.has(memory.identity.name)) identities.set(memory.identity.name, memory.identity);
@@ -507,6 +522,13 @@ export function registerAgentModes(
 
   const activeBackend = (): ActiveBackend | null =>
     (call?.("backend:active") as ActiveBackend | null | undefined) ?? null;
+
+  /** The folder each backend's last query worked in (memory.folders, so a
+   *  reload keeps it). Shared by every mode: the conversation belongs to the
+   *  backend, not to the key that asked. Asked from another folder, that
+   *  backend gets a new conversation — the one it holds is about files and
+   *  paths you left behind. */
+  const folders = memory.folders;
 
   // The backend you chose: the one agent-sh started on, or your last
   // /backend. A pinned mode (`"-": { "backend": "claude-code" }`) switches
@@ -964,10 +986,22 @@ export function registerAgentModes(
       }
 
       const run = () => {
-        if ((sentHistory !== null && sentHistory !== state.history)
-          || (sentTerminalOnly !== null && sentTerminalOnly !== state.terminalOnly)) {
-          b.emit("agent:reset-session", {});
-        }
+        // A backend asked from another folder than last time starts afresh,
+        // like one whose switches turned over. Shell-context then gives the
+        // new conversation your recent commands (history on), so the reset is
+        // all a fresh conversation needs.
+        const asked = call?.("cwd");
+        const folder = typeof asked === "string" && asked ? asked : undefined;
+        const backend = activeBackend()?.name;
+        const was = backend ? folders.get(backend) : undefined;
+        // The first query to a backend starts a conversation: nothing to drop.
+        const moved = folder !== undefined && was !== undefined && was !== folder;
+        const switched = (sentHistory !== null && sentHistory !== state.history)
+          || (sentTerminalOnly !== null && sentTerminalOnly !== state.terminalOnly);
+        // One reset per query: a switch and a move leave one conversation behind.
+        if (moved || switched) b.emit("agent:reset-session", {});
+        if (moved) b.emit("ui:info", { message: `(new conversation in ${shownFolder(folder!)})` });
+        if (backend && folder) folders.set(backend, folder);
         sentHistory = state.history;
         sentTerminalOnly = state.terminalOnly;
         // A folder agent gets <cwd> but none of your shell commands.
@@ -985,8 +1019,8 @@ export function registerAgentModes(
           ...(state.thinking && forAsh ? { thinking: state.thinking } : {}),
           ...(state.readOnly ? { readOnly: true } : {}),
           ...(state.terminalOnly ? { terminalOnly: true } : {}),
-          // Read-only too: the jail a backend may hold it with (pi, opencode
-          // and ACP agents run whole in one, the project read-only).
+          // Read-only too: the jail a backend may hold it with (pi and ACP
+          // agents run whole in one, the project read-only).
           ...(jailedNow() || (state.readOnly && !state.terminalOnly) ? { jail: { ...mode.jailOptions, web: state.web } } : {}),
           ...(systemPrompt ? { systemPrompt } : {}),
         });
@@ -1146,8 +1180,9 @@ export interface MountedAgentModes {
 /**
  * Register the agent modes `read()` describes, so that `/backend` can change
  * a key and have it take effect at once: reload() takes the modes back and
- * registers them again. What the modes learnt (the backends' models, your
- * backend) carries over; the ← picks of the session start afresh.
+ * registers them again. What the modes learnt (the backends' models and
+ * folders, your backend) carries over; the ← picks of the session start
+ * afresh.
  */
 export function mountAgentModes(
   bus: EventBus,
@@ -1157,7 +1192,9 @@ export function mountAgentModes(
    *  warnings are not printed twice. */
   first?: { modes: ResolvedAgentMode[]; presets: AgentPreset[] },
 ): MountedAgentModes {
-  const memory: AgentModeMemory = { identity: deps.initialIdentity ?? null, identities: new Map(), home: null };
+  const memory: AgentModeMemory = {
+    identity: deps.initialIdentity ?? null, identities: new Map(), home: null, folders: new Map(),
+  };
   let resolved: ResolvedAgentMode[] = [];
   let current: AgentModeRegistration | null = null;
   const mount = (given?: { modes: ResolvedAgentMode[]; presets: AgentPreset[] }) => {

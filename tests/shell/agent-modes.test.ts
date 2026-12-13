@@ -119,7 +119,7 @@ test("a half-configured mode warns but still submits the query", () => {
 // ── Presets, capabilities, system prompts ──────────────────────────
 
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveAgentPresets } from "../../src/shell/agent-modes.js";
 import type { BackendCapabilities } from "../../src/core/event-bus.js";
@@ -142,10 +142,14 @@ function withBackends(opts: {
   /** What config:get-thinking answers; without it, nobody answers (no
    *  thinking level to show), like a backend whose model has none. */
   thinking?: { level: string; levels: string[]; supported?: boolean };
+  /** The folder the queries work in (call("cwd")); the tests move it between
+   *  queries to see a new conversation. */
+  cwd?: string;
 } = {}) {
   const h = captureModes();
   const caps = opts.caps ?? { ash: FULL, "claude-code": FULL, pi: {} };
   let active = opts.active ?? "ash";
+  let cwd = opts.cwd ?? "/work";
   const activations: string[] = [];
   const errors: string[] = [];
   const refusals: string[] = [];
@@ -185,9 +189,15 @@ function withBackends(opts: {
     if (name === "backend:capabilities") return caps[args[0] as string] ?? null;
     if (name === "shell:skip-history-once") history.push("skip");
     if (name === "sandbox:jail-status") return opts.jailStatus ?? null;
+    if (name === "cwd") return cwd;
     return undefined;
   };
-  return { ...h, call, activations, errors, refusals, history, thinkings, get active() { return active; } };
+  return {
+    ...h, call, activations, errors, refusals, history, thinkings,
+    get active() { return active; },
+    get cwd() { return cwd; },
+    set cwd(folder: string) { cwd = folder; },
+  };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 60));
@@ -820,6 +830,96 @@ test("h:off: a folder agent — no shell history, and a new conversation each ti
   assert.deepEqual(h.history.slice(4), ["reset", "submit"], "history back on: fresh conversation, with history");
 });
 
+// ── a folder change starts a new conversation ──────────────────────
+
+test("the same folder keeps the conversation going, query after query", async () => {
+  const h = withBackends({ active: "ash", cwd: "/work/app" });
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+
+  agent!.onSubmit("one", h.bus);
+  await flush();
+  agent!.onSubmit("two", h.bus);
+  await flush();
+  assert.deepEqual(h.history, ["submit", "submit"], "the agent still knows the folder");
+  assert.deepEqual(h.submits.map((s) => s.query), ["one", "two"]);
+});
+
+test("another folder starts a new conversation before the query, and says which", async () => {
+  const h = withBackends({ active: "ash", cwd: join(homedir(), "work", "app") });
+  const infos: string[] = [];
+  h.bus.on("ui:info", ({ message }) => infos.push(message));
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+
+  agent!.onSubmit("one", h.bus);
+  await flush();
+  assert.deepEqual(h.history, ["submit"], "the first query to a backend never resets");
+
+  h.cwd = join(homedir(), "work", "other");
+  agent!.onSubmit("two", h.bus);
+  await flush();
+  assert.deepEqual(h.history, ["submit", "reset", "submit"], "exactly one reset, before the second submit");
+  assert.deepEqual(infos, ["(new conversation in ~/work/other)"], "the home directory reads as ~");
+
+  agent!.onSubmit("three", h.bus);
+  await flush();
+  assert.deepEqual(h.history, ["submit", "reset", "submit", "submit"], "that folder stays");
+});
+
+test("each backend remembers its own folder: ash in /a, claude-code in /b, ash in /b resets ash", async () => {
+  const h = withBackends({ active: "ash", cwd: "/a" });
+  const infos: string[] = [];
+  h.bus.on("ui:info", ({ message }) => infos.push(message));
+  const [agent, claude] = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "-": { backend: "claude-code" } },
+  }), { presets: [], call: h.call });
+
+  agent!.onSubmit("ash, in /a", h.bus);
+  await flush();
+  h.cwd = "/b";
+  claude!.onSubmit("claude-code, in /b", h.bus);
+  await flush();
+  assert.deepEqual(h.history, ["submit", "submit"], "claude-code's first query resets nothing");
+
+  agent!.onSubmit("ash again, in /b", h.bus);
+  await flush();
+  assert.deepEqual(h.history, ["submit", "submit", "reset", "submit"], "ash's conversation was about /a");
+  assert.equal(infos.at(-1), "(new conversation in /b)");
+});
+
+test("a switch and a folder change in the same query: one reset, and the folder is still named", async () => {
+  const h = withBackends({ active: "ash", cwd: "/a" });
+  const infos: string[] = [];
+  h.bus.on("ui:info", ({ message }) => infos.push(message));
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+
+  agent!.onSubmit("one", h.bus);
+  await flush();
+
+  const picker = agent!.picker!()!;
+  picker.focus!(-1);
+  picker.focus!(-1);
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["[h:off]", "rw"]);
+
+  h.cwd = "/b";
+  agent!.onSubmit("two", h.bus);
+  await flush();
+  assert.deepEqual(h.history, ["submit", "reset", "skip", "submit"], "one reset for both reasons");
+  assert.deepEqual(infos, ["(new conversation in /b)"], "and the info line for the folder change");
+});
+
+test("no registry: nothing knows the folder, so no reset and no crash", async () => {
+  const h = captureModes();
+  const resets: string[] = [];
+  h.bus.on("agent:reset-session", () => resets.push("reset"));
+  const [agent] = registerAgentModes(h.bus, resolveAgentModes({}));
+
+  agent!.onSubmit("one", h.bus);
+  agent!.onSubmit("two", h.bus);
+  assert.deepEqual(h.submits.map((s) => s.query), ["one", "two"], "both went out as before");
+  assert.deepEqual(resets, []);
+});
+
 test("Enter's card names backend, model, access, history and instructions", () => {
   const h = withBackends({ active: "ash", models: MODEL_LISTS });
   const [, helper] = registerAgentModes(h.bus, resolveAgentModes({
@@ -992,6 +1092,25 @@ test("mountAgentModes: reload() registers what the settings say now, takes the o
   assert.equal(claude.trigger, "-");
   assert.equal(strip(claude.promptInfo!()!), "claude-code (opus)");
   assert.equal(mounted.homeBackend(), "pi");
+});
+
+test("mountAgentModes: a reload keeps the backend's folder, so a query from another folder still starts a new conversation", async () => {
+  const h = withBackends({ active: "ash", cwd: "/a" });
+  const infos: string[] = [];
+  h.bus.on("ui:info", ({ message }) => infos.push(message));
+  // Only >: the mode registered last is the one the reload put in place.
+  const mounted = mountAgentModes(h.bus, () => ({ agentModes: { "?": false } }), { call: h.call });
+
+  h.modes.at(-1)!.onSubmit("one, in /a", h.bus);
+  await flush();
+  assert.deepEqual(h.history, ["submit"], "the first query starts the conversation");
+
+  mounted.reload();
+  h.cwd = "/b";
+  h.modes.at(-1)!.onSubmit("two, in /b", h.bus);
+  await flush();
+  assert.deepEqual(h.history, ["submit", "reset", "submit"], "ash's conversation was about /a, before the reload too");
+  assert.deepEqual(infos, ["(new conversation in /b)"]);
 });
 
 test("typing in the model picker narrows ↑/↓ to the matching models and picks the first match", () => {
