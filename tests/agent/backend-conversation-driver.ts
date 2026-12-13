@@ -1,6 +1,6 @@
 /** Subprocess driver for tests/agent/backend-conversation.test.ts.
  *  ash answers a query, another backend takes a turn, ash takes the next
- *  one; then the conversation is reset and a fourth query goes out.
+ *  one; then the conversation is reset and a third query goes out.
  *  Prints what each LLM request carried, as JSON. */
 import * as http from "node:http";
 import { createCore } from "../../src/core/index.js";

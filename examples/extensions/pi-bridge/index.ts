@@ -5,10 +5,10 @@
  * agent-sh's bus.
  *
  * pi runs in the folder agent-sh gives it (`call("cwd")`). Another folder is
- * another conversation, so a `cd` starts a new pi there; a change of jail
- * restarts pi in the same folder, its session file carried over. Another
- * backend taking over stops pi but not its conversation: back in the same
- * folder, pi opens the session file it left behind.
+ * another conversation, so a query asked from one starts a new pi there; a
+ * change of jail restarts pi in the same folder, its session file carried
+ * over. Another backend taking over stops pi but not its conversation: back
+ * in the same folder, pi opens the session file it left behind.
  *
  * rpc-extension.js gives pi what agent-sh's modes ask for, from a run file
  * agent-sh writes before every prompt:

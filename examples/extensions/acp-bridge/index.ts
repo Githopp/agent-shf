@@ -19,11 +19,11 @@
  *
  * - Models: the ones the agent lists for its session (ACP `models`, or a
  *   `model` config option), switched with `/model` or ← ↑↓ in the prompt.
- * - Sessions: made in the shell's directory, and kept: the conversation is
- *   loaded again when you switch to another backend and back to this one in
- *   the same folder (ACP loadSession). ACP cannot move a session, so after a
- *   `cd` the next query starts a new one there (your recent commands come
- *   along, as for any new conversation).
+ * - Sessions: made in the agent's folder (the git root of the folder the
+ *   mode was opened in), and kept: the conversation is loaded again when you
+ *   switch to another backend and back to this one in the same folder (ACP
+ *   loadSession). Asked from another folder, the next query starts a new one
+ *   there (your recent commands come along, as for any new conversation).
  * - Tools: the agent's own. Its permission requests are allowed once each,
  *   as agent-sh's other backends run their tools without asking; the
  *   agent's own approval settings still apply.

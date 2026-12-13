@@ -59,7 +59,7 @@ The bridge adds one extension of its own, `rpc-extension.js`: it gives pi the mo
 
 pi runs in the agent's folder: the git root of the folder your shell was in when you opened the mode, or that folder itself outside git. It stays there while the mode is open, also after `!cd`.
 
-Another folder is another conversation: a query from there starts a new pi process in it, and agent-sh says `(new conversation in ~/path)`. Asked from the same folder, the conversation goes on, also after closing and reopening the mode: the bridge carries pi's session file across jail restarts (`j`, `r` and back), in the same folder. When another backend becomes active, pi's process stops, and pi's next query starts a new conversation.
+Another folder is another conversation: a query from there starts a new pi process in it, and agent-sh says `(new conversation in ~/path)`. Asked from the same folder, the conversation goes on, also after closing and reopening the mode: the bridge carries pi's session file across jail restarts (`j`, `r` and back), in the same folder. Another backend answering in between does not end it either: pi's process stops, its session folder stays until agent-sh exits, and back in the same folder pi starts on the session file it left.
 
 ## What works under pi
 

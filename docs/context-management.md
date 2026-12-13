@@ -42,19 +42,19 @@ The two streams merge at one point: when the user submits a new query, the agent
 
 ## How shell activity reaches the LLM
 
-Each exchange (a shell command + output) gets a sequential `id` as it's captured. The shell-context extension keeps an internal `lastSeq` cursor — the highest id it has already sent to the model.
+Each exchange (a shell command + output) gets a sequential `id` as it's captured. The shell-context extension keeps a cursor per backend — the highest id that backend's conversation has already sent to the model. Each backend keeps its own place, since its conversation lives on while another one answers.
 
 Shell context contributes to the per-query `query-context:build` handler (the `shell-context` extension advises it directly; extensions can equivalently use `ctx.agent.registerContextProducer(name, fn, { mode: "per-query" })`):
 
 1. The producer always emits `<cwd>...</cwd>` with the agent's folder — the git root of the folder the mode was opened in, or that folder itself outside git, kept while the mode is open — so every user message anchors where the agent works (immune to compaction confusion over historical cwds). The shell's own folder comes as `<shell_cwd>...</shell_cwd>` when it differs.
-2. If there are exchanges with id > `lastSeq`, it appends `<shell_events>...</shell_events>` with the deltas; the cursor then advances to the new high-water mark.
+2. If there are exchanges with an id past that backend's cursor, it appends `<shell_events>...</shell_events>` with the deltas; the cursor then advances to the new high-water mark.
 3. The dispatcher composes the result with any other per-query producer output and wraps the whole bundle in `<query_context>...</query_context>`, prepended to the user's query inside a single user message.
 
 The delta is sent **once per user query**, not per tool-use step inside the agent loop. Inside the loop (where the LLM calls tools, sees results, calls more tools), no new shell events are injected — injecting mid-loop would break the `tool_call → tool_result` chain some providers require, and per-tool-call shell visibility isn't the right semantic anyway.
 
 Prior-turn shell events remain visible in later turns because they're embedded in earlier user messages in the conversation history. They are not *re-sent* as fresh bytes — the provider's prefix cache amortizes them to O(1) per turn.
 
-A **fresh conversation** is different: it has none of those earlier user messages. Before the first query, the first query after the active backend changed (a mode pinned to another backend, `/backend`), and the first query after `agent:reset-session`, the cursor moves back so the query carries the last `shellHistoryWindow` user commands (default 10), including ones an earlier conversation already saw, and nothing older. A backend that resumes its own conversation (claude-code keeps its session id while another backend answers) may therefore see up to that many commands twice, with the same `#id`s.
+A **fresh conversation** is different: it has none of those earlier user messages. Before a backend's first query, and its first after `agent:reset-session` (a reset drops the mark of the backend answering, and no other), the cursor moves back so the query carries the last `shellHistoryWindow` user commands (default 10), including ones an earlier conversation already saw, and nothing older. A backend coming back after another one answered is no fresh conversation: it goes on from its own cursor, so it gets the commands it missed, not the window again.
 
 ## Handling long shell outputs
 
@@ -182,7 +182,7 @@ All settings live in `~/.agent-sh/settings.json`:
 | `shellHeadLines` | 10 | Lines kept from the top when an output is spilled |
 | `shellTailLines` | 10 | Lines kept from the bottom when an output is spilled |
 | `shellTerminalOnlyLines` | 1000 | Lines of command output a terminal-only query (`?`) sees, newest command first; a longer output is cut in the middle |
-| `shellHistoryWindow` | 10 | User commands a fresh conversation starts with (first query, after a backend switch or a reset); 0 = none |
+| `shellHistoryWindow` | 10 | User commands a fresh conversation starts with (a backend's first query, or its first after a reset); a backend coming back to its conversation gets only what it missed; 0 = none |
 | `autoCompactThreshold` | 0.5 | Fraction of available context window that triggers auto-compact |
 
 The `rolling-history` extension reads its own settings, namespaced under `"rolling-history"`:

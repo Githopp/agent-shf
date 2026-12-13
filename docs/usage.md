@@ -622,10 +622,11 @@ is only needed when a model id exists on more than one ash provider; pi and
 claude-code resolve a bare id themselves. For claude-code, `model` takes the
 CLI's aliases (`opus`, `sonnet`, `haiku`) or a full model id.
 
-Switching backends starts a fresh conversation on ash and pi; claude-code
-resumes its own session. Within a backend, switching models keeps the
-conversation. A model switch the backend rejects (unknown id, timeout)
-refuses the query rather than answering with the previous model.
+Switching backends keeps the conversation: the backend you come back to goes
+on where it was, and an ACP agent loads its session again when it can, as Vibe
+can. Within a backend, switching models keeps the conversation too. A model
+switch the backend rejects (unknown id, timeout) refuses the query rather than
+answering with the previous model.
 
 #### Mode options
 
@@ -675,7 +676,8 @@ cannot hold goes to ash, which enforces them all: the prompt names it
 and ← ↑↓ steps ash's models. A query that needs nothing goes back to your
 backend. Only when ash is not available (no provider set up) is the query
 **refused** with an error naming the gap, never run unrestricted. Switching
-backends costs what it always does: a fresh conversation on pi and ash.
+backends costs no conversation: the backend you come back to goes on where it
+was.
 
 **The terminal helper.** A mode with history on (`h:on`, the default) and no
 system prompt of its own sends a short built-in one along: the agent stages
@@ -727,10 +729,11 @@ Close the mode, `cd ~/projects/other` and type `>`: the agent works in
 says `(new conversation in ~/projects/other)`. Asked from the folder its last
 query worked in, a backend goes on with the conversation, also after the mode
 was closed and opened again. When another backend answers in between (a key
-pinned to another backend), claude-code takes its conversation up again, while
-ash, pi and Vibe start a new one. With history on, a new conversation still
-gets your recent commands (`shellHistoryWindow`); with history off (`h:off`)
-it gets none of them.
+pinned to another backend), every backend takes its conversation up again — an
+ACP agent when it can load sessions, as Vibe can, a new one where it cannot —
+and gets the commands you ran meanwhile. With history on, a new conversation
+(another folder, a reset) still gets your recent commands
+(`shellHistoryWindow`); with history off (`h:off`) it gets none of them.
 
 The agent sees its folder as `<cwd>`. When your shell is somewhere else — a
 subfolder, or after `!cd` — it also sees `<shell_cwd>`, the folder your shell
@@ -1027,7 +1030,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `shellTruncateThreshold` | `20` | Shell output lines before spill-to-tempfile |
 | `shellHeadLines` / `shellTailLines` | `10` / `10` | Lines kept from start/end when output is spilled |
 | `shellTerminalOnlyLines` | `1000` | Lines of command output a terminal-only query (`?`) sees, newest command first; a longer output is cut in the middle |
-| `shellHistoryWindow` | `10` | Your last commands (with output) that a fresh agent conversation starts with: the first query, the first after switching backend, or after a reset. Later queries get only what you ran since. `0` = none |
+| `shellHistoryWindow` | `10` | Your last commands (with output) that a fresh agent conversation starts with: a backend's first query, or its first after a reset. A backend coming back to its conversation gets the commands it missed meanwhile; later queries get only what you ran since. `0` = none |
 | `autoCompactThreshold` | `0.5` | Fraction of the model's context window at which the auto-compact trigger fires. Stock there is no compaction strategy to answer it (`rolling-history` ships dormant) — see [Context Management](context-management.md) |
 | `historyMaxBytes` | `104857600` | (Dormant) max size of the rolling-history store before front-truncation — stock, `rolling-history` never activates |
 | `historyStartupEntries` | `100` | (Dormant) prior-session entries injected as a `[Prior session history]` preamble on launch — stock, `rolling-history` never activates |
@@ -1066,7 +1069,7 @@ Set `startupBanner: false` in settings to disable.
 The agent automatically receives structured context about your shell session with each query:
 
 - **The agent's folder** — the git root of the folder you opened the mode in (or that folder outside git), kept while the mode is open; see [Which folder the agent works in](#which-folder-the-agent-works-in). Your shell's own folder follows OSC 7 and comes as `<shell_cwd>` when it differs
-- **Recent commands and output** — new shell activity since the last turn is wrapped as `<shell_events>` inside `<query_context>` and prepended to your query
+- **Recent commands and output** — new shell activity since the last turn is wrapped as `<shell_events>` inside `<query_context>` and prepended to your query. Each backend keeps its own place: one coming back after another answered gets the commands it missed, not the recent ones again; a backend's first query, or its first after a reset, starts with the last `shellHistoryWindow` commands
 - **Long outputs are spilled to tempfiles** — outputs over `shellTruncateThreshold` lines are written to `<tmpdir>/agent-sh-<pid>/<id>.out` at capture; the agent sees head+tail plus the path and recovers the full text via the built-in `read_file` tool. A terminal-only query (`?`), which has no tools, gets the whole output instead, up to `shellTerminalOnlyLines` lines, newest command first.
 
 This means you can run a failing command, then type `> fix this` and the agent knows exactly what happened — including a pointer to the full output if it got truncated. See [Context Management](context-management.md) for the full design.

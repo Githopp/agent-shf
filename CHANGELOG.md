@@ -224,6 +224,17 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Changed
 
+- A backend keeps its conversation when another one answers in between
+  (`>` on ash, `?` on pi, `>` again goes on with the first): ash keeps a
+  snapshot of its conversation when it steps aside and hands it back;
+  pi's session folder stays until agent-sh exits, and back in the same
+  folder pi starts on the session file it left; an ACP agent loads its
+  session again (ACP `loadSession`, as Vibe can) and opens a new one where
+  it cannot. claude-code already did. Shell history is tracked per backend:
+  the one coming back gets the commands it missed while another answered,
+  not the recent ones again, while a backend's first query (or its first
+  after a reset) still starts with the last `shellHistoryWindow` commands,
+  and a reset touches only the backend answering.
 - The agent's folder is taken when you open a mode, not followed: the git
   root of the folder your shell is in then (or that folder itself outside
   git), kept while the mode is open, also through `!cd`. Every backend works
