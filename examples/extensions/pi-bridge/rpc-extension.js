@@ -1,6 +1,5 @@
-// Loaded by pi when agent-sh runs it in its jail, as a process of its own
-// (`pi --mode rpc`, see index.ts). In-process pi gets the same from the
-// bridge's own extension; here, across the jail's walls:
+// Loaded by pi whenever agent-sh runs it, as a process of its own
+// (`pi --mode rpc`, see index.ts):
 //  - suggest_command: agent-sh sees the tool call in pi's events and stages
 //    the command at your shell prompt.
 //  - the agent mode's system prompt and the jail's notes for each run, from
