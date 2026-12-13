@@ -32,7 +32,7 @@ The bridge has no npm dependencies, so there is nothing to update in it; the age
 agent-sh install acp-bridge
 ```
 
-This copies the bridge into `~/.agent-sh/extensions/acp-bridge`. It has no SDK, so the daily bridge update leaves it alone; after updating agent-sh, `agent-sh install acp-bridge --force` brings the new bridge code.
+This copies the bridge into `~/.agent-sh/extensions/acp-bridge`. It has no npm dependencies; after updating agent-sh, `agent-sh install acp-bridge --force` brings the new bridge code.
 
 ## Configure
 

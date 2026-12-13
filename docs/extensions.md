@@ -405,20 +405,21 @@ PTY-access tools (`terminal_read`, `terminal_keys`, `user_shell`) are deliberate
 
 #### Claude Code Bridge (`claude-code-bridge/`)
 
-Runs the [Claude Code Agent SDK](https://docs.anthropic.com/en/docs/claude-code/sdk) in-process. Claude Code handles model selection, tool execution, and permissions — agent-sh provides the shell and TUI.
+Runs the [Claude Code](https://docs.anthropic.com/en/docs/claude-code) you have installed, one process per query: `claude -p`, spoken to in stream-json (JSON lines) over its stdin and stdout. Claude Code handles model selection, tool execution, and permissions — agent-sh provides the shell and TUI.
 
 ```bash
-cp -r examples/extensions/claude-code-bridge ~/.agent-sh/extensions/
-cd ~/.agent-sh/extensions/claude-code-bridge && npm install
-# Requires: ANTHROPIC_API_KEY in environment
+agent-sh install claude-code-bridge   # copies it; the bridge has no npm dependencies
+# Requires: claude itself, on PATH or named by claude-code.executable in settings.json,
+# logged in (claude login) or with ANTHROPIC_API_KEY in the environment
 ```
 
 **How it works:**
 
 1. **Registers as backend** via `agent:register-backend`
-2. **On each `agent:submit`**, calls the SDK's `query()` with the user's prompt and a system-prompt preset. Claude Code's own tools (`Read`, `Edit`, `Write`, `Bash`, `Glob`, `Grep`) handle everything.
-3. **Iterates the SDK's async iterator** — maps `stream_event` (text/thinking deltas) and `assistant` messages (tool use blocks) to agent-sh events (`agent:response-chunk`, `agent:thinking-chunk`, `agent:tool-started`)
-4. **Snapshots files before Edit/Write** so it can compute a diff when the tool result comes back, for the TUI's inline diff rendering
+2. **On each `agent:submit`**, starts `claude` in the agent's folder with the flags the query's mode asks for (allowed tools, permission mode, system prompt, `--resume` for the conversation so far) and writes the user's prompt to its stdin. Claude Code's own tools (`Read`, `Edit`, `Write`, `Bash`, `Glob`, `Grep`) handle everything.
+3. **Reads its messages line by line** — maps `stream_event` (text/thinking deltas, streamed tool input) and `user` messages (tool results) to agent-sh events (`agent:response-chunk`, `agent:thinking-chunk`, `agent:tool-started`, `agent:tool-completed`); the `result` message ends the turn, and an interrupt (`agent:cancel-request`) is a control message on stdin
+4. **Snapshots files before Edit/Write** so it can show a diff (from the host's `diff:compute`) when the tool result comes back, for the TUI's inline diff rendering
+5. **Ships two small Node scripts** `claude` runs: `suggest-command-mcp.js`, an MCP server for `suggest_command` (`--mcp-config`), and `restrict-hook.js`, the `PreToolUse` hook of read-only and terminal-only runs (`--settings`)
 
 #### Pi Bridge (`pi-bridge/`)
 
@@ -448,7 +449,7 @@ None of the bridges bundle PTY tools. If you want the external agent to observe 
 - **`user_shell`** — emits `shell:exec-request` and awaits the result, for `cd`/`export`/`source`-level state mutation
 - **`command-suggest`** — registers `suggest_command`, which emits `shell:queue-command` so the command is typed into the next shell prompt for review
 
-For pi, this is a pi extension loaded by the `pi` you have installed — the bridge passes its own `rpc-extension.js` the same way — registering the tool through pi's `registerTool`. For Claude Code, the SDK accepts MCP servers in `query()` options — so the companion extension builds the MCP server and either forks the bridge or coordinates with it via a handler to attach the server.
+For pi, this is a pi extension loaded by the `pi` you have installed — the bridge passes its own `rpc-extension.js` the same way — registering the tool through pi's `registerTool`. For Claude Code, `claude` takes MCP servers with `--mcp-config` — the bridge passes its own `suggest-command-mcp.js` that way — so the companion is an MCP server, and the bridge (or a fork of it) adds it to that flag.
 
 #### Writing your own bridge
 
@@ -459,7 +460,7 @@ All three bridges follow the same 4-step structure:
 3. **Map the agent's events** to agent-sh bus events (response chunks, tool starts/completions, thinking, errors)
 4. **Handle cancellation and reset** — wire `agent:cancel-request` and `agent:reset-session`
 
-The difference between the bridges is the shape of what they speak: an SDK's async iterator you `for await` over (claude-code), JSON lines over a child process's stdin and stdout (pi), or an agent's protocol over the pipes of a subprocess (ACP). The translation layer is the same. Keep PTY tools out — they belong in companion extensions.
+The difference between the bridges is the shape of what they speak over a child process's stdin and stdout: Claude Code's stream-json messages, one process per query (claude-code), pi's RPC commands and events (pi), or ACP's JSON-RPC (ACP). The translation layer is the same. Keep PTY tools out — they belong in companion extensions.
 
 ##### Forwarding query context
 

@@ -130,8 +130,7 @@ Releases before this file are recorded in the git tags and GitHub releases.
   `haiku` or full ids), read-only runs (Read/Glob/Grep plus Bash rewritten into
   the bubblewrap sandbox by a PreToolUse guard; no user settings, plugins or
   MCP servers), terminal-only runs, mode system prompts, and a
-  `suggest_command` MCP tool. Falls back to `claude` on PATH when the SDK's
-  bundled CLI is absent; new Nix package `.#claude-code-bridge`.
+  `suggest_command` MCP tool; new Nix package `.#claude-code-bridge`.
 - `agent-sh exit`, `/exit` and `/quit` leave the session; `AGENT_SH_PID` is
   exported to the inner shell. A man page, `agent-sh(1)`, ships with the npm
   and Nix packages.
@@ -255,6 +254,20 @@ Releases before this file are recorded in the git tags and GitHub releases.
   bridge updates and the daily CI job no longer touch pi. An existing install
   keeps its old copy: reinstall with `agent-sh install pi-bridge --force`,
   or, on Nix, link `.#pi-bridge` from the store again.
+- claude-code-bridge runs the `claude` you have installed (from
+  `claude-code.executable` in settings or `claude` on PATH), one process
+  per query (`claude -p`, stream-json over its stdin and stdout), not the
+  embedded Agent SDK: its updates come with your Claude Code. The modes work
+  as before, through `claude`'s own flags: `suggest_command` comes from a
+  small MCP server the bridge ships (`suggest-command-mcp.js`), and
+  read-only and terminal-only runs get their `PreToolUse` guard from a hook
+  script (`restrict-hook.js`, passed with `--settings`). The bridge has no
+  npm dependencies any more, so `agent-sh install claude-code-bridge` only
+  copies it, no Claude Code comes bundled with it, and the Nix package
+  `.#claude-code-bridge` is a plain copy like `.#pi-bridge`. An existing
+  install keeps its old copy: reinstall with
+  `agent-sh install claude-code-bridge --force`, or, on Nix, link
+  `.#claude-code-bridge` from the store again.
 - Every agent-mode key has a colour of its own (`>` takes the palette's
   accent, cyan unless a theme changes it, `#` is magenta, `?` yellow,
   `-` green …; no other key is cyan), used for its sign in
@@ -300,6 +313,12 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Removed
 
+- Bridge updates: no bundled bridge carries an SDK any more, so the daily CI
+  job that committed SDK bumps to `main`, `nix/update-bridges.sh`, the
+  background updater for installed bridges (`~/.agent-sh/bridges/`), its
+  `autoUpdate` setting and `AGENT_SH_NO_AUTO_UPDATE` are gone.
+  `agent-sh update` only says so; installing or uninstalling a bridge
+  removes the versions the updater kept.
 - The opencode bridge (backend `opencode`), with its jail harness and the
   jail's `ingressPort` / `ingress()` option, which only `opencode serve`
   used. The `opencode` and `opencode-go` model providers for ash (OpenCode

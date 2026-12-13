@@ -76,7 +76,6 @@ agent-sh init                   # scaffold ~/.agent-sh/ (settings.json + setting
 agent-sh install <name>         # install a bundled extension (e.g. agent-sh install pi-bridge)
 agent-sh install ./path/to/ext  # install from a local path
 agent-sh uninstall <name>       # remove an installed extension
-agent-sh update [bridge]        # update installed bridges that carry SDK packages now (see Updating)
 agent-sh list                   # show extensions discovered from ~/.agent-sh/extensions/ and settings.json
 agent-sh auth login [provider]  # store an API key; provider list is discovered from built-ins, settings.json, and any extension that calls ctx.agent.providers.register
 agent-sh auth logout <provider> # remove a stored key
@@ -116,13 +115,11 @@ To pick up the latest changes, re-run the install command — npm replaces the g
 
 ### Bridges
 
-Installed bundled bridges that carry SDK packages — today `claude-code-bridge` — keep themselves on the newest SDK release. Once a day an interactive start checks npm in the background; when the SDK or the bridge code bundled with your agent-sh moved on, it builds the new version next to the current one, checks that the SDK still provides everything the bridge imports, and switches to it on the next start (a line at startup says what changed). A failed build leaves the current version in place and is reported once. Sessions already running keep the version they started with. `agent-sh update [bridge]` does the same immediately.
+The bundled bridges have no npm dependencies: each runs the agent program you have installed, as a process of its own — `claude` for `claude-code-bridge`, `pi` for `pi-bridge`, `vibe-acp` (or another ACP agent) for `acp-bridge`. A new Claude Code, pi or Vibe comes with that program's own update, and there is nothing for agent-sh to update inside a bridge.
 
-Versions live in `~/.agent-sh/bridges/<bridge>/` (the current one and the previous one); `~/.agent-sh/extensions/<bridge>` links to the current one. The worker logs to `~/.agent-sh/bridges/update.log`.
+`agent-sh install <bridge>` only copies the bridge. After upgrading agent-sh, replace an installed copy with the new bridge code using `agent-sh install <bridge> --force`. A copy from before the bridges ran the installed programs (with a `node_modules` holding an SDK, or a link into `~/.agent-sh/bridges/`, where agent-sh's former background updater kept its versions) keeps working as it was until you do; the reinstall also removes those kept versions.
 
-`pi-bridge` is not one of them: it has no npm dependencies and runs the `pi` you have installed, as a process of its own, so its updates come with your pi. `agent-sh install pi-bridge` only copies it, and after the bridge changed you replace an old copy with `agent-sh install pi-bridge --force` (see [pi-bridge](../examples/extensions/pi-bridge/)).
-
-**Nix:** a bridge linked from the Nix store is never touched, and background updates are off when agent-sh itself runs from the store. The agent-shf flake's SDK bridge packages (`.#claude-code-bridge`) are bumped daily by CI, so `nix flake update agent-shf` and a rebuild bring the newest SDKs; `.#pi-bridge` is a plain copy like `.#acp-bridge`, linked from the store again when it changes. Set `"autoUpdate": true` to have agent-sh update bridges you installed with `agent-sh install` anyway.
+**Nix:** the agent-shf flake's bridge packages (`.#claude-code-bridge`, `.#pi-bridge`, `.#acp-bridge`) are plain copies. `nix flake update agent-shf` and a rebuild bring new bridge code; the agents themselves come from your system (`pkgs.claude-code` and the like), updated with it.
 
 ```bash
 npm install -g agent-sh@latest             # latest npm release (recommended)
@@ -1049,7 +1046,6 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `agentPresets` | `[]` | Backend/model choices cycled with ↑/↓ in agent modes (history moves to Ctrl-P/Ctrl-N); see [Agent modes and presets](#agent-modes-and-presets). |
 | `toolMode` | `"api"` | How tools are presented to the LLM. `"api"` sends all tool schemas. `"deferred"` bundles extension tools behind a `use_extension(name, args)` meta-tool (saves prompt tokens, loses schema fidelity). `"deferred-lookup"` keeps extension schemas dormant until the model calls `load_tool(names[])` — loaded tools then become first-class on the next turn with full schemas. `"inline"` describes tools as text. |
 | `disabledExtensions` | `[]` | Names of user extensions in `~/.agent-sh/extensions/` to skip when auto-discovering. Match by basename without extension for files (`"peer-mesh"` matches `peer-mesh.ts`) or by directory name for dir-style extensions (`"superash"` matches `superash/index.ts`). Avoids having to rename files to `.disabled`. |
-| `autoUpdate` | unset | Background updates for installed bundled bridges (see [Updating](#updating)). Unset: on, except when agent-sh runs from the Nix store. `false` turns them off, `true` forces them on. `AGENT_SH_NO_AUTO_UPDATE=1` also turns them off. |
 | `disabledBuiltins` | `[]` | Names of loader-managed built-in extensions to disable (`slash-commands`, `theme`, `file-autocomplete`, `codex-provider`). Note: `rolling-history` is dormant stock — no backend activates it, so it can't be "disabled" (or enabled) via settings |
 
 ## Startup Banner

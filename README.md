@@ -277,7 +277,7 @@ The built-in agent (`ash`) is the default, but agent-sh can host a different cod
   agent-sh --backend pi
   ```
 
-- **[claude-code-bridge](examples/extensions/claude-code-bridge/)** — runs claude-code (the official [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk)) in-process. Uses claude-code's own `Read`/`Edit`/`Write`/`Bash`/`Glob`/`Grep` tools.
+- **[claude-code-bridge](examples/extensions/claude-code-bridge/)** — runs the `claude` you have installed (Claude Code), one process per query, in stream-json over its stdin and stdout. Uses claude-code's own `Read`/`Edit`/`Write`/`Bash`/`Glob`/`Grep` tools; no npm dependencies.
 
   ```bash
   agent-sh install claude-code-bridge

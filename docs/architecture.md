@@ -188,7 +188,7 @@ agent-sh/
 │       ├── solarized-theme.ts   # Theme example
 │       ├── secret-guard.ts      # Secret redaction
 │       ├── latex-images.ts      # LaTeX equation rendering
-│       ├── claude-code-bridge/  # Claude Code SDK backend
+│       ├── claude-code-bridge/  # Claude Code backend (runs claude)
 │       ├── pi-bridge/           # Pi agent backend
 │       ├── ash-mcp-bridge/      # MCP server bridge
 │       └── ash-acp-bridge/      # ACP server (headless core)
