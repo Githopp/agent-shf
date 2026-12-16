@@ -4,8 +4,8 @@ import { LineEditor } from "../utils/line-editor.js";
 import { CONFIG_DIR, getSettings } from "../core/settings.js";
 import type { EventBus } from "../core/event-bus.js";
 import type { InputModeConfig, ModePicker } from "./host-types.js";
-import { TuiInputView } from "./tui-input-view.js";
-import { stripAnsi } from "../utils/ansi.js";
+import { TuiInputView, promptPrefix } from "./tui-input-view.js";
+import { charWidth, stripAnsi } from "../utils/ansi.js";
 import { palette as p } from "../utils/palette.js";
 import { modePromptIcon, triggerColour } from "./mode-style.js";
 
@@ -58,14 +58,13 @@ const META_LINE_KEEPING = new Set(["f", "b", "d", "c", "u", "l", "t", ">", "\x7f
  */
 const KITTY_KEY = /^\x1b\[(\d+)[\d:]*(?:;(\d+)[\d:]*)?(?:;[\d:]*)?u$/;
 
-/** The markers a bracketed paste is wrapped in (ESC[200~ … ESC[201~). */
-const PASTE_MARKERS = /\x1b\[20[01]~/g;
+/** The control keys the steer draft's editor takes: Ctrl-A/B/D/E/F/K/U/W and
+ *  Backspace. Every other control key is a key of agent-sh, not text. */
+const STEER_EDIT_KEYS = new Set(["\x01", "\x02", "\x04", "\x05", "\x06", "\x0b", "\x15", "\x17", "\x7f", "\b"]);
 
-/** Text as it joins the steer draft: no paste markers, and a line break (a
- *  paste's, since Enter sends the draft) becomes a space. */
-function steerText(data: string): string {
-  return data.replace(PASTE_MARKERS, "").replace(/[\r\n]+/g, " ");
-}
+/** A terminal's answer to a query it was asked (OSC 11's background colour,
+ *  say): an OSC, DCS, APC or PM string, never anything you typed. */
+const TERMINAL_REPLY = /^\x1b[\]P_^]/;
 
 /**
  * The legacy bytes a kitty-protocol key stands for: Ctrl-C → "\x03",
@@ -111,6 +110,53 @@ export interface InputHandlers {
   call: (name: string, ...a: any[]) => any;
 }
 
+/**
+ * `text` fitted to `room` columns with the caret (a code-point index) in
+ * view: all of it when it fits, else a window with `…` where text is cut.
+ * The window grows out from the caret, backwards first — a shell shows the
+ * text just before the caret — so the end of a long draft stays in sight.
+ * `caret` is the caret's column in the returned text.
+ */
+function fitDraft(text: string, caret: number, room: number): { text: string; caret: number } {
+  const chars = [...text];
+  const n = chars.length;
+  const widths = chars.map((ch) => charWidth(ch.codePointAt(0) ?? 0));
+  const widthOf = (from: number, to: number): number => {
+    let w = 0;
+    for (let i = from; i < to; i++) w += widths[i]!;
+    return w;
+  };
+  const at = Math.max(0, Math.min(caret, n));
+  if (widthOf(0, n) <= room) return { text, caret: at };
+
+  let from = at;
+  let to = at;
+  let wide = 0;
+  // A mark takes a column of its own on each side text is cut.
+  while (from > 0) {
+    const marks = (from - 1 > 0 ? 1 : 0) + (to < n ? 1 : 0);
+    if (wide + widths[from - 1]! + marks > room) break;
+    from--;
+    wide += widths[from]!;
+  }
+  while (to < n) {
+    const marks = (from > 0 ? 1 : 0) + (to + 1 < n ? 1 : 0);
+    if (wide + widths[to]! + marks > room) break;
+    to++;
+    wide += widths[to - 1]!;
+  }
+  let left = from > 0;
+  let right = to < n;
+  // A single column cannot hold a mark at both ends of an empty window.
+  if (left && right && wide + 2 > room) right = false;
+
+  const head = left ? "…" : "";
+  return {
+    text: head + chars.slice(from, to).join("") + (right ? "…" : ""),
+    caret: (left ? 1 : 0) + widthOf(from, at),
+  };
+}
+
 /** Line editor + shell-passthrough buffer. Delegates rendering to TuiInputView. */
 export class InputHandler {
   private ctx: InputContext;
@@ -142,8 +188,8 @@ export class InputHandler {
   private turnMode: { id: string; key: string } | null = null;
   /** What was typed while the turn ran: Enter hands it to the agent as a
    *  steer (see sendSteer); the turn's end drops it or reopens it in the
-   *  mode's input. */
-  private steerDraft = "";
+   *  mode's input. A line editor, so you can go back and fix it. */
+  private steerEditor = new LineEditor();
   /** Queries Enter sent during the turn that no backend took: asked as the
    *  next queries of the mode, one per turn end. */
   private queuedQueries: string[] = [];
@@ -193,6 +239,9 @@ export class InputHandler {
     this.onShowAgentInfo = opts.onShowAgentInfo;
     this.view = opts.view ?? new TuiInputView();
     this.loadHistory();
+
+    // The line the pinned footer draws under a running turn (see turnPrompt).
+    this.handlers.define("input:turn-prompt", (columns: number) => this.turnPrompt(columns));
 
     this.bus.on("config:changed", () => {
       if (this.activeMode) this.drawPrompt();
@@ -481,9 +530,11 @@ export class InputHandler {
   }
 
   /**
-   * A key typed while a turn runs: text waits in `steerDraft`, Enter hands it
-   * to the agent (see sendSteer), Backspace and Esc take it back, Ctrl-C
-   * drops it with the turn. Nothing reaches the shell or a mode's editor.
+   * A key typed while a turn runs: it edits the steer draft (the same line
+   * editor a mode's input has: ←/→, Home/End, Ctrl-A/E/U/K/W, Delete, Alt-…),
+   * Enter hands the draft to the agent (see sendSteer), Esc takes it back,
+   * Ctrl-C drops it with the turn. Nothing reaches the shell or a mode's
+   * editor, and a terminal's own replies never become text.
    */
   private handleSteerKey(data: string, key: string): void {
     if (key === "\x03") {
@@ -492,14 +543,8 @@ export class InputHandler {
       return;
     }
     if (key === "\r" || key === "\n") {
-      const text = this.steerDraft.trim();
+      const text = this.steerEditor.text.trim();
       if (text) this.sendSteer(text);
-      return;
-    }
-    if (key === "\x7f" || key === "\b") {
-      if (this.steerDraft === "") return;
-      this.steerDraft = this.steerDraft.slice(0, -1);
-      this.emitSteerDraft();
       return;
     }
     if (key === "\x1b") {
@@ -507,21 +552,33 @@ export class InputHandler {
       this.clearSteerDraft();
       return;
     }
-    if (data.startsWith("\x1b") && !data.includes("\x1b[200~")) {
-      // ←, ↑, Home, Alt-<key>, a terminal's reply: a key, never text.
-      if (key.length === 1 && key.charCodeAt(0) < 32) this.bus.emit("input:keypress", { key });
-      return;
-    }
-    if (key.length === 1 && key.charCodeAt(0) < 32) {
+    if (TERMINAL_REPLY.test(data)) return;
+    if (key.length === 1 && (key.charCodeAt(0) < 0x20 || key === "\x7f") && !STEER_EDIT_KEYS.has(key)) {
       // Any other control key does here what it does elsewhere (e.g. Ctrl-T).
       this.bus.emit("input:keypress", { key });
       return;
     }
-    // Typed text, many keys in one chunk, or a paste.
-    const text = steerText(data);
-    if (!text) return;
-    this.steerDraft += text;
-    this.emitSteerDraft();
+    // Typed text, many keys in one chunk, a paste, a cursor move or a
+    // kitty-protocol key: all of it is the editor's business.
+    const actions = this.steerEditor.feed(data);
+    let changed = false;
+    for (const act of actions) {
+      if (act.action === "changed") {
+        changed = true;
+      } else if (act.action === "submit") {
+        // Enter reached the editor itself (a chunk holding it): as above.
+        const text = this.steerEditor.text.trim();
+        if (text) {
+          this.sendSteer(text);
+          changed = false;
+        }
+      } else if (act.action === "cancel") {
+        this.clearSteerDraft();
+        changed = false;
+      }
+      // ↑/↓, history, tab and delete-empty have nothing to do in a draft.
+    }
+    if (changed) this.emitSteerDraft();
   }
 
   /** Enter during a turn: the draft goes to the agent as a steer. A backend
@@ -529,7 +586,7 @@ export class InputHandler {
    *  ignores agent:steer leaves the text queued here, asked when the turn
    *  ends (see handleProcessingDone). */
   private sendSteer(text: string): void {
-    this.steerDraft = "";
+    this.steerEditor.clear();
     let taken = false;
     const onQueued = (): void => { taken = true; };
     this.bus.on("agent:steer-queued", onQueued);
@@ -543,14 +600,44 @@ export class InputHandler {
   }
 
   private emitSteerDraft(): void {
-    this.bus.emit("input:steer-draft", { text: this.steerDraft, queued: this.queuedQueries.length });
+    this.bus.emit("input:steer-draft", { text: this.steerEditor.text, queued: this.queuedQueries.length });
   }
 
   /** Drop the draft (sent, cancelled, or with the turn) and say so. */
   private clearSteerDraft(): void {
-    if (this.steerDraft === "") return;
-    this.steerDraft = "";
+    if (this.steerEditor.text === "") return;
+    this.steerEditor.clear();
     this.emitSteerDraft();
+  }
+
+  /**
+   * The line a turn's pinned footer draws: the prompt of the mode the turn
+   * was asked in, then the steer draft, both fitted to `columns` so the line
+   * never wraps and the caret stays in view. null when no turn asked from a
+   * mode runs, or that mode is gone.
+   */
+  private turnPrompt(columns: number): { line: string; cursor: number } | null {
+    const turn = this.turnMode;
+    const mode = turn ? this.modesById.get(turn.id) : undefined;
+    if (!turn || !mode) return null;
+    const own = mode.promptInfo?.();
+    const iconColor = triggerColour(turn.key);
+    const prefix = promptPrefix({
+      agentInfo: typeof own === "string" ? { info: own } : this.onShowAgentInfo(),
+      indicator: mode.indicator ?? "●",
+      promptIcon: modePromptIcon(mode, turn.key),
+      iconColor,
+    });
+    // One column stays free, so the line never lands on the terminal's last.
+    const room = Math.max(1, columns - 1 - prefix.width);
+    // The draft as drawn (pastes as labels), a line break on this one line.
+    const draft = this.steerEditor.displayText.replace(/\n/g, "↵");
+    const caret = [...draft.slice(0, this.steerEditor.displayCursor)].length;
+    const fitted = fitDraft(draft, caret, room);
+    return {
+      line: prefix.text + iconColor + fitted.text + p.reset,
+      cursor: prefix.width + fitted.caret,
+    };
   }
 
   /** Mirror what one legacy key does to the shell's line (lineBuffer, lineUnknown). */
@@ -750,13 +837,13 @@ export class InputHandler {
     if (next !== undefined && queuedMode) {
       this.queuedQueries.shift();
       this.pendingReturnMode = null;
-      this.steerDraft = "";
+      this.steerEditor.clear();
       this.enterMode(queuedMode, turn?.key);
       this.emitSteerDraft();
       this.submitQuery(next);
       return true;
     }
-    const draft = this.steerDraft;
+    const draft = this.steerEditor.text;
     if (this.pendingReturnMode) {
       const mode = this.modesById.get(this.pendingReturnMode);
       this.pendingReturnMode = null;

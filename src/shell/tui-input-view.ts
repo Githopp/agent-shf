@@ -21,6 +21,17 @@ export interface PromptVM {
   agentInfo: { info: string };
 }
 
+/** The prompt before the typed text: agent info, indicator and the coloured sign, and its visible width. */
+export function promptPrefix(vm: Pick<PromptVM, "agentInfo" | "indicator" | "promptIcon" | "iconColor">): { text: string; width: number } {
+  const infoPrefix = vm.agentInfo.info
+    ? `${vm.agentInfo.info} ${p.success}${vm.indicator}${p.reset} `
+    : `${p.success}${vm.indicator}${p.reset} `;
+  return {
+    text: infoPrefix + vm.iconColor + p.bold + vm.promptIcon + " " + p.reset,
+    width: visibleLen(infoPrefix) + visibleLen(vm.promptIcon) + 1,
+  };
+}
+
 export interface AutocompleteVM {
   /** `match`: the part of the name a search matched, drawn in bold white. */
   items: { name: string; description: string; match?: [number, number] }[];
@@ -120,19 +131,16 @@ export class TuiInputView {
       }
       this.emit("\r\x1b[J");
 
-      const infoPrefix = vm.agentInfo.info
-        ? `${vm.agentInfo.info} ${p.success}${vm.indicator}${p.reset} `
-        : `${p.success}${vm.indicator}${p.reset} `;
-      const promptPrefix = infoPrefix + vm.iconColor + p.bold + vm.promptIcon + " " + p.reset;
+      const head = promptPrefix(vm);
       // What you type wears the key's colour too, as the box it is sent in does.
       const text = vm.iconColor;
-      const promptVisLen = visibleLen(infoPrefix) + visibleLen(vm.promptIcon) + 1;
+      const promptVisLen = head.width;
 
       const display = vm.showBuffer ? vm.displayText : "";
       const dCursor = vm.showBuffer ? vm.displayCursor : 0;
 
       if (!vm.showBuffer) {
-        this.emit(promptPrefix);
+        this.emit(head.text);
         const N = promptVisLen;
         this.cursorRowsBelow = N > 0 ? Math.ceil(N / termW) - 1 : 0;
         this.cursorTermCol = N === 0 ? 1 : (N % termW === 0 ? termW : (N % termW) + 1);
@@ -141,7 +149,7 @@ export class TuiInputView {
         const before = display.slice(0, dCursor);
         const after = display.slice(dCursor);
         this.emit(
-          promptPrefix + text + before + p.reset +
+          head.text + text + before + p.reset +
           "\x1b7" +
           text + after + p.reset +
           "\x1b8"
@@ -169,7 +177,7 @@ export class TuiInputView {
         let rowsSoFar = 0;
 
         for (let li = 0; li < lines.length; li++) {
-          const prefix = li === 0 ? promptPrefix : indent;
+          const prefix = li === 0 ? head.text : indent;
           const lineText = lines[li]!;
           const lineVisLen = promptVisLen + visibleLen(lineText);
           const lineTermRows = lineVisLen > 0 ? Math.ceil(lineVisLen / termW) : 1;

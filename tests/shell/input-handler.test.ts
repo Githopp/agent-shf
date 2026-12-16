@@ -10,6 +10,7 @@ process.env.AGENT_SH_HOME = TEST_HOME;
 const { InputHandler } = await import("../../src/shell/input-handler.js");
 const { TuiInputView } = await import("../../src/shell/tui-input-view.js");
 const { EventBus } = await import("../../src/core/event-bus.js");
+const { stripAnsi, visibleLen } = await import("../../src/utils/ansi.js");
 type InputModeConfig = import("../../src/shell/host-types.js").InputModeConfig;
 const HISTORY_FILE = join(TEST_HOME, "input-history");
 
@@ -21,6 +22,8 @@ interface Harness {
   ptyWrites: string[];
   /** Everything the prompt view wrote to the terminal. */
   screen: string[];
+  /** Run one of the handlers the InputHandler defined (as the shell does). */
+  call: (name: string, ...args: unknown[]) => unknown;
 }
 
 function makeHarness(opts: { aliases?: string[]; mode?: Partial<InputModeConfig>; agentActive?: () => boolean; escapeIsPrefix?: boolean } = {}): Harness {
@@ -70,7 +73,8 @@ function makeHarness(opts: { aliases?: string[]; mode?: Partial<InputModeConfig>
     returnToSelf: true,
     ...opts.mode,
   });
-  return { handler, bus, submitted, commands, ptyWrites, screen };
+  const call = (name: string, ...a: unknown[]) => handlerMap.get(name)?.(...a);
+  return { handler, bus, submitted, commands, ptyWrites, screen, call };
 }
 
 test.afterEach(() => {
@@ -1472,4 +1476,126 @@ test("Ctrl-O in an open mode reaches its listener and is not typed into the inpu
   h.handler.handleInput("!");
   h.handler.handleInput("\r");
   assert.deepEqual(h.submitted, ["hi!"], "Ctrl-O left the line alone");
+});
+
+test("← steps back into the steer draft, so a letter lands mid-line", () => {
+  const { h, drafts } = askAndRun();
+  type(h, "helo");
+  h.handler.handleInput("\x1b[D");
+  type(h, "l");
+  assert.deepEqual(drafts.at(-1), { text: "hello", queued: 0 });
+});
+
+test("Home/End and Ctrl-A/Ctrl-E move in the steer draft", () => {
+  const { h, drafts } = askAndRun();
+  type(h, "bc");
+  h.handler.handleInput("\x1b[H");
+  type(h, "a");
+  assert.deepEqual(drafts.at(-1)?.text, "abc", "Home went to the start");
+  h.handler.handleInput("\x1b[F");
+  type(h, "d");
+  assert.deepEqual(drafts.at(-1)?.text, "abcd", "End went to the end");
+  h.handler.handleInput("\x01");
+  type(h, "0");
+  assert.deepEqual(drafts.at(-1)?.text, "0abcd", "Ctrl-A went to the start");
+  h.handler.handleInput("\x05");
+  type(h, "!");
+  assert.deepEqual(drafts.at(-1)?.text, "0abcd!", "Ctrl-E went to the end");
+});
+
+test("Ctrl-U empties the steer draft back to its start, Ctrl-W takes a word, Delete goes forward", () => {
+  const { h, drafts } = askAndRun();
+  type(h, "one two");
+  h.handler.handleInput("\x17");
+  assert.deepEqual(drafts.at(-1)?.text, "one ", "Ctrl-W took the last word");
+  h.handler.handleInput("\x15");
+  assert.deepEqual(drafts.at(-1)?.text, "", "Ctrl-U took the rest");
+  type(h, "abc");
+  h.handler.handleInput("\x01");
+  h.handler.handleInput("\x1b[3~");
+  assert.deepEqual(drafts.at(-1)?.text, "bc", "Delete took the letter under the caret");
+});
+
+test("Esc drops the steer draft, Enter sends what you edited", () => {
+  const { h, drafts } = askAndRun();
+  const steers: string[] = [];
+  h.bus.on("agent:steer", (e) => steers.push(e.text));
+  type(h, "drft");
+  h.handler.handleInput("\x1b[D");
+  h.handler.handleInput("\x1b[D");
+  type(h, "a");
+  assert.deepEqual(drafts.at(-1)?.text, "draft");
+  h.handler.handleInput("\x1b");
+  assert.deepEqual(drafts.at(-1), { text: "", queued: 0 }, "Esc cleared it");
+  assert.deepEqual(steers, [], "and sent nothing");
+  type(h, "kept");
+  h.handler.handleInput("\r");
+  assert.deepEqual(steers, ["kept"]);
+});
+
+test("Ctrl-T and Ctrl-O during a turn are keys, never text", () => {
+  const { h, drafts } = askAndRun();
+  const keys: string[] = [];
+  h.bus.on("input:keypress", (e) => keys.push(e.key));
+  type(h, "hi");
+  h.handler.handleInput("\x14");
+  h.handler.handleInput("\x0f");
+  assert.deepEqual(keys, ["\x14", "\x0f"]);
+  assert.deepEqual(drafts.at(-1), { text: "hi", queued: 0 }, "the draft is untouched");
+});
+
+test("a terminal's OSC reply during a turn changes nothing", () => {
+  const { h, drafts } = askAndRun();
+  type(h, "hi");
+  const before = drafts.length;
+  h.handler.handleInput("\x1b]11;rgb:0000/0000/0000\x1b\\");
+  assert.equal(drafts.length, before, "the reply is not text: no draft changed");
+  type(h, "!");
+  assert.deepEqual(drafts.at(-1), { text: "hi!", queued: 0 }, "nothing of it was typed");
+});
+
+test("input:turn-prompt is null before a turn", () => {
+  const h = makeHarness();
+  assert.equal(h.call("input:turn-prompt", 80), null);
+});
+
+test("input:turn-prompt draws the turn's prompt and the steer draft, with the caret's column", () => {
+  const { h, cancel } = askAndRun();
+  type(h, "draft");
+  const shown = h.call("input:turn-prompt", 80) as { line: string; cursor: number };
+  assert.ok(shown, "a turn runs");
+  const plain = stripAnsi(shown.line);
+  assert.match(plain, /❯/, "the mode's sign");
+  assert.ok(plain.endsWith("draft"), `the draft follows it: ${JSON.stringify(plain)}`);
+  assert.equal(shown.cursor, visibleLen(plain), "the caret sits at the end");
+
+  h.handler.handleInput("\x1b[D");
+  h.handler.handleInput("\x1b[D");
+  const moved = h.call("input:turn-prompt", 80) as { line: string; cursor: number };
+  const movedPlain = stripAnsi(moved.line);
+  assert.equal(moved.cursor, visibleLen(movedPlain.slice(0, -2)), "two columns back");
+
+  cancel();
+  h.handler.handleProcessingDone();
+  assert.equal(h.call("input:turn-prompt", 80), null, "no turn runs now");
+});
+
+test("input:turn-prompt keeps a long draft on the line, the caret in view", () => {
+  const { h } = askAndRun();
+  const draft = "abcdefghij".repeat(6); // 60 letters
+  type(h, draft);
+  const shown = h.call("input:turn-prompt", 30) as { line: string; cursor: number };
+  const plain = stripAnsi(shown.line);
+  assert.ok(visibleLen(plain) <= 29, `the line fits: ${visibleLen(plain)} columns`);
+  assert.ok(plain.startsWith("● ❯ …"), `cut on the left: ${JSON.stringify(plain)}`);
+  assert.ok(plain.endsWith("abcdefghij"), "the draft's end shows, the caret's side");
+  assert.equal(shown.cursor, visibleLen(plain), "the caret is at the end");
+
+  h.handler.handleInput("\x01");
+  const start = h.call("input:turn-prompt", 30) as { line: string; cursor: number };
+  const startPlain = stripAnsi(start.line);
+  assert.ok(visibleLen(startPlain) <= 29, `the line still fits: ${visibleLen(startPlain)}`);
+  assert.ok(startPlain.startsWith("● ❯ abcdefghij"), `the draft's start shows: ${JSON.stringify(startPlain)}`);
+  assert.ok(startPlain.endsWith("…"), "cut on the right");
+  assert.equal(startPlain.slice(0, start.cursor), "● ❯ ", "the caret is before the draft");
 });
