@@ -104,7 +104,8 @@ export default function activate(ctx: ExtensionContext): void {
   });
 
   // Modes complete (/output q → /output quiet; all four after a space) and so
-  // do the focus animations (/focus p → /focus pulse), the active one marked.
+  // do the focus animations once a prefix is typed (/focus p → /focus pulse),
+  // the active one marked.
   bus.onPipe("autocomplete:request", (payload) => {
     const partial = (payload.commandArgs ?? "").trim().toLowerCase();
     if (payload.command === "/output") {
@@ -114,6 +115,8 @@ export default function activate(ctx: ExtensionContext): void {
       return items.length > 0 ? { ...payload, items: [...payload.items, ...items] } : payload;
     }
     if (payload.command === "/focus") {
+      // `/focus` alone toggles focus, so it must not open a menu.
+      if (!partial) return payload;
       const items = ANIMATIONS
         .filter((name) => name.startsWith(partial))
         .map((name) => ({ name: `/focus ${name}`, description: name === animation ? "(active)" : "", active: name === animation }));

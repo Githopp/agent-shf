@@ -178,14 +178,18 @@ test("an unknown focus animation is refused and nothing is saved or emitted", ()
   assert.deepEqual(s.infos, []);
 });
 
-test("the focus animations complete, the active one marked", () => {
+test("the focus animations complete after a prefix, the active one marked", () => {
   const s = setup("normal");
-  const ask = (args: string) => s.bus.emitPipe("autocomplete:request", { buffer: `/focus ${args}`, command: "/focus", commandArgs: args, items: [] }).items as { name: string; active?: boolean }[];
-  const all = ask("");
-  assert.deepEqual(all.map((i) => i.name), ["/focus light", "/focus pulse", "/focus off"]);
-  assert.deepEqual(all.filter((i) => i.active).map((i) => i.name), ["/focus light"], "light is the default");
+  const ask = (args: string) => s.bus.emitPipe("autocomplete:request", { buffer: `/focus ${args}`, command: "/focus", commandArgs: args, items: [] }).items as { name: string; description?: string; active?: boolean }[];
+  assert.deepEqual(ask(""), [], "/focus alone toggles, so it opens no menu");
   assert.deepEqual(ask("p").map((i) => i.name), ["/focus pulse"]);
+  const off = ask("o");
+  assert.deepEqual(off.map((i) => i.name), ["/focus off"]);
+  assert.deepEqual(off.map((i) => [i.description, i.active]), [["", false]], "not the active animation yet");
   assert.deepEqual(ask("x"), []);
-  s.runFocus("pulse");
-  assert.deepEqual(ask("").filter((i) => i.active).map((i) => i.name), ["/focus pulse"], "follows the pick");
+  s.runFocus("off");
+  const picked = ask("o");
+  assert.deepEqual(picked.map((i) => i.name), ["/focus off"]);
+  assert.deepEqual(picked.map((i) => [i.description, i.active]), [["(active)", true]], "follows the pick");
+  assert.deepEqual(ask(""), [], "still no menu once focus is on");
 });
