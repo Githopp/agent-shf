@@ -97,7 +97,7 @@ Linux with bubblewrap, at its best with Nix; see [Jailed mode](docs/usage.md#jai
 }
 ```
 
-Each key has its own colour: its sign, what you type after it, the box your question is sent in and the lines around the answer.
+Each key has its own colour: its sign, what you type after it, the box your question is sent in and the lines around the answer. A key can take another one: `/# color orange` (or `"color": "orange"` in its entry) paints everything it draws, its tool lines and the menus under its prompt included.
 
 ![three agent prompts: > in cyan, ? in yellow, # in magenta](assets/tour/keys.svg)
 
@@ -113,11 +113,11 @@ More in [Make it yours](#make-it-yours) and [Agent modes and presets](docs/usage
 
 ### 9. `/backend`: set up the keys
 
-`> /backend` lists your backend and every key with what it asks and may do. Pick a key, then a field (backend, model, access, history, prompt, label, remove), then a value: it is saved to `settings.json` and works at once, no restart. A free key becomes a new key the same way. Here `@ → access → r` made `@` a read-only key, and the menu, opened again, lists it:
+`> /backend` lists your backend and every key with what it asks and may do. Pick a key, then a field (backend, model, access, history, color, prompt, label, remove), then a value: it is saved to `settings.json` and works at once, no restart. A free key becomes a new key the same way. Here `@ → access → r` made `@` a read-only key, and the menu, opened again, lists it:
 
 ![/backend after @ was set up: the saved line, then the menu with your backend, each key and the free ones](assets/tour/backend.svg)
 
-Every level can be typed too: `/backend ? backend claude-code`, `/backend @ model opus`. See [`/backend`](docs/usage.md#backend-set-up-the-keys).
+Every level can be typed too: `/backend ? backend claude-code`, `/backend @ model opus`. Each key also has a command of its own: `/?` switches into the `?` mode from any other, `/? access r` sets a field as `/backend ? access r` does, `/- claude-code` picks the key's backend, and `/# print` shows the key whole, its card and its `settings.json` entry. See [`/backend`](docs/usage.md#backend-set-up-the-keys).
 
 ### The keys at a glance
 

@@ -367,6 +367,7 @@ current one marked:
    model      ash's current model     r    read-only …
    access     terminal only           j    jailed …
    history    on — …                  t    terminal only … (active)
+   color      default — yellow
    prompt     the terminal explainer (built in), added to the backend's own
    label      explain — type a new one
    remove     take ? away
@@ -384,6 +385,7 @@ on the key's menu closes it.
 | `access` | `rw`, `r` (read-only), `j` (jailed), `t` (terminal only) |
 | `web` | only with access `j`: `on`, `off` (the key's own `jail.web`) or `default` (the `jail` section's) |
 | `history` | `on`, `off` (a folder agent) |
+| `color` | `default` (the key's own colour), a colour name (`red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray` (or `grey`), `bright-red`, `bright-green`, `bright-yellow`, `bright-blue`, `bright-magenta`, `bright-cyan`, `orange`, `pink`, `purple`; each listed with a ■ swatch in it), or `hex`: Enter leaves `/backend ? color hex ` in the input to type `#rrggbb` (or `#rgb`), saved as `color`. The key's line in `/backend` says `colour <name>` when it has one |
 | `prompt` | `default` (the terminal helper or explainer agent-sh adds, or with history off the backend's own), a file from `~/.agent-sh/prompts` (each is listed; a path names any other file, saved as `systemPromptFile`), or `text`: Enter leaves `/backend ? prompt text ` in the input to type the instructions on one line (saved as `systemPrompt`). The key's line in `/backend` names its prompt file |
 | `prompt-mode` | only once the key has a prompt of its own: `append` (added to the backend's own instructions) or `replace` (sent instead of them; the access rules stay), as `systemPromptMode` |
 | `label` | Enter leaves `/backend ? label ` in the input: type the name |
@@ -401,6 +403,56 @@ backend of their own ask. `/backend default <backend>`, or as before
 `/backend <backend>`, switches it and saves it as `defaultBackend`. Alone,
 outside the shell's menus (ashi, `input-mode:run`), `/backend` prints the
 keys.
+
+#### `/?`, `/>`, `/#` …: one command per key
+
+Every key that exists — a key of its own or an alias, not a free key — has a
+command named `/` and the key. The commands follow `/backend`: a key added,
+removed or relabelled gets, loses or updates its command at once. `/help`
+lists them.
+
+- **`/?`** alone, in any open mode, switches into the `?` mode, as typing `?`
+  on an empty input does. It is not run as a command and not kept in the
+  input history; in the mode already open it only empties the input.
+- **`/? `** (with a space) opens the key's menu: `print` first, then the same
+  fields as `/backend ?`.
+- **`/? <field> <value>`** sets the key up as `/backend ? <field> <value>`
+  does: `backend`, `model`, `access`, `web`, `history`, `color`, `prompt`,
+  `prompt-mode`, `label`, `remove` (`/? access r`, `/# color orange`).
+- **`/? <backend>`** right after the key picks its backend: `/- claude-code`
+  is `/backend - backend claude-code`. A field name wins over a backend of
+  the same name; anything else is refused with the list of fields and
+  backends.
+- **`/? print`** prints the key's mode card whole — backend, model, thinking,
+  the access and jail rows, history, colour, a `keys` row naming its aliases,
+  and every line of its prompt, wrapped inside the box instead of cut at 5
+  lines — then its entry in `settings.json`, pretty-printed:
+
+```
+╭  local #  ──────────────────────────────────────  ← ↑↓ to change  ╮
+│ backend    ash                                                    │
+│ model      strata/swift-1.5                                       │
+│ access     read-only                                              │
+│ history    on — your recent commands and output reach the agent   │
+│ colour     ■ orange                                               │
+│ prompt     terminal helper, added to the backend's own:           │
+│            You are a terminal helper: the user works in their     │
+│            shell, and the commands they ran, with their output,   │
+│            reach you as <shell_events>.                           │
+│            …                                                      │
+╰───────────────────────────────────────────────────────────────────╯
+agentModes["#"] in settings.json:
+  {
+    "label": "local",
+    "readOnly": true,
+    "color": "orange"
+  }
+```
+
+A built-in key without an entry of its own says
+`agentModes["?"]: none — the built-in key`; an alias shows its own entry
+(`">"`) and the card of the mode it opens. Outside the shell's input (ashi,
+`input-mode:run`) a bare `/?` prints the key's line.
 
 #### `?`: explain what the terminal shows
 
@@ -430,8 +482,12 @@ The agent prompt names the backend and model it answers on
 (`pi (deepseek-v4-1-flash-1017) ● ❯`), with the mode's sign in its own colour
 (`>` cyan, `#` magenta, `?` yellow …; see [Choosing trigger characters](#choosing-trigger-characters)),
 and the box around your query repeats that sign. The whole turn takes the
-key's colour: what you type, the box and the query in it, the spinner and
-the rules around the answer. Press **←** on the empty input (or
+key's colour: what you type, the box and the query in it, the spinner, the
+rules around the answer, the turn's tool lines (they were always yellow) and
+the selected row of the menus under the prompt (always cyan). A key's
+[`color`](#mode-options) replaces its own colour (`/# color orange`); only
+what is drawn after the change takes it, the output already in the terminal
+stays as it was printed. Press **←** on the empty input (or
 with the cursor at the start of your text) and the picker opens on the
 thinking level, right of the model (on the model, when the backend that
 answers the key has no levels), with the mode's switches on its left. The
@@ -478,6 +534,7 @@ Enter prints the mode at a glance above the prompt:
 │ thinking   high (the backend's)                                              │
 │ access     read-only                                                         │
 │ history    on — your recent commands and output reach the agent              │
+│ colour     ■ cyan (the theme's accent) (the key's own)                       │
 │ prompt     the backend's own (CLAUDE.md, AGENTS.md, skills)                  │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
@@ -703,6 +760,7 @@ answering with the previous model.
 | `systemPromptMode` | `"append"` (default): added to the backend's system prompt. `"replace"`: only your text (plus the read-only/terminal-only rules, if set). |
 | `history` | `true` (default): your recent commands and their output reach the agent. `false`: a folder agent that sees none of them (`<cwd>` still comes). Switch it with the last ← in the prompt. |
 | `thinking` | The thinking level of this key's queries, one of the backend's own (ash by default: `off`, `low`, `medium`, `high`, `xhigh`; a model's `reasoningLevels` or pi's own list may differ); unset: the backend's own level. Set with the first ← in the prompt, where the backend that answers this key has levels (ash, pi). On ash it applies to this key's queries only and leaves the global `thinkingLevel` (`/thinking`) as it is; on pi it is set on pi's session when the query is sent. |
+| `color` | The colour of everything that belongs to this key: its sign in the prompt, the box its question is drawn in, the spinner, the rules around the answer, its tool lines and the selected row of the menus under its prompt. A colour name (`red`, `orange`, `bright-cyan` …; the whole list is under [`/backend`](#backend-set-up-the-keys)) or `#rrggbb` / `#rgb`; unset: the key's own colour (`>` the theme's accent, cyan by default; `#` magenta, `?` yellow …), and an alias wears the colour of the mode it opens. Set with `/backend <key> color <value>`, whose menu lists the names with a ■ swatch; an unknown value is ignored with a warning at start. |
 | `followUp` | Deprecated and ignored: the agent no longer comes back after a command from this mode ran in your terminal. A value left in `settings.json` is dropped when `/backend` or the ← picker saves the key. |
 | `preset` | Pin the mode to one `agentPresets` label; ↑/↓ then browse history in it. |
 | `backend`, `provider`, `model` | Pin the mode to a backend and/or model directly. |
@@ -1030,9 +1088,11 @@ for its sign in the prompt and the mode card, for what you type, and for the
 box around the query and the rules around the answer (`>` cyan, the
 theme's accent; `#` magenta, `?` yellow, `-` green …; no other key is
 cyan), so the modes are told
-apart at a glance; the startup banner shows every key in its colour. Any
-other key in `agentModes` is ignored with a warning that lists these, and the
-banner shows the ones still free as "Free keys" (`/backend` sets them up). Left out on purpose:
+apart at a glance; the startup banner shows every key in its colour. A key's
+[`color`](#mode-options) replaces its own for everything that belongs to it
+(`/# color orange`). Any other key in `agentModes` is ignored with a warning
+that lists these, and the banner shows the ones still free as "Free keys"
+(`/backend` sets them up). Left out on purpose:
 
 | Keys | Why |
 |---|---|
@@ -1108,7 +1168,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `startupBanner` | `true` | Show the startup banner (backend / model / extensions / skills) on launch |
 | `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before, tool output cut to its caps), `quiet` (the question and the answer only: no thinking, no tool lines or their output, no usage line), `focus` (while the agent works only your question, in a framed box with the prompt line under it) or `full` (nothing cut: the thinking text, each tool call's exact arguments under its line, every line of its output, whole diffs and every batch member, long lines wrapped). `/output` sets it and saves it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
 | `focusAnimation` | `"light"` | How the frame of `focus` moves: `"light"` (a light runs around the frame, about one lap every 2.4 s), `"pulse"` (the whole frame slowly brightens and dims, every 2 s) or `"off"` (a still frame). `/focus light\|pulse\|off` sets it and saves it. |
-| `promptIndicator` | `true` | Mark the terminal's title with `ash` (`✳ ash` while the agent works), and let the shell show the folder there |
+| `promptIndicator` | `true` | Mark the terminal's title with `ash` (`✳ ash` while the agent works), name the open mode in it, and let the shell show the folder there: `ash ? history · fish ~/projects` while a mode's prompt is open or its turn runs (`✳` in front while it works), `ash · fish ~/projects` at the plain shell prompt. The sign is the one the prompt shows, and the label is left out when it is only `agent <key>` |
 | `agentModes` | `>` and `?` (explain) | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); `false` turns a built-in key off. `/backend` writes it for you; see [Agent modes and presets](#agent-modes-and-presets). |
 | `agentPresets` | `[]` | Backend/model choices cycled with ↑/↓ in agent modes (history moves to Ctrl-P/Ctrl-N); see [Agent modes and presets](#agent-modes-and-presets). |
 | `toolMode` | `"api"` | How tools are presented to the LLM. `"api"` sends all tool schemas. `"deferred"` bundles extension tools behind a `use_extension(name, args)` meta-tool (saves prompt tokens, loses schema fidelity). `"deferred-lookup"` keeps extension schemas dormant until the model calls `load_tool(names[])` — loaded tools then become first-class on the next turn with full schemas. `"inline"` describes tools as text. |

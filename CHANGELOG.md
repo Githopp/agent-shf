@@ -10,6 +10,38 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- Each key can have its own colour: mode option `color` in `agentModes`, a
+  name (`red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray`
+  or `grey`, `bright-red`, `bright-green`, `bright-yellow`, `bright-blue`,
+  `bright-magenta`, `bright-cyan`, `orange`, `pink`, `purple`) or `#rrggbb` /
+  `#rgb`, set with `/backend <key> color` (the field's menu lists `default`,
+  every name with a ■ swatch in it, and `hex`). Unset, the key keeps its own
+  colour (`>` the theme's accent, cyan by default; `#` magenta, `?` yellow).
+  Everything that belongs to the key wears it: its sign in the prompt, the
+  box its question is drawn in, the spinner, the rules around the answer,
+  its tool lines and the selected row of the menus under its prompt. An
+  alias wears the colour of the mode it opens. Only what is drawn after the
+  change takes it: the output already in the terminal keeps the colour it
+  was printed in. The mode card has a `colour` row, `/backend` draws each
+  key's sign in its colour and the key's line says `colour <name>` when it
+  is set.
+- One command per key, `/?`, `/>`, `/#` …: every key that exists (its own
+  mode or an alias, not a free key) has a command named `/` and the key, and
+  they follow `/backend` as keys are added, removed or relabelled. Alone it
+  switches into that key's mode, as typing the key on an empty prompt does,
+  and is not kept in the input history; `/<key> ` opens the key's menu
+  (`print` first), `/<key> <field> <value>` sets that field as `/backend`
+  would, and `/<key> <backend>` (`/- claude-code`) picks its backend.
+  `/<key> print` shows the key's card in full (every line of its prompt, a
+  `keys` row naming its aliases) and then its entry in `settings.json`.
+  `/help` lists them.
+- The window title names the open agent mode, so a terminal tab says which
+  agent shell runs in it: `ash ? history · fish ~/projects` while a mode's
+  prompt is open or a turn asked from it runs (`✳ ash ? history · …` while it
+  works), `ash · <the shell's title>` at the plain shell prompt, with
+  `promptIndicator` on (the default). The sign is the one the prompt shows,
+  the label is left out when it is only the default `agent <key>`. For
+  extensions: `input-mode:shown`.
 - ← past the leftmost switch of the ← picker keeps the picks and opens the
   mode's settings: the `/backend <key>` menu of the key you are in (also
   when an alias opened it). A field set there comes back to that menu, on
@@ -259,6 +291,9 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Changed
 
+- Tool lines and the selected row of the menus under an agent prompt wear
+  the key's colour, as the rest of its turn does; they were always yellow
+  and always cyan, in every key.
 - A backend keeps its conversation when another one answers in between
   (`>` on ash, `?` on pi, `>` again goes on with the first): ash keeps a
   snapshot of its conversation when it steps aside and hands it back;

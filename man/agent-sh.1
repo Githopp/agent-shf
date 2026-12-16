@@ -122,6 +122,15 @@ on), \fB/exit\fR,
 or \fB/theme\fR (the colour theme: alone it toggles between \fBdefault\fR and
 \fBvibe\fR, with a name it picks one; saved as the \fBtheme\fR setting).
 .TP
+.BI / key
+Every key that exists has a command of its own, \fB/\fR and the key
+(\fB/?\fR, \fB/>\fR, \fB/#\fR, ...). Alone, it switches into that key's mode,
+as typing the key on an empty prompt does, and is not kept in the input
+history. Then \fB/? print\fR shows the key whole (its card and its
+\fBsettings.json\fR entry), \fB/? access r\fR sets a field as \fB/backend\fR
+does, and \fB/- claude-code\fR picks the key's backend (see
+\fBMODES AND PRESETS\fR).
+.TP
 .BI ! command
 Run the command at the shell prompt, as if typed. In a mode that stays open,
 a command the agent stages waits in its line as \fB!command\fR: Enter runs it
@@ -193,7 +202,8 @@ with a note to suggest a narrower command.
 .PP
 \fB/backend\fR sets the keys up from the agent prompt: a menu of your backend
 and every key, then a key's fields (\fBbackend\fR, \fBmodel\fR, \fBaccess\fR
-rw/r/j/t, \fBweb\fR for a jailed key, \fBhistory\fR, \fBprompt\fR, \fBprompt-mode\fR once
+rw/r/j/t, \fBweb\fR for a jailed key, \fBhistory\fR, \fBcolor\fR,
+\fBprompt\fR, \fBprompt-mode\fR once
 the key has its own prompt, \fBlabel\fR, \fBremove\fR), then a field's values.
 \fBprompt\fR is \fBdefault\fR, a file from ~/.agent-sh/prompts (or a path), or
 \fBtext\fR followed by the instructions on one line; \fBprompt-mode\fR is
@@ -201,6 +211,15 @@ the key has its own prompt, \fBlabel\fR, \fBremove\fR), then a field's values.
 \fB/backend @ access r\fR. A change is saved to \fBagentModes\fR and the keys are
 registered again at once. \fB/backend\fR \fIname\fR or \fB/backend default\fR \fIname\fR
 switches your backend, the one keys without their own ask.
+.PP
+Every key that exists (its own mode or an alias, not a free key) has a
+command of its own too, \fB/\fR and the key: \fB/?\fR alone switches into the
+\fB?\fR mode, \fB/? print\fR prints the key's card in full (backend, model,
+thinking, access, the jail's rows, history, colour, its aliases, every line
+of its prompt) and then its entry in settings.json, \fB/? access r\fR sets a
+field as \fB/backend ? access r\fR does, and \fB/- claude-code\fR picks what
+\fB-\fR asks, a backend right after the key. The commands follow the keys: a
+key added, removed or relabelled gets, loses or updates its command at once.
 .PP
 The options of a mode:
 .TP
@@ -255,6 +274,21 @@ default: \fBoff\fR, \fBlow\fR, \fBmedium\fR, \fBhigh\fR, \fBxhigh\fR; a model's
 level. Set with the first Left in the prompt. On ash it applies to this key's
 queries only and leaves \fBthinkingLevel\fR (\fB/thinking\fR) as it is; on pi
 it is set on pi's session when the query is sent.
+.TP
+.B color
+The colour of everything that belongs to this key: its sign in the prompt,
+the box its question is drawn in, the spinner, the rules around the answer,
+the turn's tool lines and the selected row of the menus under its prompt. A
+name (\fBred\fR, \fBgreen\fR, \fByellow\fR, \fBblue\fR, \fBmagenta\fR,
+\fBcyan\fR, \fBwhite\fR, \fBgray\fR or \fBgrey\fR, \fBbright-red\fR,
+\fBbright-green\fR, \fBbright-yellow\fR, \fBbright-blue\fR,
+\fBbright-magenta\fR, \fBbright-cyan\fR, \fBorange\fR, \fBpink\fR,
+\fBpurple\fR) or \fB#rrggbb\fR (or \fB#rgb\fR). Unset: the key's own colour
+(\fB>\fR the theme's accent, cyan by default; \fB#\fR magenta, \fB?\fR
+yellow, ...), and an alias wears the colour of the mode it opens. Set with
+\fB/backend\fR \fIkey\fR \fBcolor\fR \fIvalue\fR, whose menu lists the names
+with a swatch in each; an unknown value is ignored with a warning at start.
+Output already drawn in the terminal keeps the colour it was printed in.
 .TP
 .B followUp
 Deprecated and ignored: the agent no longer comes back after a command. A
