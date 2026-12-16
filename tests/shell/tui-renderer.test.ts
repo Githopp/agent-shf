@@ -240,6 +240,33 @@ test("quiet still draws a staged command at your prompt", () => {
   startIn("normal");
 });
 
+test("focus with no footer to show the question in draws like quiet", () => {
+  const h = harness();
+  h.bus.emit("output:mode", { mode: "focus" });
+  h.bus.emit("agent:query", { query: "what changed" });
+  h.bus.emit("agent:thinking-chunk", { text: "let me look at the files" });
+  h.bus.emit("agent:tool-started", {
+    title: "bash", name: "bash", toolCallId: "call-1", kind: "execute", rawInput: { command: "echo hi" },
+  });
+  h.bus.emit("agent:tool-output-chunk", { toolCallId: "call-1", chunk: "hello from the command\n" });
+  h.bus.emit("agent:tool-output", { toolCallId: "call-1" });
+  h.bus.emit("agent:tool-completed", { toolCallId: "call-1", exitCode: 0 });
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "the answer" }] });
+  h.bus.emit("agent:usage", { prompt_tokens: 1234, completion_tokens: 56 });
+  h.bus.emit("agent:response-done", { response: "the answer" });
+  h.bus.emit("agent:processing-done", {});
+
+  const drawn = h.written.join("");
+  assert.match(drawn, /what changed/, "the query box");
+  assert.match(drawn, /the answer/, "the answer");
+  assert.doesNotMatch(drawn, /let me look at the files/, `no thinking text:\n${JSON.stringify(drawn)}`);
+  assert.doesNotMatch(drawn, /bash/, "no tool line");
+  assert.doesNotMatch(drawn, /hello from the command/, "no tool output");
+  assert.doesNotMatch(drawn, /✓/, "no ✓");
+  assert.doesNotMatch(drawn, /⬆|ctx:/, "no usage line");
+  h.kill();
+});
+
 test("output:mode switches what is drawn from then on", () => {
   const h = harness();
   // normal: the tool's ✓.

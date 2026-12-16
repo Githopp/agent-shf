@@ -13,7 +13,7 @@ import { FloatingPanel, type FloatingPanelConfig } from "../utils/floating-panel
 import { setPalette } from "../utils/palette.js";
 import * as streamTransform from "../utils/stream-transform.js";
 import activateShellContext from "./shell-context.js";
-import activateTuiRenderer, { registerTurnDockSurface } from "./tui-renderer.js";
+import activateTuiRenderer from "./tui-renderer.js";
 import { type Terminal, processTerminal, surfaceFromTerminal } from "./terminal.js";
 import { TurnDock } from "./turn-dock.js";
 
@@ -140,11 +140,12 @@ export function activateShell(
   ctx.shell!.compositor.setDefault("query", dock.surface);
   ctx.shell!.compositor.setDefault("status", dock.surface);
   // A turn's output is only worth a footer while it lands on this screen: the
-  // renderer compares the agent stream with the surface the compositor wired
-  // (it wraps whatever it is given), and leaves the footer off otherwise —
-  // an overlay or a remote session owns the output then.
-  registerTurnDockSurface(dock, ctx.shell!.compositor.surface("agent"));
-  ctx.define("turn-dock", () => dock);
+  // dock is offered only until someone redirects the agent stream (an overlay,
+  // a remote session), which draws its own screen then. The compositor wraps
+  // whatever surface it is given, so the wrapper it returns is the thing to
+  // compare with.
+  const wired = ctx.shell!.compositor.surface("agent");
+  ctx.define("turn-dock", () => (ctx.shell!.compositor.surface("agent") === wired ? dock : null));
   // A tool's interactive UI draws the screen itself for a while: the footer
   // goes while it does, and comes back below whatever it left.
   ctx.bus.on("tool:interactive-start", () => dock.suspend());

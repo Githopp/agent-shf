@@ -30,9 +30,11 @@ import { renderBoxFrame } from "../utils/box-frame.js";
 import type { DiffResult } from "../utils/diff.js";
 import { getSettings } from "../core/settings.js";
 import type { ExtensionContext } from "./host-types.js";
+import type { ContentBlock } from "../core/event-bus.js";
 import type { ToolResultDisplay, ToolResultBody } from "../agent/types.js";
 import type { RenderSurface } from "../utils/compositor.js";
 import type { OutputMode } from "../extensions/output-mode.js";
+import { renderFocusBox, type FocusAnimation } from "./focus-box.js";
 import type { DockFrame, TurnDock } from "./turn-dock.js";
 
 /** Encode a PNG buffer as a terminal inline image escape sequence. */
@@ -53,17 +55,6 @@ function encodeImageForTerminal(data: Buffer): string | null {
     return chunks.join("");
   }
   return null;
-}
-
-/** The surface each turn dock's output was wired into (`activateShell`): the
- *  compositor hands back a wrapper around whatever it is given, so the dock's
- *  own surface is not what `compositor.surface("agent")` returns. */
-const dockSurfaces = new WeakMap<TurnDock, RenderSurface>();
-
-/** Record which surface the agent stream was wired to for `dock`. Called by
- *  the shell after it set the stream defaults to the dock's surface. */
-export function registerTurnDockSurface(dock: TurnDock, surface: RenderSurface): void {
-  dockSurfaces.set(dock, surface);
 }
 
 // ── Render state ─────────────────────────────────────────────────
@@ -122,12 +113,31 @@ interface RenderState {
   /** The footer is pinned at the bottom of the screen for this turn, and the
    *  spinner lives in it instead of in the output. */
   docked: boolean;
+  /** The dock this turn's footer was opened with: `update()` and `close()` go
+   *  to it, never to a fresh `turn-dock` lookup (which may say null mid-turn). */
+  dock: TurnDock | null;
   /** The footer's redraw: it spins the frame and the timer. */
   dockInterval: ReturnType<typeof setInterval> | null;
   /** When the footer's turn began — the timer it shows. */
   dockStart: number;
   /** Frames spun while docked. */
   dockFrame: number;
+
+  // ── Focus ─────────────────────────────────────────────────────
+  /** This turn is drawn in `focus`: nothing of it reaches the output while it
+   *  runs — the question waits in the footer and the turn is drawn in one
+   *  piece when it ends. Decided once, when the turn's dock opens. */
+  focusTurn: boolean;
+  /** Every query of the focus turn, oldest first: a steered message is one more. */
+  focusQueries: string[];
+  /** The answer as it stands: text and code blocks, dropped when a tool runs. */
+  focusAnswer: ContentBlock[];
+  /** Commands the turn staged at the prompt, in the order they were asked for. */
+  focusStaged: string[];
+  /** What went wrong, drawn under the answer when the turn ends. */
+  focusErrors: string[];
+  /** The turn was cancelled: say so when it is drawn. */
+  focusCancelled: boolean;
 }
 
 function createRenderState(): RenderState {
@@ -159,9 +169,16 @@ function createRenderState(): RenderState {
     steers: 0,
     queued: 0,
     docked: false,
+    dock: null,
     dockInterval: null,
     dockStart: 0,
     dockFrame: 0,
+    focusTurn: false,
+    focusQueries: [],
+    focusAnswer: [],
+    focusStaged: [],
+    focusErrors: [],
+    focusCancelled: false,
   };
 }
 
@@ -196,6 +213,17 @@ export default function activate(ctx: ExtensionContext): void {
    *  the width wraps instead of being cut. `normal` and `quiet` are as they
    *  were. */
   function showAll(): boolean { return outputMode === "full"; }
+
+  /** `quiet` hides the agent's work: no thinking, no tool lines, no tool
+   *  output, no diffs, no usage. `focus` draws exactly like it wherever there
+   *  is no footer to show the question in (a headless renderer, a redirected
+   *  stream, a session whose dock never opened). */
+  function quiet(): boolean { return outputMode === "quiet" || outputMode === "focus"; }
+
+  /** How the focus frame moves (`focusAnimation` in settings): `/focus
+   *  light|pulse|off` announces the new one on the bus. */
+  let focusAnimation: FocusAnimation = getSettings().focusAnimation ?? "light";
+  bus.on("output:focus-animation", ({ animation }) => { focusAnimation = animation; });
 
   /** Track the shell's cwd so path shortening is relative to where the user actually is. */
   let shellCwd = process.cwd();
@@ -336,6 +364,27 @@ export default function activate(ctx: ExtensionContext): void {
     s.swallowedSuggestCalls.clear();
     s.suggestedCommands.clear();
     s.argsDrawn.clear();
+    // A message steered into the running turn: focus shows the newest one in
+    // the footer's box, and the turn is drawn when it ends.
+    if (s.focusTurn) {
+      s.focusQueries.push(e.query);
+      redrawSpinnerLine();
+      return;
+    }
+    // Focus, decided once for the turn: with a footer to show the question in,
+    // nothing of the turn reaches the output while it runs. Without one there
+    // is nowhere to wait, so it draws like quiet does. The flag is set before
+    // the footer's first frame, so it opens on the box, not on a spinner line.
+    if (outputMode === "focus" && !s.docked) {
+      s.focusTurn = true;
+      if (openDock()) {
+        s.focusQueries.push(e.query);
+        startThinkingSpinner();
+        redrawSpinnerLine();
+        return;
+      }
+      s.focusTurn = false;
+    }
     showUserQuery(e.query);
     startAgentResponse();
     openDock();
@@ -344,9 +393,11 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.on("agent:thinking-chunk", (e) => {
     if (!shouldRender()) return;
+    // A focus turn shows nothing of its work: the answer comes in one piece.
+    if (s.focusTurn) return;
     // quiet draws no thinking at all: neither the text nor the spinner's
     // "thought" line (the spinner started with the query keeps running).
-    if (outputMode === "quiet") return;
+    if (quiet()) return;
     s.thinkingPending = true;
     if (!s.isThinking) {
       s.isThinking = true;
@@ -368,6 +419,15 @@ export default function activate(ctx: ExtensionContext): void {
   bus.on("agent:response-chunk", (e) => {
     if (!shouldRender()) return;
     const { blocks } = e;
+    // A focus turn keeps its answer for the end: the text and the code, and
+    // nothing about the steps in between.
+    if (s.focusTurn) {
+      for (const block of blocks) {
+        if (block.type === "text") s.focusAnswer.push({ type: "text", text: block.text });
+        else if (block.type === "code-block") s.focusAnswer.push({ type: "code-block", language: block.language, code: block.code });
+      }
+      return;
+    }
     // Inject spacing: append \n to text blocks that precede non-text blocks
     for (let i = 0; i < blocks.length; i++) {
       const block = blocks[i]!;
@@ -395,12 +455,20 @@ export default function activate(ctx: ExtensionContext): void {
     }
   });
   let pendingUsage: { prompt_tokens: number; completion_tokens: number } | null = null;
-  bus.on("agent:usage", (e) => { pendingUsage = e; });
+  bus.on("agent:usage", (e) => {
+    if (s.focusTurn) return;
+    pendingUsage = e;
+  });
 
   bus.on("agent:response-done", () => {
     if (!shouldRender()) return;
+    // A focus turn's usage is not drawn: the turn ends as quiet, without one.
+    if (s.focusTurn) {
+      pendingUsage = null;
+      return;
+    }
     s.isThinking = false;
-    if (pendingUsage && s.renderer && outputMode !== "quiet") {
+    if (pendingUsage && s.renderer && !quiet()) {
       // Flush any buffered partial line first — otherwise responses that
       // don't end with a newline emit the usage line before their final text.
       s.renderer.flush();
@@ -441,7 +509,8 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.on("agent:tool-batch", (e) => {
     if (!shouldRender()) return;
-    if (outputMode === "quiet") return;   // no batch groups are drawn in quiet
+    if (s.focusTurn) return;              // a focus turn draws no batch groups
+    if (quiet()) return;                  // no batch groups are drawn in quiet
     fencedTransform.flush();
     finalizeAllGroups();
     closeToolLine();
@@ -455,6 +524,19 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.on("agent:tool-started", (e) => {
     if (!shouldRender()) return;
+    // A focus turn keeps only what it staged at the prompt: the steps in
+    // between stay out of the output, and text before a tool call was the
+    // agent narrating those steps, not the answer.
+    if (s.focusTurn) {
+      const name = e.name ?? e.title;
+      if (name === "suggest_command" || name.endsWith("__suggest_command")) {
+        const command = stagedCommand(e.rawInput);
+        if (command && !s.focusStaged.includes(command)) s.focusStaged.push(command);
+      } else {
+        s.focusAnswer = [];
+      }
+      return;
+    }
     fencedTransform.flush();
     s.currentToolKind = e.kind;
     s.toolStartTime = Date.now();
@@ -465,8 +547,7 @@ export default function activate(ctx: ExtensionContext): void {
     const toolName = e.name ?? e.title;
     if (toolName === "suggest_command" || toolName.endsWith("__suggest_command")) {
       if (e.toolCallId) s.swallowedSuggestCalls.add(e.toolCallId);
-      const raw = (e.rawInput as any)?.command;
-      const command = typeof raw === "string" ? raw.trim().replace(/\n/g, " ") : "";
+      const command = stagedCommand(e.rawInput);
       if (!command || s.suggestedCommands.has(command)) return;
       s.suggestedCommands.add(command);
       stopCurrentSpinner();
@@ -475,14 +556,14 @@ export default function activate(ctx: ExtensionContext): void {
       if (!s.renderer) startAgentResponse();
       contentGap("tool");
       s.renderer!.flush();
-      s.renderer!.writeLine(`  ${p.muted}→${p.reset} ${p.dim}at your prompt:${p.reset} ${command}`);
+      s.renderer!.writeLine(stagedCommandLine(command));
       drain();
       startThinkingSpinner();
       return;
     }
 
     // quiet draws no tool lines: the spinner keeps going as it was.
-    if (outputMode === "quiet") return;
+    if (quiet()) return;
 
     if (e.title === "user_shell") {
       stopCurrentSpinner();
@@ -516,6 +597,8 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.on("agent:tool-completed", (e) => {
     if (!shouldRender()) return;
+    // A focus turn draws none of it: only the answer, at the end.
+    if (s.focusTurn) return;
     s.toolExitCode = e.exitCode;
     // A staged command completed: nothing ran, and its line already showed it.
     if (e.toolCallId && s.swallowedSuggestCalls.delete(e.toolCallId)) {
@@ -525,7 +608,7 @@ export default function activate(ctx: ExtensionContext): void {
       return;
     }
     // quiet draws no ✓, no output and no result body; the spinner goes on.
-    if (outputMode === "quiet") {
+    if (quiet()) {
       s.currentToolKind = undefined;
       if (!s.spinner) startThinkingSpinner();
       return;
@@ -563,19 +646,28 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.on("agent:tool-batch-complete", () => {
     if (!shouldRender()) return;
+    if (s.focusTurn) return;
     // Backstop for a group whose members didn't all complete (e.g. errored).
     finalizeAllGroups();
   });
   bus.on("agent:tool-output-chunk", (e) => {
     if (!shouldRender()) return;
-    if (outputMode === "quiet") return;
+    if (s.focusTurn) return;
+    if (quiet()) return;
     if (e.toolCallId && s.swallowedSuggestCalls.has(e.toolCallId)) return;
     writeCommandOutput(e.chunk);
   });
-  bus.on("agent:tool-output", () => { if (shouldRender() && outputMode !== "quiet") flushCommandOutput(); });
+  bus.on("agent:tool-output", () => {
+    if (!shouldRender() || s.focusTurn || quiet()) return;
+    flushCommandOutput();
+  });
 
   bus.on("agent:cancelled", () => {
     if (!shouldRender()) return;
+    if (s.focusTurn) {
+      s.focusCancelled = true;
+      return;
+    }
     s.isThinking = false;
     stopCurrentSpinner();
     showInfo("(cancelled)");
@@ -584,6 +676,9 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.on("agent:processing-done", () => {
     if (!shouldRender()) return;
+    // A focus turn is drawn here, in one piece, before anything else: the
+    // footer goes first, then the turn as quiet would have drawn it live.
+    if (s.focusTurn) drawFocusTurn();
     s.isThinking = false;
     s.steerDraft = "";
     s.steers = 0;
@@ -600,13 +695,12 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.on("agent:error", (e) => {
     if (!shouldRender()) return;
-    stopCurrentSpinner();
-    showCollapsedThinking();
-    if (!s.renderer) startAgentResponse();
-    contentGap("info");
-    s.renderer!.writeLine(`${p.error}Error: ${e.message}${p.reset}`);
-    s.renderer!.writeLine("");
-    drain();
+    // A focus turn says what went wrong when it ends, under the answer.
+    if (s.focusTurn) {
+      s.focusErrors.push(e.message);
+      return;
+    }
+    writeErrorLine(e.message);
   });
 
   bus.on("input:keypress", (e) => {
@@ -698,7 +792,7 @@ export default function activate(ctx: ExtensionContext): void {
   }
 
   function showCollapsedThinking(): void {
-    if (outputMode === "quiet") return;   // quiet draws no thinking at all
+    if (quiet()) return;   // quiet draws no thinking at all
     if (s.thinkingPending && !s.showThinkingText) {
       // Just clear the pending flag — the spinner already indicates thinking.
       // No need for a separate "… thinking" label that clutters the output.
@@ -721,20 +815,20 @@ export default function activate(ctx: ExtensionContext): void {
     }
   }
 
-  function showUserQuery(query: string): void {
+  /** The backend and model the query box names on its right, styled for a
+   *  box's title: `ash/swift`, whichever half is known. */
+  function queryModelLabel(): string | undefined {
     const backend = backendInfo?.name;
     const model = modelDisplayName(backendInfo?.model, backendInfo?.provider, backend, getSettings().modelLabels);
-    let modelLabel: string | undefined;
-    if (backend && model) {
-      modelLabel = `${p.dim}${backend}/${p.reset}${p.bold}${model}${p.reset}`;
-    } else if (model) {
-      modelLabel = `${p.bold}${model}${p.reset}`;
-    } else if (backend) {
-      modelLabel = `${p.bold}${backend}${p.reset}`;
-    }
+    if (backend && model) return `${p.dim}${backend}/${p.reset}${p.bold}${model}${p.reset}`;
+    if (model) return `${p.bold}${model}${p.reset}`;
+    if (backend) return `${p.bold}${backend}${p.reset}`;
+    return undefined;
+  }
 
+  function showUserQuery(query: string): void {
     const querySurface = compositor.surface("query");
-    const framed: string[] = ctx.call("tui:render-user-query", query, querySurface.columns, modelLabel, turnMode?.icon, turnMode?.color);
+    const framed: string[] = ctx.call("tui:render-user-query", query, querySurface.columns, queryModelLabel(), turnMode?.icon, turnMode?.color);
     if (framed.length > 0) {
       querySurface.write("\n");
       for (const line of framed) {
@@ -864,7 +958,8 @@ export default function activate(ctx: ExtensionContext): void {
    *  advisors can theme it. */
   define("tui:show-diff", (filePath: string, diff: DiffResult): void => {
     if (!shouldRender()) return;
-    if (outputMode === "quiet") return;   // no diffs in quiet
+    if (s.focusTurn) return;              // no diffs in a focus turn
+    if (quiet()) return;                  // no diffs in quiet
     stopCurrentSpinner();
     showCollapsedThinking();
     const lines = ctx.call("tui:render-diff", filePath, diff, cappedW()) as string[];
@@ -926,6 +1021,18 @@ export default function activate(ctx: ExtensionContext): void {
       output.push(`  ${p.dim}  … ${lines.length - max} more lines${p.reset}`);
     }
     return output;
+  }
+
+  /** The command a `suggest_command` call stages at the prompt: one line, no
+   *  padding, or "" when it has nothing to stage. */
+  function stagedCommand(rawInput: unknown): string {
+    const raw = (rawInput as { command?: unknown } | undefined)?.command;
+    return typeof raw === "string" ? raw.trim().replace(/\n/g, " ") : "";
+  }
+
+  /** A staged command's line: as if the agent had typed it at your prompt. */
+  function stagedCommandLine(command: string): string {
+    return `  ${p.muted}→${p.reset} ${p.dim}at your prompt:${p.reset} ${command}`;
   }
 
   /** Extract a detail string from tool args for group continuation display. */
@@ -1085,7 +1192,7 @@ export default function activate(ctx: ExtensionContext): void {
    *  means the footer, which holds both the spinner and the prompt line. */
   function redrawSpinnerLine(): void {
     if (s.docked) {
-      turnDock()?.update();
+      s.dock?.update();
       return;
     }
     if (!s.spinner) return;
@@ -1129,25 +1236,25 @@ export default function activate(ctx: ExtensionContext): void {
   // From an input mode, the spinner and the prompt line you type in are
   // pinned under the turn's output, which scrolls above them.
 
-  /** The dock this shell pinned its footer with; null headless, and in the
-   *  renderer's own tests. */
+  /** The dock the shell offers for the turn; null headless, in the renderer's
+   *  own tests, and once an overlay or a remote session redirected the stream.
+   *  Asked once, when the turn's footer opens: the turn keeps that dock. */
   function turnDock(): TurnDock | null {
     return (ctx.call("turn-dock") as TurnDock | null | undefined) ?? null;
   }
 
   /** Pin the footer for this turn — from an input mode only (a script or a
-   *  remote session has no prompt line to show), and only while the agent
-   *  stream still lands in the dock: an overlay or a remote session that
-   *  redirected the output elsewhere draws its own screen. */
-  function openDock(): void {
-    if (s.docked) return;
+   *  remote session has no prompt line to show). True when it is pinned: the
+   *  dock offers itself only while the agent stream still lands on its
+   *  screen, so an overlay or a remote session gets no footer. */
+  function openDock(): boolean {
+    if (s.docked) return false;
+    if (turnMode === undefined) return false;
     const dock = turnDock();
-    if (!dock) return;
-    if (turnMode === undefined) return;
-    const agent = compositor.surface("agent");
-    if (agent !== dock.surface && agent !== dockSurfaces.get(dock)) return;
+    if (!dock) return false;
 
     s.docked = true;
+    s.dock = dock;
     s.dockStart = Date.now();
     s.dockFrame = 0;
     dock.open(renderFooter);
@@ -1157,11 +1264,19 @@ export default function activate(ctx: ExtensionContext): void {
     }, 80);
     // A timer never keeps the process (or a test) alive on its own.
     s.dockInterval.unref?.();
+    return true;
   }
 
-  /** What the footer shows: the spinner as a status line, and under it the
-   *  mode's prompt line with the caret where you type. */
+  /** What the footer shows: in focus, the question's box and under it the
+   *  prompt line; otherwise the spinner as a status line and the prompt. */
   function renderFooter(columns: number): DockFrame {
+    const prompt = ctx.call("input:turn-prompt", columns) as { line: string; cursor: number } | null | undefined;
+    if (s.focusTurn) {
+      const rows = focusBoxRows(columns - 1);
+      if (!prompt) return { lines: rows };
+      return { lines: [...rows, prompt.line], cursor: { row: rows.length, col: prompt.cursor } };
+    }
+
     const waiting = s.steers + s.queued;
     const status: string = ctx.call(
       "tui:render-spinner",
@@ -1171,9 +1286,76 @@ export default function activate(ctx: ExtensionContext): void {
       waiting > 0 ? `${waiting} queued` : undefined,
     );
     const line = `  ${status}`;
-    const prompt = ctx.call("input:turn-prompt", columns) as { line: string; cursor: number } | null | undefined;
     if (!prompt) return { lines: [line] };
     return { lines: [line, prompt.line], cursor: { row: 1, col: prompt.cursor } };
+  }
+
+  /** The focus footer's box: the newest question in the turn's colour, wrapped
+   *  as its static box wraps it, at most three rows (the first two, then how
+   *  many are held back). */
+  function focusBoxRows(width: number): string[] {
+    const c = turnColour();
+    const query = s.focusQueries[s.focusQueries.length - 1] ?? "";
+    let lines: string[] = [];
+    for (const raw of query.split("\n")) {
+      for (const wrapped of wrapLine(`${c}${raw}${p.reset}`, width - 4)) lines.push(wrapped);
+    }
+    if (lines.length > 3) {
+      lines = [...lines.slice(0, 2), `${p.dim}… ${lines.length - 2} more lines${p.reset}`];
+    }
+    const waiting = s.steers + s.queued;
+    const footerRight = [formatElapsed(Date.now() - s.dockStart), waiting > 0 ? `${waiting} queued` : ""]
+      .filter(Boolean)
+      .join(" · ");
+    return renderFocusBox({
+      content: lines,
+      width,
+      color: c,
+      title: turnMode?.icon ?? `${c}${p.bold}❯${p.reset}`,
+      titleRight: queryModelLabel(),
+      footerRight: footerRight || undefined,
+      frame: s.dockFrame,
+      animation: focusAnimation,
+    });
+  }
+
+  /** Draw a focus turn that has ended: the questions it asked, then the answer
+   *  in one piece, as a quiet turn would have drawn it live. The footer goes
+   *  first, so what is drawn lands at the end of the output. */
+  function drawFocusTurn(): void {
+    const queries = s.focusQueries;
+    const answer = s.focusAnswer;
+    const staged = s.focusStaged;
+    const errors = s.focusErrors;
+    const cancelled = s.focusCancelled;
+    closeDock();
+    s.focusTurn = false;
+    s.focusQueries = [];
+    s.focusAnswer = [];
+    s.focusStaged = [];
+    s.focusErrors = [];
+    s.focusCancelled = false;
+
+    s.isThinking = false;
+    for (const query of queries) showUserQuery(query);
+    startAgentResponse();
+    for (const block of answer) {
+      if (block.type === "text") {
+        if (block.text) writeAgentText(block.text);
+      } else if (block.type === "code-block") {
+        writeCodeBlock(block.language, block.code);
+      }
+    }
+    for (const command of staged) {
+      if (!s.renderer) startAgentResponse();
+      contentGap("tool");
+      s.renderer!.flush();
+      s.renderer!.writeLine(stagedCommandLine(command));
+      drain();
+    }
+    for (const message of errors) writeErrorLine(message);
+    if (cancelled) showInfo("(cancelled)");
+    endAgentResponse();
   }
 
   /** Take the footer away: the cursor goes back to the end of the output, and
@@ -1185,7 +1367,8 @@ export default function activate(ctx: ExtensionContext): void {
       s.dockInterval = null;
     }
     s.docked = false;
-    turnDock()?.close();
+    s.dock?.close();
+    s.dock = null;
   }
 
   function closeToolLine(): void {
@@ -1386,6 +1569,17 @@ export default function activate(ctx: ExtensionContext): void {
   function showError(message: string): void {
     const s = compositor.surface("status");
     s.write("\n" + ctx.call("tui:render-error", message) + "\n");
+  }
+
+  /** An error as the turn says one: inside the answer, above a blank line. */
+  function writeErrorLine(message: string): void {
+    stopCurrentSpinner();
+    showCollapsedThinking();
+    if (!s.renderer) startAgentResponse();
+    contentGap("info");
+    s.renderer!.writeLine(`${p.error}Error: ${message}${p.reset}`);
+    s.renderer!.writeLine("");
+    drain();
   }
 
   function showInfo(message: string): void {
