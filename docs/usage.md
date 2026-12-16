@@ -549,24 +549,45 @@ the picker and the title of the query box:
 
 #### Typing while the agent works
 
-While an agent works you can type: nothing of it reaches the shell. What you
-type waits at the end of the spinner line, after `❯`:
+While an agent works you can type: nothing of it reaches the shell. Two rows
+stay pinned under the output: the spinner line and, under it, the mode's
+prompt line, as that prompt looks, with the cursor in it:
 
 ```
-⠋ Thinking... 6s ❯ also fix the deploy script
+⠋ Thinking... 6s · 1 queued
+ash (strata/swift) ● ❯ also fix the deploy script
 ```
+
+The output scrolls above them, and lines that leave the screen go to the
+terminal's scrollback as before: no scroll region, no alternate screen. While
+the output is shorter than the screen the footer sits right under it; once
+the screen is full it stays on the bottom rows.
+
+What you type is always shown there, also while the answer streams. The line
+is a real editor: ←/→ move the cursor, Home/End jump to either end (Ctrl-A,
+Ctrl-E), Ctrl-B/Ctrl-F move one column, Delete and Ctrl-D remove the
+character under the cursor and Backspace the one before it, Ctrl-U clears the
+line, Ctrl-K clears from the cursor on, Ctrl-W deletes the word before,
+Alt-B/Alt-F move by word, Alt-D deletes the word after and Alt-Backspace the
+one before; Shift-Enter puts a line break, shown as `↵`; a text longer than
+the line scrolls sideways, cut with `…`. A terminal's own reply never becomes
+text.
 
 Enter sends it. ash takes the text into the running turn at its next step: it
 shows there as its own query box, and the spinner counts what waits
 (`1 queued`) until then. claude-code, pi and ACP agents cannot take it
 mid-turn; they ask it as the next query of the same key when the turn ends.
 
-Backspace edits the text, Esc clears it, and Ctrl-C cancels the turn. A
-message cancelled before the agent took it is said out loud, so it does not
-vanish: `not sent (cancelled): also fix the deploy script`. Text still in the
-line when the turn ends goes back into the mode's input. While the answer
-itself is streaming, what you type is collected but not shown; the spinner
-line carries it again as soon as the answer is done.
+Esc clears the text, and Ctrl-C cancels the turn. A message cancelled before
+the agent took it is said out loud, so it does not vanish:
+`not sent (cancelled): also fix the deploy script`. Text still in the line
+when the turn ends goes back into the mode's input. Ctrl-T and Ctrl-O work
+there too, as they do in an agent prompt.
+
+The footer steps aside while a command the agent runs in your shell
+(`user_shell`) or a tool's own prompt (a permission question) draws, and comes
+back under it. A turn that was not asked from a mode — a script, a remote
+session, an overlay — has no footer and draws as before.
 
 #### Output modes: how much of a turn is drawn
 
@@ -577,13 +598,49 @@ line carries it again as soon as the answer is done.
 | `normal` | the default, as before: the query box, the thinking, the tool lines and their output, the answer, the usage line. Its caps stay: tool output cut to `maxCommandOutputLines` lines, read output to `readOutputMaxLines`, diffs to `diffMaxLines`, and five members of a read or search batch |
 | `quiet` | the question and the answer only: no thinking, no tool lines or tool output, no usage line; a staged command still shows |
 | `full` | everything, nothing cut: the thinking text, each tool call's exact arguments under its line (pretty-printed JSON; a lone command as `$ <command>`), every line of the tool's output (no `… more lines`), whole diffs and every member of a read or search batch; long lines wrap instead of being cut |
+| `focus` | while the agent works, nothing of the turn: your question in a box, framed in the colour of the key you asked with, and under it the prompt line you type in. When the turn ends it is drawn in one piece, as `quiet` is: the question's box, the final answer, the commands it staged (`→ at your prompt: …`), errors and `(cancelled)` |
 
-`/output quiet`, `/output normal` and `/output full` set it and save it to
-`settings.json`; `/output` alone says which one is on. Ctrl-O cycles them
-without a command — `normal` → `full` → `quiet` → `normal` — at the shell
-prompt, in an agent prompt and while an agent works. Ctrl-T still toggles just
-the thinking text; `full` turns it on, and leaving `full` puts it back as it
-was.
+`/output quiet`, `/output normal`, `/output full` and `/output focus` set it
+and save it to `settings.json`; `/output` alone says which one is on. Ctrl-O
+cycles them without a command — `normal` → `full` → `quiet` → `focus` →
+`normal` — at the shell prompt, in an agent prompt and while an agent works.
+Ctrl-T still toggles just the thinking text; `full` turns it on, and leaving
+`full` puts it back as it was.
+
+In `focus` a turn asked from a mode draws nothing while the agent works: no
+thinking, no tool lines or their output, no diffs, no usage line, no streamed
+text — only your question, in a box, and the prompt line under it, as in
+[Typing while the agent works](#typing-while-the-agent-works):
+
+```
+╭─ ❯ ───────────────────── ash/strata/swift ─╮
+│ also fix the deploy script                 │
+╰──────────────────────────── 6s · 1 queued ─╯
+ash (strata/swift) ● ❯
+```
+
+The key's sign sits on the left of the top border and the backend and model on
+the right; the elapsed time and `· N queued` in the bottom one. The question
+keeps at most three rows (`… N more lines` after two). The frame moves so a
+still screen still says the agent works. `focusAnimation` picks how:
+`"light"` (the default: a light runs around the frame, about one lap every
+2.4 s), `"pulse"` (the whole frame slowly brightens and dims, every 2 s) or
+`"off"` (a still frame). `/focus light`, `/focus pulse` and `/focus off` set
+and save it and turn focus on.
+
+`/focus` alone toggles focus: off goes back to the mode that was on before
+(`normal` when it is not known), and alone it never opens a menu.
+
+When the turn ends, it is drawn in one piece: the question's box (each
+question of the turn, also the ones you steered in), then the final answer —
+the text after the agent's last tool call; what it wrote before a tool call is
+narration and is left out — then the commands it staged
+(`→ at your prompt: …`), errors and `(cancelled)`.
+
+A turn keeps the view it started in: switching the mode mid-turn applies from
+the next turn on (between `normal`, `full` and `quiet` it applies at once, as
+before). A turn with no footer, not asked from a mode, draws `focus` like
+`quiet`.
 
 #### Esc: go back to an earlier prompt
 
@@ -1049,7 +1106,8 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `skillPaths` | `[]` | Extra directories to scan for skills (supports `~` expansion) |
 | `diagnose` | `false` | Enable the `diagnose` tool — lets the agent evaluate JS expressions against its own runtime state (introspection; agent already has bash, so this is convenience, not new capability) |
 | `startupBanner` | `true` | Show the startup banner (backend / model / extensions / skills) on launch |
-| `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before, tool output cut to its caps), `quiet` (the question and the answer only: no thinking, no tool lines or their output, no usage line) or `full` (nothing cut: the thinking text, each tool call's exact arguments under its line, every line of its output, whole diffs and every batch member, long lines wrapped). `/output` sets it and saves it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
+| `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before, tool output cut to its caps), `quiet` (the question and the answer only: no thinking, no tool lines or their output, no usage line), `focus` (while the agent works only your question, in a framed box with the prompt line under it) or `full` (nothing cut: the thinking text, each tool call's exact arguments under its line, every line of its output, whole diffs and every batch member, long lines wrapped). `/output` sets it and saves it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
+| `focusAnimation` | `"light"` | How the frame of `focus` moves: `"light"` (a light runs around the frame, about one lap every 2.4 s), `"pulse"` (the whole frame slowly brightens and dims, every 2 s) or `"off"` (a still frame). `/focus light\|pulse\|off` sets it and saves it. |
 | `promptIndicator` | `true` | Mark the terminal's title with `ash` (`✳ ash` while the agent works), and let the shell show the folder there |
 | `agentModes` | `>` and `?` (explain) | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); `false` turns a built-in key off. `/backend` writes it for you; see [Agent modes and presets](#agent-modes-and-presets). |
 | `agentPresets` | `[]` | Backend/model choices cycled with ↑/↓ in agent modes (history moves to Ctrl-P/Ctrl-N); see [Agent modes and presets](#agent-modes-and-presets). |
@@ -1088,7 +1146,8 @@ This means you can run a failing command, then type `> fix this` and the agent k
 | `/backend [name]` | In the shell: set up the keys (backend, model, access, history, prompt, label; new keys, remove) from menus, saved and live; see [`/backend`](#backend-set-up-the-keys). With a backend name, or `default <name>`, switch your backend. Other frontends: pick a backend from a menu |
 | `/theme [name]` | Switch the colour theme and save it: alone, to the next one (with `default` and `vibe`, a toggle); with a name, to that one |
 | `/thinking [level]` | Pick a reasoning effort from a menu, or set one directly (off, low, medium, high) |
-| `/output [quiet\|normal\|full]` | How much of a turn is drawn; alone, the mode that is on. With a mode it is set and saved as `outputMode`; Ctrl-O cycles them |
+| `/output [quiet\|normal\|full\|focus]` | How much of a turn is drawn; alone, the mode that is on. With a mode it is set and saved as `outputMode`; Ctrl-O cycles them |
+| `/focus [light\|pulse\|off]` | Hide the agent's work while it runs: only your question, in a framed box, and the prompt line under it. Alone it turns `focus` on and off (off goes back to the mode that was on before); with an animation it sets and saves `focusAnimation` and turns focus on |
 | `/compact` | Fire the compaction handler (a no-op stock — no strategy installed; active only with an installed `conversation:compact` advisor) |
 | `/context` | Show context budget usage (active tokens vs. budget) |
 | `/history [on\|off\|status]` | Only with an active `rolling-history` strategy: pause/resume cross-session history writes for this session (no cache invalidation). Stock, the command isn't registered |

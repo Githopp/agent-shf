@@ -165,14 +165,14 @@ Releases before this file are recorded in the git tags and GitHub releases.
   the answer names what the jail refused or moved.
 - Every backend runs in the jail: ash's tools in one jail per session
   (`bash`, `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `ls`);
-  claude-code, pi, opencode and ACP agents (Vibe) whole, with what they run.
+  claude-code, pi and ACP agents (Vibe) whole, with what they run.
   Each keeps its sessions and credentials; its settings, hooks, plugins,
   skills and trust lists are read-only, and claude-code gets a fresh copy of
   `~/.claude.json` at each start. With the web off a whole agent reaches only
   its own API, through agent-sh's proxy (`jail.egress` adds hosts). Flipping
   `j`, `r` or `w` restarts it there, the conversation kept. pi runs as a
   process of its own in the jail (`pi --mode rpc`), back in-process outside.
-- `r` on pi, opencode and ACP agents: the same jail with the project
+- `r` on pi and ACP agents: the same jail with the project
   read-only, instead of answering on ash. A read-only jail keeps the `rw`
   folders read-only too.
 - Jail settings: the `jail` section (`web`, `kvm`, `nix`, `rw`, `ro`,
@@ -209,26 +209,53 @@ Releases before this file are recorded in the git tags and GitHub releases.
   the mark on its way to the terminal; the rc agent-sh writes into bash, zsh
   and fish now sets only the folder. `promptIndicator: false` leaves the
   title to the shell.
-- Type while the agent works: the text waits at the end of the spinner line
-  (`❯ your text`) and Enter sends it. ash takes it into the running turn at
-  its next step (its own query box; `1 queued` until then), while
-  claude-code, pi, opencode and ACP agents ask it as the next query of the
-  same key when the turn ends. Backspace edits it, Esc clears it, Ctrl-C
-  cancels the turn and says what was never taken
-  (`not sent (cancelled): …`). Text left unsent goes back into the mode's
-  input when the turn ends.
+- Type while the agent works: on a question asked from a mode, two rows stay
+  pinned under the output — the spinner line and, under it, the mode's prompt
+  line with your text and the cursor in it — and the output scrolls above
+  them, into the terminal's scrollback. What you type shows there also while
+  the answer streams, and that line is a real line editor: ←/→, Home/End,
+  Ctrl-A/Ctrl-E, Ctrl-B/Ctrl-F, Delete and Ctrl-D, Backspace, Ctrl-U, Ctrl-K,
+  Ctrl-W, Alt-B/Alt-F/Alt-D and Alt-Backspace edit it, Shift-Enter puts a
+  line break (shown as `↵`), and a text longer than the line scrolls
+  sideways with `…` where it is cut. Enter sends it: ash takes it into the
+  running turn at its next step (its own query box; `1 queued` until then),
+  while claude-code, pi and ACP agents ask it as the next query of the same
+  key when the turn ends. Esc clears it, Ctrl-C cancels the turn and says
+  what was never taken (`not sent (cancelled): …`). Text left unsent goes
+  back into the mode's input when the turn ends. Ctrl-T and Ctrl-O work
+  there too, and a terminal's own reply never becomes text. The footer steps
+  aside while a command the agent runs in your shell or a tool's own prompt
+  draws.
 - Output modes: `outputMode` says how much of a turn is drawn, and
   `/output quiet|normal|full` sets and saves it (alone, it says which one is
-  on); Ctrl-O cycles `normal` → `full` → `quiet` at the shell prompt, in an
-  agent prompt and while an agent works. `quiet` draws the question and the
-  answer only (no thinking, no tool lines or tool output, no usage line; a
-  staged command still shows), `full` everything, nothing cut: the thinking
-  text, each tool call's exact arguments under its line (pretty-printed JSON;
-  a lone command as `$ <command>`), every line of the tool's output (no
-  "… more lines"), whole diffs and every member of a read or search batch,
-  long lines wrapped instead of cut. `normal` keeps its caps
+  on); Ctrl-O cycles `normal` → `full` → `quiet` → `focus` at the shell
+  prompt, in an agent prompt and while an agent works. `quiet` draws the
+  question and the answer only (no thinking, no tool lines or tool output, no
+  usage line; a staged command still shows), `full` everything, nothing cut:
+  the thinking text, each tool call's exact arguments under its line
+  (pretty-printed JSON; a lone command as `$ <command>`), every line of the
+  tool's output (no "… more lines"), whole diffs and every member of a read or
+  search batch, long lines wrapped instead of cut. `normal` keeps its caps
   (`maxCommandOutputLines`, `readOutputMaxLines`, `diffMaxLines`, five members
   per batch). Ctrl-T still toggles the thinking text.
+- Output mode `focus`: `/output focus` and Ctrl-O (`normal` → `full` →
+  `quiet` → `focus` → `normal`) draw none of a running turn — no thinking,
+  no tool lines or their output, no diffs, no usage line, no streamed text:
+  your question, in a box framed in the key's colour (its sign on the left,
+  the backend and model on the right, the elapsed time and `· N queued` in
+  the bottom border; at most three rows of the question, `… N more lines`
+  after two), and under it the prompt line you type in. `focusAnimation`
+  picks how the frame moves: `light` (the default: a light runs around the
+  frame, about one lap every 2.4 s), `pulse` (the whole frame slowly
+  brightens and dims, every 2 s) or `off` (a still frame).
+  `/focus light|pulse|off` sets and saves it and turns focus on; `/focus`
+  alone toggles focus, and off goes back to the mode that was on before.
+  When the turn ends it is drawn in one piece: the question's box (each
+  question of the turn, the ones steered in too), the final answer — the text
+  after the agent's last tool call; what it wrote before one was narration
+  and is left out — then the commands it staged (`→ at your prompt: …`),
+  errors and `(cancelled)`. A turn keeps the view it started in, and a turn
+  without a footer (not asked from a mode) draws `focus` like `quiet`.
 
 ### Changed
 
