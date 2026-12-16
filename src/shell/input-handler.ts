@@ -715,6 +715,20 @@ export class InputHandler {
     this.editor.clear();
   }
 
+  /** Switch to the mode `key` opens, as typing that key into an empty prompt
+   *  does: a fresh prompt drawn with the key's sign. */
+  private switchModeTo(mode: InputModeConfig, key: string): void {
+    this.view.beginFrame();
+    try {
+      this.dismissAutocomplete();
+      this.view.clearPromptArea();
+      this.setActiveMode(mode, key);
+      this.drawPrompt(false);
+    } finally {
+      this.view.endFrame();
+    }
+  }
+
   private enterMode(mode: InputModeConfig, key?: string): void {
     this.setActiveMode(mode, key);
     this.view.enableModeKeys();
@@ -1196,15 +1210,7 @@ export class InputHandler {
           this.rewindMenu = null;
           const switchMode = firstKey ? this.modes.get(text) : undefined;
           if (switchMode && switchMode !== this.activeMode) {
-            this.view.beginFrame();
-            try {
-              this.dismissAutocomplete();
-              this.view.clearPromptArea();
-              this.setActiveMode(switchMode, text);
-              this.drawPrompt(false);
-            } finally {
-              this.view.endFrame();
-            }
+            this.switchModeTo(switchMode, text);
             break;
           }
           this.historyIndex = -1;
@@ -1227,6 +1233,23 @@ export class InputHandler {
             this.editor.setText(`${query} `);
             this.renderModeInput();
             return;
+          }
+          // `/` and a key of a mode (/?): the same as typing that key into an
+          // empty prompt — never a command, and not kept as one in the history.
+          if (query.length === 2 && query.startsWith("/")) {
+            const keyed = this.modes.get(query[1]!);
+            if (keyed) {
+              this.commandMenu = false;
+              this.historyIndex = -1;
+              if (keyed === this.activeMode) {
+                // The open mode's own key: the input empties and it stays.
+                this.editor.clear();
+                this.renderModeInput();
+              } else {
+                this.switchModeTo(keyed, query[1]!);
+              }
+              return;
+            }
           }
           if (this.openCommandMenu(query)) return;
           this.commandMenu = false;

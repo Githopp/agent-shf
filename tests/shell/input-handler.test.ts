@@ -1650,3 +1650,65 @@ test("the menu under a mode's prompt highlights its selected row in the mode's c
   assert.ok(drawn.includes(`\x1b[7m ${orange}`), "the selected row in the mode's colour");
   assert.ok(!drawn.includes(`\x1b[7m \x1b[36m`), "not the palette's accent");
 });
+
+// ── /<key>: the slash command of a key ───────────────────────────
+
+/** > plus a second mode on "?", whose submits are tagged. */
+function keyHarness() {
+  const h = makeHarness();
+  h.bus.emit("input-mode:register", {
+    id: "explain",
+    trigger: "?",
+    label: "explain",
+    promptIcon: "?",
+    indicator: "○",
+    onSubmit(query, b) { b.emit("agent:submit", { query: `explain:${query}` }); },
+    returnToSelf: false,
+  });
+  return h;
+}
+
+test("/ and a key switches to that mode, as typing the key into an empty prompt does", () => {
+  const h = keyHarness();
+  h.handler.handleInput(">");
+  h.screen.length = 0;
+  type(h, "/?");                       // "/" is no trigger: the mode keeps it
+  const before = h.screen.length;
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [], "a mode's command is not run");
+  const drawn = h.screen.slice(before).join("");
+  assert.match(drawn, /\x1b\[33m\x1b\[1m\? /, "the ? prompt now, in ?'s yellow");
+  assert.doesNotMatch(drawn, /❯/);
+
+  type(h, "why");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["explain:why"], "typed into the ? mode");
+  assert.ok(!readFileSync(HISTORY_FILE, "utf-8").split("\n").includes("/?"), "not kept as a command to repeat");
+});
+
+test("/ and the key of the mode that is open empties the input and stays there", () => {
+  const h = keyHarness();
+  h.handler.handleInput("?");
+  type(h, "/?");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, []);
+  type(h, "q");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["explain:q"], "an empty input, still the ? mode");
+});
+
+test("/ and a key with an argument runs that key's command; a /x that is no key goes on as before", () => {
+  const h = keyHarness();
+  h.handler.handleInput(">");
+  type(h, "/? print");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [{ name: "/?", args: "print" }], "the key's command, with its argument");
+  assert.deepEqual(h.submitted, []);
+
+  const k = keyHarness();
+  k.handler.handleInput(">");
+  type(k, "/x");
+  k.handler.handleInput("\r");
+  assert.deepEqual(k.commands, [{ name: "/x", args: "" }], "no mode has /x: a command as before");
+  assert.deepEqual(k.submitted, []);
+});

@@ -1414,3 +1414,32 @@ test("the card names the colour in a row after history, its swatch drawn in it; 
   const aliased = modes[0]!.picker!("#")!.card!(100).map(strip).join("\n");
   assert.match(aliased, /colour\s+■ magenta \(the key's own\)/, "an alias names its own colour");
 });
+
+test("card(key): the mode a key opens, in full whole prompt with { full }; [] for a key no mode has", () => {
+  const h = withBackends({ active: "ash" });
+  const lines = Array.from({ length: 10 }, (_, i) => `Line ${i + 1} of the mode.`);
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "#": ">", "?": { label: "man", systemPrompt: lines.join("\n") } },
+  }), { presets: [], call: h.call });
+
+  // Without `full` the card cuts the instructions after five lines, as Enter shows it.
+  const cut = modes.card("?", 80).map(strip).join("\n");
+  assert.match(cut, /adds to the backend's own:/);
+  assert.ok(cut.includes("Line 4 of the mode."));
+  assert.ok(!cut.includes("Line 5 of the mode."), "the fifth line is the cut's own: 1 header + 4 lines");
+  assert.match(cut, /… 6 more lines/);
+
+  const full = modes.card("?", 80, { full: true }).map(strip).join("\n");
+  for (const line of lines) assert.ok(full.includes(line), `every line of the prompt: ${line}`);
+  assert.doesNotMatch(full, /more lines/);
+
+  // An alias gives the card of the mode it opens, drawn with the alias's sign.
+  const own = modes.card(">", 80).map(strip).join("\n");
+  assert.match(strip(modes.card(">", 80)[0]!), /agent ❯/);
+  assert.match(own, /keys\s+>, also #/, "the keys that open it");
+  const alias = modes.card("#", 80).map(strip).join("\n");
+  assert.match(strip(modes.card("#", 80)[0]!), /agent #/);
+  assert.match(alias, /keys\s+>, also #/);
+
+  assert.deepEqual(modes.card("x", 80), [], "no mode has that key");
+});

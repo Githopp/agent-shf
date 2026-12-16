@@ -382,6 +382,10 @@ export interface AgentModeMemory {
 
 /** The registered modes, and how to take them all back. */
 export type AgentModeRegistration = InputModeConfig[] & {
+  /** The card of the mode `key` opens — its trigger, or one of its aliases,
+   *  drawn with that key's sign as the picker draws it; [] when no mode has
+   *  that key. `full` lists every line of the mode's instructions. */
+  card(key: string, columns: number, opts?: { full?: boolean }): string[];
   /** Unregister the modes and drop every listener they added. */
   dispose(): void;
 };
@@ -515,6 +519,8 @@ export function registerAgentModes(
   const call = deps.call;
   const switchTimeoutMs = deps.modelSwitchTimeoutMs ?? 8000;
   const registered: InputModeConfig[] = [];
+  /** The card of each key that opens a mode: its trigger, and its aliases. */
+  const cards = new Map<string, (columns: number, opts?: { full?: boolean }) => string[]>();
 
   // Every lasting listener goes through `on`, so dispose() can take it back.
   const offs: Array<() => void> = [];
@@ -803,8 +809,9 @@ export function registerAgentModes(
       return rows;
     };
 
-    /** The card names the mode as opened with `key`: an alias shows its own sign. */
-    const modeCard = (columns: number, key: string = mode.trigger): string[] => {
+    /** The card names the mode as opened with `key`: an alias shows its own
+     *  sign. `full` lists every line of its instructions, for `/<key> print`. */
+    const modeCard = (columns: number, key: string = mode.trigger, opts: { full?: boolean } = {}): string[] => {
       const width = Math.max(40, Math.min(columns, 80));
       const r = route();
       const chosen = r.target;
@@ -840,6 +847,10 @@ export function registerAgentModes(
         // what the setting looks like; the rest is what it says.
         ["colour", `${modeColour({ color: ownColour }, key)}■${p.reset} ${
           mode.color ?? `${defaultColourName(key)} (the key's own)`}`],
+        // Every key that opens it, so `/<key> print` names the aliases too.
+        ...(mode.aliases.length > 0
+          ? [[`keys`, `${mode.trigger}, also ${mode.aliases.join(" ")}`] as [string, string]]
+          : []),
       ];
       const content = rows.map(([key, value]) => `${p.dim}${key.padEnd(10)}${p.reset} ${value}`);
 
@@ -855,7 +866,7 @@ export function registerAgentModes(
       } catch (err) {
         instructions = [`cannot read systemPromptFile: ${err instanceof Error ? err.message : String(err)}`];
       }
-      const shown = instructions.slice(0, CARD_INSTRUCTION_LINES);
+      const shown = opts.full ? [...instructions] : instructions.slice(0, CARD_INSTRUCTION_LINES);
       if (instructions.length > shown.length) shown.push(`… ${instructions.length - shown.length} more lines`);
       content.push(`${p.dim}${"prompt".padEnd(10)}${p.reset} ${shown[0]}`);
       for (const line of shown.slice(1)) content.push(`${" ".repeat(11)}${p.dim}${line}${p.reset}`);
@@ -866,6 +877,11 @@ export function registerAgentModes(
         titleRight: " ← ↑↓ to change ",
       });
     };
+
+    // The card of every key that opens this mode, for `/<key> print`.
+    for (const opened of [mode.trigger, ...mode.aliases]) {
+      cards.set(opened, (columns, opts) => modeCard(columns, opened, opts));
+    }
 
     /** ← in the prompt: the thinking level right of the model (or preset),
      *  h and rw left of it; ←/→ pick one, ↑/↓ change it, Esc restores them
@@ -1184,6 +1200,9 @@ export function registerAgentModes(
 
   let disposed = false;
   return Object.assign(registered, {
+    card(key: string, columns: number, opts: { full?: boolean } = {}): string[] {
+      return cards.get(key)?.(columns, opts) ?? [];
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -1201,6 +1220,9 @@ export interface MountedAgentModes {
   modes(): readonly ResolvedAgentMode[];
   /** Your backend (see AgentModeMemory.home). */
   homeBackend(): string | null;
+  /** The card of the mode `key` opens, as registered now (see
+   *  AgentModeRegistration.card). */
+  card(key: string, columns: number, opts?: { full?: boolean }): string[];
 }
 
 /**
@@ -1238,5 +1260,6 @@ export function mountAgentModes(
     modes: () => resolved,
     homeBackend: () => (memory.home ??=
       (deps.call?.("backend:active") as ActiveBackend | null | undefined)?.name ?? null),
+    card: (key, columns, opts) => current?.card(key, columns, opts) ?? [],
   };
 }

@@ -16,6 +16,15 @@
  *
  * The menus are levels of the /backend command's menu (command-menu:/backend),
  * so they also complete as you type.
+ *
+ * Each key that exists also has a command of its own, so a key can be set up
+ * without naming /backend (frontends without the input handler's `/` + key
+ * switch run it too):
+ *
+ *   /<key>                        the key in a line
+ *   /<key> print                  its whole card, then its settings.json entry
+ *   /<key> <field> <value>        set it, as /backend <key> <field> <value>
+ *   /<key> <backend>              pick its backend, as /backend <key> backend
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -408,6 +417,8 @@ export function registerKeySetup(deps: KeySetupDeps): void {
       return;
     }
     modes.reload();
+    // A key added, removed or renamed has a command of its own either way.
+    syncKeyCommands();
     info(`${said} (saved)`);
   };
 
@@ -545,6 +556,97 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     save(entries, `${key} removed${freed.length > 0 ? `, and its aliases ${freed.join(" ")}` : ""}`);
   };
 
+  // ── One command per key ────────────────────────────────────────
+
+  /** What `/<key>` says it is: a key of its own by its label, an alias by
+   *  the key and label it opens. */
+  const descriptionOf = (key: string): string => {
+    const state = stateOf(key);
+    let what: string;
+    if (state.kind === "alias") {
+      const target = stateOf(state.target);
+      what = `opens ${state.target}${target.kind === "own" ? ` (${labelOf(state.target, target.config)})` : ""}`;
+    } else {
+      what = labelOf(key, state.kind === "own" ? state.config : {});
+    }
+    return `${what}: alone switches to it; print, or a field to set it up`;
+  };
+
+  /** `/<key> print`: the key's card in full, then its entry in settings.json. */
+  const printKey = (key: string): void => {
+    const card = modes.card(key, process.stdout.columns || 80, { full: true });
+    const entry = raw()[key];
+    const lines = [...card, ""];
+    if (entry === undefined) {
+      lines.push(`agentModes["${key}"]: none — the built-in key`);
+    } else {
+      lines.push(`agentModes["${key}"] in settings.json:`);
+      // Dimmed, so the card above stays the thing you read.
+      for (const line of JSON.stringify(entry, null, 2).split("\n")) lines.push(`  ${p.dim}${line}${p.reset}`);
+    }
+    info(lines.join("\n"));
+  };
+
+  /** What `/<key>` does: bare it names the key (a frontend without the input
+   *  handler's switch runs it), a field sets it up as /backend <key> does,
+   *  and a backend name right after it picks that backend. */
+  const keyCommand = (key: string): { menu: (words: string[]) => CommandOption[]; handler: (args: string) => void } => ({
+    menu: (words) => {
+      if (words.length === 0) {
+        return [
+          {
+            value: "print",
+            description: "the key's card: backend, model, access, colour, the whole prompt, its settings.json entry",
+          },
+          ...keyMenu(key),
+        ];
+      }
+      if (words.length === 1) return fieldMenu(key, words[0]!);
+      return [];
+    },
+    handler: (args) => {
+      const words = args.split(/\s+/).filter(Boolean);
+      const [first, ...rest] = words;
+      if (!first) return info(`${key}: ${keyLine(key)}`);
+      if (first === "print") return printKey(key);
+      if (first === "remove") return removeKey(key);
+      // A field wins over a backend of the same name.
+      if ((FIELDS as readonly string[]).includes(first)) return setField(key, first, rest.join(" "));
+      const names = backendNames();
+      if (rest.length === 0 && names.includes(first)) return setField(key, "backend", first);
+      error(`/${key}: no field or backend "${first}" ` +
+        `(fields: ${FIELDS.join(", ")}; backends: ${names.join(", ") || "none"})`);
+    },
+  });
+
+  /** The keys whose `/<key>` command is registered now, and its wording: a
+   *  description that changed is registered again. */
+  const keyCommands = new Map<string, string>();
+
+  /** Give every key that exists its command, and take back the ones whose
+   *  key is free now (removed, or turned off). Called at start and after
+   *  every save, so the commands follow the settings. */
+  const syncKeyCommands = (): void => {
+    const wanted = new Map(orderedKeys()
+      .filter((key) => stateOf(key).kind !== "free")
+      .map((key) => [key, descriptionOf(key)] as [string, string]));
+    for (const [key, description] of [...keyCommands]) {
+      if (wanted.get(key) === description) continue;
+      bus.emit("command:unregister", { name: `/${key}` });
+      keyCommands.delete(key);
+    }
+    for (const [key, description] of wanted) {
+      if (keyCommands.has(key)) continue;
+      try {
+        bus.emit("command:register", { name: `/${key}`, description, ...keyCommand(key) });
+        keyCommands.set(key, description);
+      } catch (err) {
+        // Another extension took the name: say so, and keep the other keys.
+        error(`/${key}: not registered: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  };
+
   /** The ← picker in a mode's prompt kept its changes: save them to the
    *  key's entry, as /backend would. The live mode already has them, so no
    *  reload() — that would close the open mode. */
@@ -605,6 +707,8 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     if (field === "remove") return removeKey(first!);
     return setField(first!, field, rest.join(" "));
   });
+
+  syncKeyCommands();
 }
 
 /** `cfg` with access `level`; `explicit` writes undefined for the flags

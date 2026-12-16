@@ -58,8 +58,17 @@ async function setup(agentModes: Record<string, unknown> = {}) {
     buffer: `/backend ${args}`, command: "/backend", commandArgs: args, items: [],
   }).items.map((item) => ({ ...item, name: item.name.slice("/backend ".length) }));
   const run = (args: string) => core.bus.emit("command:execute", { name: "/backend", args });
+  /** The `/`-commands of the keys, as typing `/` lists them. */
+  const commands = () => core.bus.emitPipe("autocomplete:request", {
+    buffer: "/", command: null, commandArgs: null, items: [],
+  }).items.filter((item) => item.name.length === 2).map((item) => ({ ...item }));
+  /** The rows `/<key> ` offers: its own menu. */
+  const keyMenu = (key: string, args = "") => core.bus.emitPipe("autocomplete:request", {
+    buffer: `/${key} ${args}`, command: `/${key}`, commandArgs: args, items: [],
+  }).items.map((item) => ({ ...item, name: item.name.slice(key.length + 2) }));
+  const runKey = (key: string, args = "") => core.bus.emit("command:execute", { name: `/${key}`, args });
   const keys = () => settings.get().agentModes as Record<string, unknown>;
-  return { core, settings, live, infos, errors, menu, run, keys, reloads };
+  return { core, settings, live, infos, errors, menu, run, keys, reloads, commands, keyMenu, runKey };
 }
 
 test("/backend lists your backend, then every key: its own ones, aliases, free ones", async () => {
@@ -394,4 +403,120 @@ test("a key with a colour says so in its line; the summary draws each sign in it
   assert.ok(summary.includes("\x1b[38;5;208m?\x1b[0m"));
   assert.ok(summary.includes("\x1b[36m>\x1b[0m"), "> keeps the theme's accent");
   assert.ok(summary.includes("\x1b[38;5;141m#\x1b[0m"), "an alias wears the colour of the mode it opens");
+});
+
+// ── /<key>: one command per key ────────────────────────────────────
+
+test("every key that exists has a command of its own — the own keys and the aliases, never a free key", async () => {
+  const s = await setup({ "#": ">", "-": { backend: "claude-code" } });
+  const names = () => s.commands().map((item) => item.name).sort();
+  assert.deepEqual(names(), ["/#", "/-", "/?", "/>"].sort());
+  const about = Object.fromEntries(s.commands().map((item) => [item.name, item.description]));
+  assert.equal(about["/>"], "agent: alone switches to it; print, or a field to set it up");
+  assert.equal(about["/-"], "agent -: alone switches to it; print, or a field to set it up");
+  assert.equal(about["/?"], "explain: alone switches to it; print, or a field to set it up");
+  assert.equal(about["/#"], "opens > (agent): alone switches to it; print, or a field to set it up");
+  assert.equal(about["/@"], undefined, "@ is free");
+});
+
+test("/backend @ backend ash gives @ its command; remove takes it away; a new label shows in it", async () => {
+  const s = await setup();
+  const names = () => s.commands().map((item) => item.name).sort();
+  assert.deepEqual(names(), ["/?", "/>"].sort());
+  const about = (name: string) => s.commands().find((item) => item.name === name)!.description;
+
+  s.run("@ backend ash");
+  assert.deepEqual(names(), ["/>", "/?", "/@"].sort());
+  assert.equal(about("/@"), "agent @: alone switches to it; print, or a field to set it up");
+  s.run("@ label fix");
+  assert.equal(about("/@"), "fix: alone switches to it; print, or a field to set it up", "the label is the name it goes by");
+
+  s.run("@ remove");
+  assert.deepEqual(names(), ["/>", "/?"], "@ is free again");
+  s.run("? remove");
+  assert.deepEqual(names(), ["/>"], "a built-in key turned off goes too");
+  assert.deepEqual(s.errors, []);
+});
+
+test("/<key> <field> <value> saves what /backend <key> <field> <value> saves; a backend name alone picks it", async () => {
+  const byBackend = await setup();
+  byBackend.run("? access r");
+
+  const s = await setup();
+  s.runKey("?", "access r");
+  assert.deepEqual(s.keys(), byBackend.keys(), "the same settings.json entry");
+  assert.equal(s.infos.at(-1), "? explain: access read-only (saved)");
+
+  s.runKey("?", "claude-code");
+  assert.deepEqual(s.keys()["?"], { label: "explain", readOnly: true, backend: "claude-code" });
+  assert.equal(s.infos.at(-1), "? explain: backend claude-code (saved)");
+
+  // Bare, it names the key: a frontend without the input handler's switch runs it.
+  s.runKey("?");
+  assert.match(strip(s.infos.at(-1)!), /^\?: explain · claude-code · read-only$/);
+  assert.deepEqual(s.errors, []);
+});
+
+test("/<key> with no field or backend says so, with what it takes, and saves nothing", async () => {
+  const s = await setup({ "-": { backend: "claude-code" } });
+  const before = { ...s.keys() };
+  s.runKey("-", "nope");
+  s.runKey("-", "claude-code please");
+  const wanted = "/-: no field or backend \"nope\" (fields: backend, model, access, web, history, color, prompt, " +
+    "prompt-mode, label, remove; backends: ash, claude-code, pi)";
+  assert.deepEqual(s.errors, [wanted, wanted.replace("\"nope\"", "\"claude-code\"")]);
+  assert.deepEqual(s.keys(), before, "nothing saved");
+});
+
+test("/<key> opens the key's menu: print first, then the rows /backend <key> opens; a field the same values", async () => {
+  const s = await setup();
+  const rows = s.keyMenu("?");
+  assert.equal(rows.length, s.menu("? ").length + 1);
+  assert.equal(rows[0]!.name, "print");
+  assert.equal(rows[0]!.description, "the key's card: backend, model, access, colour, the whole prompt, its settings.json entry");
+  assert.deepEqual(rows.slice(1).map((row) => row.name), s.menu("? ").map((row) => row.name.slice(2)));
+  assert.deepEqual(rows.slice(1).map((row) => row.description), s.menu("? ").map((row) => row.description));
+  assert.equal(s.keyMenu("?", "access nope").length, 0, "nothing after a value");
+
+  const values = (items: Array<{ name: string; description?: string }>) =>
+    items.map((row) => [row.name.split(" ").pop(), row.description]);
+  assert.deepEqual(values(s.keyMenu("?", "access ")), values(s.menu("? access ")));
+  assert.deepEqual(values(s.keyMenu("?", "backend ")), values(s.menu("? backend ")));
+});
+
+test("/<key> print draws the whole card — every line of the prompt — then the key's settings.json entry", async () => {
+  const lines = Array.from({ length: 10 }, (_, i) => `Line ${i + 1} of the prompt.`);
+  const entry = { label: "fix", backend: "claude-code", systemPrompt: lines.join("\n") };
+  const s = await setup({ "-": entry });
+  s.runKey("-", "print");
+  const printed = strip(s.infos.at(-1)!);
+  assert.match(printed, /backend\s+claude-code/);
+  assert.match(printed, /model\s+the backend's current model/);
+  assert.match(printed, /access\s+read-write/);
+  assert.match(printed, /history\s+on/);
+  assert.match(printed, /colour\s+■/);
+  assert.match(printed, /prompt\s+adds to the backend's own:/);
+  for (const line of lines) assert.ok(printed.includes(line), `the whole prompt, no cut: ${line}`);
+
+  assert.match(printed, /agentModes\["-"\] in settings\.json:\n {2}\{/);
+  const json = JSON.stringify(entry, null, 2).split("\n").map((line) => `  ${line}`).join("\n");
+  assert.ok(printed.includes(json), "the entry as settings.json writes it, indented");
+  assert.match(s.infos.at(-1)!, / {2}\x1b\[2m\{/, "dimmed, so the card above stays the thing you read");
+  assert.deepEqual(s.errors, []);
+});
+
+test("/<key> print of a key without an entry says so; an alias prints its own entry and the card it opens", async () => {
+  const s = await setup({ "#": ">" });
+  s.runKey(">", "print");
+  const builtin = strip(s.infos.at(-1)!);
+  assert.match(builtin, /agentModes\[">"\]: none — the built-in key/);
+  assert.match(builtin, /keys\s+>, also #/);
+
+  s.runKey("#", "print");
+  const alias = strip(s.infos.at(-1)!);
+  assert.match(alias, /agentModes\["#"\] in settings\.json:\n {2}">"/);
+  assert.match(alias, /keys\s+>, also #/, "the card of the mode it opens");
+  assert.match(alias, /backend\s+/);
+  assert.equal(s.reloads.length, 0, "printing changes nothing");
+  assert.deepEqual(s.errors, []);
 });
