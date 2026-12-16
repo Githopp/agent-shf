@@ -13,8 +13,9 @@ import { FloatingPanel, type FloatingPanelConfig } from "../utils/floating-panel
 import { setPalette } from "../utils/palette.js";
 import * as streamTransform from "../utils/stream-transform.js";
 import activateShellContext from "./shell-context.js";
-import activateTuiRenderer from "./tui-renderer.js";
+import activateTuiRenderer, { registerTurnDockSurface } from "./tui-renderer.js";
 import { type Terminal, processTerminal, surfaceFromTerminal } from "./terminal.js";
+import { TurnDock } from "./turn-dock.js";
 
 const SHELL_SURFACE = `You're attached through a terminal shell. It shares the user's working directory, environment, and command history, and you can act on their live session — everything they run at the prompt is visible to you.`;
 
@@ -113,6 +114,11 @@ export function registerShellHandlers(ctx: ExtensionContext): void {
     new FloatingPanel(bus ?? ctx.bus, config),
   );
 
+  // The footer pinned under a turn's output. activateShell (below) hands out
+  // the one over the terminal; headless hosts and the renderer's own tests
+  // have none, so a turn draws its spinner inline as before.
+  ctx.define("turn-dock", (): TurnDock | null => null);
+
   activateShellContext(ctx);
   activateTuiRenderer(ctx);
 }
@@ -127,10 +133,22 @@ export function activateShell(
   opts: ShellActivateOptions,
 ): ShellHandle {
   const terminal = opts.terminal ?? processTerminal();
-  const surface = surfaceFromTerminal(terminal);
-  ctx.shell!.compositor.setDefault("agent", surface);
-  ctx.shell!.compositor.setDefault("query", surface);
-  ctx.shell!.compositor.setDefault("status", surface);
+  // Everything the user sees goes through the dock: its writes land above the
+  // footer a turn pins at the bottom of the screen.
+  const dock = new TurnDock(surfaceFromTerminal(terminal));
+  ctx.shell!.compositor.setDefault("agent", dock.surface);
+  ctx.shell!.compositor.setDefault("query", dock.surface);
+  ctx.shell!.compositor.setDefault("status", dock.surface);
+  // A turn's output is only worth a footer while it lands on this screen: the
+  // renderer compares the agent stream with the surface the compositor wired
+  // (it wraps whatever it is given), and leaves the footer off otherwise —
+  // an overlay or a remote session owns the output then.
+  registerTurnDockSurface(dock, ctx.shell!.compositor.surface("agent"));
+  ctx.define("turn-dock", () => dock);
+  // A tool's interactive UI draws the screen itself for a while: the footer
+  // goes while it does, and comes back below whatever it left.
+  ctx.bus.on("tool:interactive-start", () => dock.suspend());
+  ctx.bus.on("tool:interactive-end", () => dock.resume());
 
   const shell = new Shell({
     bus: ctx.bus,
@@ -142,6 +160,7 @@ export function activateShell(
     instanceId: ctx.instanceId,
     onShowAgentInfo: opts.onShowAgentInfo,
     terminal,
+    dock,
   });
 
   const offResize = terminal.onResize((cols, rows) => shell.resize(cols, rows));

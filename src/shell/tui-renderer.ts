@@ -33,6 +33,7 @@ import type { ExtensionContext } from "./host-types.js";
 import type { ToolResultDisplay, ToolResultBody } from "../agent/types.js";
 import type { RenderSurface } from "../utils/compositor.js";
 import type { OutputMode } from "../extensions/output-mode.js";
+import type { DockFrame, TurnDock } from "./turn-dock.js";
 
 /** Encode a PNG buffer as a terminal inline image escape sequence. */
 function encodeImageForTerminal(data: Buffer): string | null {
@@ -52,6 +53,17 @@ function encodeImageForTerminal(data: Buffer): string | null {
     return chunks.join("");
   }
   return null;
+}
+
+/** The surface each turn dock's output was wired into (`activateShell`): the
+ *  compositor hands back a wrapper around whatever it is given, so the dock's
+ *  own surface is not what `compositor.surface("agent")` returns. */
+const dockSurfaces = new WeakMap<TurnDock, RenderSurface>();
+
+/** Record which surface the agent stream was wired to for `dock`. Called by
+ *  the shell after it set the stream defaults to the dock's surface. */
+export function registerTurnDockSurface(dock: TurnDock, surface: RenderSurface): void {
+  dockSurfaces.set(dock, surface);
 }
 
 // ── Render state ─────────────────────────────────────────────────
@@ -105,6 +117,17 @@ interface RenderState {
   steers: number;
   /** Queries the input handler queued: no backend took them. */
   queued: number;
+
+  // ── Footer (the turn dock) ─────────────────────────────────────
+  /** The footer is pinned at the bottom of the screen for this turn, and the
+   *  spinner lives in it instead of in the output. */
+  docked: boolean;
+  /** The footer's redraw: it spins the frame and the timer. */
+  dockInterval: ReturnType<typeof setInterval> | null;
+  /** When the footer's turn began — the timer it shows. */
+  dockStart: number;
+  /** Frames spun while docked. */
+  dockFrame: number;
 }
 
 function createRenderState(): RenderState {
@@ -135,6 +158,10 @@ function createRenderState(): RenderState {
     steerDraft: "",
     steers: 0,
     queued: 0,
+    docked: false,
+    dockInterval: null,
+    dockStart: 0,
+    dockFrame: 0,
   };
 }
 
@@ -311,6 +338,7 @@ export default function activate(ctx: ExtensionContext): void {
     s.argsDrawn.clear();
     showUserQuery(e.query);
     startAgentResponse();
+    openDock();
     startThinkingSpinner();
   });
 
@@ -563,6 +591,10 @@ export default function activate(ctx: ExtensionContext): void {
     stopCurrentSpinner();
     endAgentResponse();
   });
+  // The footer goes the moment the answer is finished, drawn or not: the
+  // shell's own handler draws the mode's prompt next, and it would land under
+  // it. Before the turn's mode is forgotten, so the order stays as it was.
+  bus.on("agent:processing-done", () => { closeDock(); });
   // Forgotten only now, after the rule under the answer was drawn in its colour.
   bus.on("agent:processing-done", () => { turnMode = undefined; announcedMode = undefined; });
 
@@ -1049,8 +1081,13 @@ export default function activate(ctx: ExtensionContext): void {
   }
 
   /** Redraw the spinner line as it stands, without advancing the frame: what
-   *  you type shows at once instead of at the next 80 ms tick. */
+   *  you type shows at once instead of at the next 80 ms tick. Docked, that
+   *  means the footer, which holds both the spinner and the prompt line. */
   function redrawSpinnerLine(): void {
+    if (s.docked) {
+      turnDock()?.update();
+      return;
+    }
     if (!s.spinner) return;
     const frame = SPINNER_FRAMES[s.spinner.frame % SPINNER_FRAMES.length]!;
     drawSpinnerLine(frame, formatElapsed(Date.now() - s.spinner.startTime));
@@ -1063,6 +1100,9 @@ export default function activate(ctx: ExtensionContext): void {
     s.spinnerLabel = thinking ? "Thinking" : "Working";
     s.spinnerOpts = { startTime: s.spinnerStartTime };
     s.spinner = createSpinner({ startTime: s.spinnerStartTime });
+    // Docked, the footer's status line is the spinner: drawing an inline one
+    // too would push the answer up and down every 80 ms.
+    if (s.docked) return;
     s.spinnerInterval = setInterval(() => {
       if (s.spinner) {
         const frame = SPINNER_FRAMES[s.spinner.frame % SPINNER_FRAMES.length]!;
@@ -1078,9 +1118,74 @@ export default function activate(ctx: ExtensionContext): void {
       s.spinnerInterval = null;
     }
     if (s.spinner) {
-      out().write("\r\x1b[2K");
+      // Docked, the spinner is the footer's status line: there is no line in
+      // the output to rub out.
+      if (!s.docked) out().write("\r\x1b[2K");
       s.spinner = null;
     }
+  }
+
+  // ── The footer (turn dock) ──────────────────────────────────────
+  // From an input mode, the spinner and the prompt line you type in are
+  // pinned under the turn's output, which scrolls above them.
+
+  /** The dock this shell pinned its footer with; null headless, and in the
+   *  renderer's own tests. */
+  function turnDock(): TurnDock | null {
+    return (ctx.call("turn-dock") as TurnDock | null | undefined) ?? null;
+  }
+
+  /** Pin the footer for this turn — from an input mode only (a script or a
+   *  remote session has no prompt line to show), and only while the agent
+   *  stream still lands in the dock: an overlay or a remote session that
+   *  redirected the output elsewhere draws its own screen. */
+  function openDock(): void {
+    if (s.docked) return;
+    const dock = turnDock();
+    if (!dock) return;
+    if (turnMode === undefined) return;
+    const agent = compositor.surface("agent");
+    if (agent !== dock.surface && agent !== dockSurfaces.get(dock)) return;
+
+    s.docked = true;
+    s.dockStart = Date.now();
+    s.dockFrame = 0;
+    dock.open(renderFooter);
+    s.dockInterval = setInterval(() => {
+      s.dockFrame++;
+      dock.update();
+    }, 80);
+    // A timer never keeps the process (or a test) alive on its own.
+    s.dockInterval.unref?.();
+  }
+
+  /** What the footer shows: the spinner as a status line, and under it the
+   *  mode's prompt line with the caret where you type. */
+  function renderFooter(columns: number): DockFrame {
+    const waiting = s.steers + s.queued;
+    const status: string = ctx.call(
+      "tui:render-spinner",
+      "Thinking",
+      SPINNER_FRAMES[s.dockFrame % SPINNER_FRAMES.length]!,
+      formatElapsed(Date.now() - s.dockStart),
+      waiting > 0 ? `${waiting} queued` : undefined,
+    );
+    const line = `  ${status}`;
+    const prompt = ctx.call("input:turn-prompt", columns) as { line: string; cursor: number } | null | undefined;
+    if (!prompt) return { lines: [line] };
+    return { lines: [line, prompt.line], cursor: { row: 1, col: prompt.cursor } };
+  }
+
+  /** Take the footer away: the cursor goes back to the end of the output, and
+   *  the shell draws the mode's prompt there. */
+  function closeDock(): void {
+    if (!s.docked) return;
+    if (s.dockInterval) {
+      clearInterval(s.dockInterval);
+      s.dockInterval = null;
+    }
+    s.docked = false;
+    turnDock()?.close();
   }
 
   function closeToolLine(): void {

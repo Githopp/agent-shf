@@ -10,6 +10,7 @@ import { findBash } from "../utils/executor.js";
 import { processTerminal, surfaceFromTerminal, type Terminal } from "./terminal.js";
 import { TuiInputView } from "./tui-input-view.js";
 import { WindowTitle } from "./window-title.js";
+import type { TurnDock } from "./turn-dock.js";
 import {
   pickStrategy,
   FALLBACK_STRATEGY,
@@ -53,6 +54,9 @@ export class Shell implements InputContext {
   private queuedCommand: string | null = null;
   private strategy: ShellStrategy;
   private tmpDir?: string;
+  /** The footer a turn pins at the bottom of the screen; absent when the host
+   *  renders no TUI. Commands running in the shell draw it themselves. */
+  private dock?: TurnDock;
 
   constructor(opts: {
     bus: EventBus;
@@ -64,8 +68,10 @@ export class Shell implements InputContext {
     cwd: string;
     instanceId: string;
     terminal?: Terminal;
+    dock?: TurnDock;
   }) {
     this.terminal = opts.terminal ?? processTerminal();
+    this.dock = opts.dock;
 
     // Build environment — filter out undefined values (node-pty's native
     // posix_spawnp fails if any env value is undefined)
@@ -393,6 +399,9 @@ export class Shell implements InputContext {
     });
 
     this.bus.onPipeAsync("shell:exec-request", async (payload) => {
+      // The command's own output is about to draw on the screen: the footer
+      // goes first, or it would sit in the middle of that output.
+      this.dock?.suspend();
       const visible = this.acquireUnmute("exec-request");
       this.skipNextLine();
       this.terminal.write("\r\n");
@@ -425,6 +434,7 @@ export class Shell implements InputContext {
         return { ...payload, output: output.output, cwd: output.cwd, exitCode: output.exitCode, done: true };
       } finally {
         visible.release();
+        this.dock?.resume();
         this.bus.emit("shell:agent-exec-done", {});
       }
     });
