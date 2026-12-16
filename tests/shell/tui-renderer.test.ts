@@ -443,3 +443,23 @@ test("what you type during a turn shows in the spinner line; what waits for the 
   h.bus.emit("agent:processing-done", {});
   h.kill();
 });
+
+test("a turn's tool lines wear the colour of the mode that asked, the warning yellow without one", () => {
+  const h = harness();
+  const orange = "\x1b[38;5;208m";
+  h.bus.emit("input-mode:query", { id: "agent-23", promptIcon: "?", color: orange });
+  h.bus.emit("agent:query", { query: "list the files" });
+  toolCall(h, { id: "call-1", name: "bash", title: "Bash", kind: "execute", rawInput: { command: "ls -la" } });
+  const drawn = h.written.join("");
+  assert.ok(drawn.includes(`${orange}▶`), `the call's icon in the mode's colour:\n${JSON.stringify(drawn.slice(-400))}`);
+  assert.ok(!drawn.includes("\x1b[33m▶"), "not the palette's yellow");
+  h.bus.emit("agent:processing-done", {});
+
+  // No mode behind the turn (a remote session, a script): yellow, as before.
+  h.written.length = 0;
+  h.bus.emit("agent:query", { query: "and again" });
+  toolCall(h, { id: "call-2", name: "bash", title: "Bash", kind: "execute", rawInput: { command: "ls" } });
+  assert.ok(h.written.join("").includes("\x1b[33m▶"), "the palette's warning yellow");
+  h.bus.emit("agent:processing-done", {});
+  h.kill();
+});

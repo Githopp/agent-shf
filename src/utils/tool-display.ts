@@ -97,16 +97,20 @@ export function renderToolCall(
   tool: ToolCallRender,
   width: number,
   cwd: string = process.cwd(),
+  opts?: { color?: string },
 ): string[] {
   const mode = selectToolDisplayMode(width);
   const icon = tool.icon ?? kindIcon(tool.kind);
+  // The colour of the mode whose turn asked for the call; the palette's
+  // warning yellow when no mode is behind it.
+  const colour = opts?.color ?? p.warning;
   // If the tool registered a custom icon, it's self-describing — omit the name.
   // Otherwise, include the tool name so the user knows what ran.
   const hasCustomIcon = !!tool.icon;
 
   if (mode === "summary") {
     const text = truncateVisible(`${icon} ${tool.title}`, width);
-    return [`${p.warning}${text}${p.reset}`];
+    return [`${colour}${text}${p.reset}`];
   }
 
   const lines: string[] = [];
@@ -157,17 +161,17 @@ export function renderToolCall(
   if (detail && hasCustomIcon && tool.kind) {
     const combined = `${tool.kind} ${detail}`;
     const truncated = combined.length > maxDetailW ? combined.slice(0, maxDetailW - 1) + "…" : combined;
-    lines.push(`${p.warning}${icon}${p.reset} ${p.dim}${truncated}${p.reset}`);
+    lines.push(`${colour}${icon}${p.reset} ${p.dim}${truncated}${p.reset}`);
   } else if (detail && hasCustomIcon) {
     if (detail.length > maxDetailW) detail = detail.slice(0, maxDetailW - 1) + "…";
-    lines.push(`${p.warning}${icon}${p.reset} ${p.dim}${detail}${p.reset}`);
+    lines.push(`${colour}${icon}${p.reset} ${p.dim}${detail}${p.reset}`);
   } else if (detail) {
     const prefix = `${tool.title}: `;
     const combined = prefix + detail;
     const truncated = combined.length > maxDetailW ? combined.slice(0, maxDetailW - 1) + "…" : combined;
-    lines.push(`${p.warning}${icon}${p.reset} ${p.dim}${truncated}${p.reset}`);
+    lines.push(`${colour}${icon}${p.reset} ${p.dim}${truncated}${p.reset}`);
   } else {
-    lines.push(`${p.warning}${icon} ${tool.title}${p.reset}`);
+    lines.push(`${colour}${icon} ${tool.title}${p.reset}`);
   }
 
   // Show additional file locations on separate lines (if more than one)

@@ -1599,3 +1599,54 @@ test("input:turn-prompt keeps a long draft on the line, the caret in view", () =
   assert.ok(startPlain.endsWith("…"), "cut on the right");
   assert.equal(startPlain.slice(0, start.cursor), "● ❯ ", "the caret is before the draft");
 });
+
+test("a mode with a colour of its own asks in it; a mode without one keeps its key's colour", () => {
+  const orange = "\x1b[38;5;208m";
+  const queries: Array<{ id: string; promptIcon: string; color: string }> = [];
+  const h = makeHarness({ aliases: ["#"], mode: { color: orange } });
+  h.bus.on("input-mode:query", (e) => queries.push(e));
+  h.handler.handleInput("#");
+  assert.ok(h.screen.join("").includes(`${orange}\x1b[1m# `), "the alias's sign in the mode's colour");
+  h.handler.handleInput("hi");
+  h.handler.handleInput("\r");
+  assert.deepEqual(queries, [{ id: "agent", promptIcon: "#", color: orange }]);
+
+  // The turn ends and the mode opens again: still its colour.
+  h.screen.length = 0;
+  h.handler.handleProcessingDone();
+  assert.ok(h.screen.join("").includes(`${orange}\x1b[1m# `));
+
+  // The pinned line of the turn it asked wears it too.
+  const turn = { active: false };
+  const t = makeHarness({ agentActive: () => turn.active, mode: { color: orange } });
+  t.handler.handleInput(">");
+  t.handler.handleInput("hi");
+  t.handler.handleInput("\r");
+  turn.active = true;
+  t.handler.handleInput("draft");
+  const line = (t.call("input:turn-prompt", 80) as { line: string }).line;
+  assert.ok(line.includes(`${orange}\x1b[1m❯ `), "the turn's sign in the mode's colour");
+  assert.ok(line.includes(`${orange}draft\x1b[0m`), "and the steer draft after it, in the same colour");
+
+  // No colour set: the key's own, as before.
+  const plain = makeHarness({ aliases: ["#"] });
+  const plainQueries: typeof queries = [];
+  plain.bus.on("input-mode:query", (e) => plainQueries.push(e));
+  plain.handler.handleInput("#");
+  plain.handler.handleInput("hi");
+  plain.handler.handleInput("\r");
+  assert.deepEqual(plainQueries, [{ id: "agent", promptIcon: "#", color: "\x1b[35m" }]);
+});
+
+test("the menu under a mode's prompt highlights its selected row in the mode's colour", () => {
+  const orange = "\x1b[38;5;208m";
+  const h = makeHarness({ mode: { color: orange } });
+  withPickChoices(h);
+  h.handler.handleInput(">");
+  h.handler.handleInput("/pick");
+  // Enter with choices and no argument opens them as a menu (it runs nothing).
+  h.handler.handleInput("\r");
+  const drawn = h.screen.join("");
+  assert.ok(drawn.includes(`\x1b[7m ${orange}`), "the selected row in the mode's colour");
+  assert.ok(!drawn.includes(`\x1b[7m \x1b[36m`), "not the palette's accent");
+});

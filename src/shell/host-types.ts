@@ -49,6 +49,10 @@ export interface InputModeConfig {
   label: string;         // human-readable label shown in prompt
   promptIcon: string;      // the chevron/icon character, e.g. "❯", "⟩"
   indicator: string;       // status indicator shown before the icon, e.g. "❓", "●"
+  /** The mode's own colour as an SGR (its settings' `color`, parsed), which
+   *  its sign, question box, spinner, tool lines and menus wear; unset: the
+   *  colour of the key it was opened with (see mode-style.ts). */
+  color?: string;
   onSubmit(query: string, bus: EventBus): void;
   returnToSelf: boolean;   // re-enter this mode after agent processing?
   /** True when the mode closes after a query's answer instead of opening

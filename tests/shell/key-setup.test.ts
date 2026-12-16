@@ -11,6 +11,7 @@ const { createCore, createSettingsService } = await import("../../src/core/index
 const { default: activateSlashCommands } = await import("../../src/extensions/slash-commands/index.js");
 const { mountAgentModes } = await import("../../src/shell/agent-modes.js");
 const { registerKeySetup } = await import("../../src/shell/key-setup.js");
+const { COLOUR_NAMES } = await import("../../src/shell/mode-style.js");
 type AppConfig = import("../../src/core/types.js").AppConfig;
 type InputModeConfig = import("../../src/shell/host-types.js").InputModeConfig;
 
@@ -79,7 +80,7 @@ test("a key's menu lists its fields; a field's menu its values, with what each b
   const s = await setup();
   assert.deepEqual(s.menu("? ").map((i) => [i.name, !!i.edit]), [
     ["? backend", false], ["? model", false], ["? access", false], ["? history", false],
-    ["? prompt", false], ["? label", true], ["? remove", false],
+    ["? color", false], ["? prompt", false], ["? label", true], ["? remove", false],
   ]);
   assert.deepEqual(s.menu("> ").map((i) => i.name).includes("> remove"), false, "> stays");
   const access = s.menu("? access ");
@@ -184,7 +185,7 @@ test("wrong values are refused with what is allowed, and nothing is saved", asyn
   assert.deepEqual(s.errors, [
     "/backend ? access: one of rw, r, j, t",
     "No backend \"nope\" (available: ash, claude-code, pi)",
-    "/backend ?: set one of backend, model, access, web, history, prompt, prompt-mode, label, remove",
+    "/backend ?: set one of backend, model, access, web, history, color, prompt, prompt-mode, label, remove",
   ]);
   assert.equal("?" in s.keys(), false);
 });
@@ -320,4 +321,77 @@ test("a settings.json that cannot be written is reported, and the live mode keep
   s.core.bus.emit("agent-modes:save", { key: ">", access: "r" });
   assert.deepEqual(s.errors, [">: not saved: settings.json could not be written"]);
   assert.equal(">" in s.keys(), false);
+});
+
+test("color: the field's menu offers default, every name and hex", async () => {
+  const s = await setup();
+  const items = s.menu("? color ");
+  assert.deepEqual(items.map((i) => i.name), [
+    "? color default",
+    ...Object.keys(COLOUR_NAMES).map((name) => `? color ${name}`),
+    "? color hex",
+  ]);
+  const about = Object.fromEntries(items.map((i) => [i.name, i.description]));
+  assert.equal(about["? color default"], "the key's own — yellow (active)");
+  assert.equal(about["? color orange"], "\x1b[38;5;208m■\x1b[0m orange", "a swatch in the colour, then its name");
+  assert.equal(about["? color hex"], "type #rrggbb");
+  assert.equal(items.find((i) => i.name === "? color hex")!.edit, true);
+  assert.deepEqual(items.filter((i) => i.active).map((i) => i.name), ["? color default"], "unset: default is active");
+
+  // The key's own row names the colour of the key it was opened with.
+  assert.match(s.menu("# color ").find((i) => i.name === "# color default")!.description, /^the key's own — magenta/);
+  assert.match(s.menu("> color ").find((i) => i.name === "> color default")!.description,
+    /^the key's own — cyan \(the theme's accent\)/);
+});
+
+test("color: a name or a hex is saved as typed, default takes it back, junk is refused", async () => {
+  const s = await setup();
+  s.run("? color orange");
+  assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true, color: "orange" });
+  assert.equal(s.infos.at(-1), "? explain: color orange (saved)");
+  assert.equal(s.live.get("?")!.color, "\x1b[38;5;208m", "the mode registered again draws in it");
+  assert.deepEqual(s.menu("? color ").filter((i) => i.active).map((i) => i.name), ["? color orange"]);
+  assert.match(s.menu("? ").find((i) => i.name === "? color")!.description, /\x1b\[38;5;208m■\x1b\[0m orange/);
+
+  // A name in capitals is saved lower-case, so the menus and the settings agree.
+  s.run("? color RED");
+  assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true, color: "red" });
+
+  s.run("? color default");
+  assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true });
+  assert.equal(s.live.get("?")!.color, undefined);
+
+  s.run("? color #ff8800");
+  assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true, color: "#ff8800" });
+  assert.equal(s.live.get("?")!.color, "\x1b[38;2;255;136;0m");
+  s.run("? color #f80");
+  assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true, color: "#f80" });
+
+  // The menu's own row: `hex #rrggbb`.
+  s.run("? color hex #ff8800");
+  assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true, color: "#ff8800" });
+
+  const before = s.errors.length;
+  s.run("? color nope");
+  s.run("? color hex nope");
+  s.run("? color #ff88");
+  assert.deepEqual(s.errors.slice(before), [
+    "/backend ? color: a name (red, orange, …), #rrggbb, or default",
+    "/backend ? color: a name (red, orange, …), #rrggbb, or default",
+    "/backend ? color: a name (red, orange, …), #rrggbb, or default",
+  ]);
+  assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true, color: "#ff8800" }, "nothing changed");
+  assert.equal(s.reloads.length, 6, "only the good values registered the modes again");
+});
+
+test("a key with a colour says so in its line; the summary draws each sign in its key's colour", async () => {
+  const s = await setup({ "?": { color: "orange" }, "-": { color: "purple" }, "#": "-" });
+  s.run("-");
+  assert.match(s.infos.at(-1)!, /agent - · pi \(default\) · read-write · colour purple/);
+  s.run("");
+  const summary = s.infos.at(-1)!;
+  assert.ok(summary.includes("\x1b[38;5;141m-\x1b[0m"), "the key's own setting");
+  assert.ok(summary.includes("\x1b[38;5;208m?\x1b[0m"));
+  assert.ok(summary.includes("\x1b[36m>\x1b[0m"), "> keeps the theme's accent");
+  assert.ok(summary.includes("\x1b[38;5;141m#\x1b[0m"), "an alias wears the colour of the mode it opens");
 });

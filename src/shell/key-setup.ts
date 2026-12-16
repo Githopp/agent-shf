@@ -35,9 +35,10 @@ import {
   shownFolder,
   type MountedAgentModes,
 } from "./agent-modes.js";
+import { COLOUR_NAMES, defaultColourName, modeColour, parseColour } from "./mode-style.js";
 
 /** The fields of a key, in the order its menu lists them. */
-const FIELDS = ["backend", "model", "access", "web", "history", "prompt", "prompt-mode", "label", "remove"] as const;
+const FIELDS = ["backend", "model", "access", "web", "history", "color", "prompt", "prompt-mode", "label", "remove"] as const;
 type Field = (typeof FIELDS)[number];
 
 /** Where the prompt menu finds prompt files (~/.agent-sh/prompts). */
@@ -210,6 +211,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     const parts = [labelOf(key, cfg), backendText(cfg), ACCESS[accessOf(cfg)].split(":")[0]!];
     if (accessOf(cfg) === "j" && webOf(cfg).startsWith("off")) parts.push("web off");
     if (cfg.history === false) parts.push("history off");
+    if (cfg.color) parts.push(`colour ${cfg.color}`);
     const file = ownFile(cfg);
     if (ownText(cfg) || file) parts.push(file ? `prompt ${path.basename(file)}` : "own prompt");
     const aliases = aliasesOf(key);
@@ -254,6 +256,12 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     if (access === "j") rows.push({ value: "web", description: `${webOf(cfg)} — the jail's network` });
     rows.push(
       { value: "history", description: cfg.history === false ? "off — a folder agent, no terminal history" : "on — your recent commands reach the agent" },
+      {
+        value: "color",
+        description: cfg.color
+          ? `${parseColour(cfg.color) ?? ""}■${p.reset} ${cfg.color}`
+          : `default — ${defaultColourName(key)}`,
+      },
       { value: "prompt", description: promptText(cfg) },
     );
     if (ownText(cfg) || ownFile(cfg)) rows.push({ value: "prompt-mode", description: PROMPT_MODE[promptModeOf(cfg)] });
@@ -330,6 +338,18 @@ export function registerKeySetup(deps: KeySetupDeps): void {
           { value: "on", description: "your recent commands and their output reach the agent", active: cfg.history !== false },
           { value: "off", description: "a folder agent: a fresh coding agent here, no terminal history", active: cfg.history === false },
         ];
+      case "color": {
+        const now = cfg.color?.toLowerCase();
+        return [
+          { value: "default", description: `the key's own — ${defaultColourName(key)}`, active: !cfg.color },
+          ...(Object.keys(COLOUR_NAMES) as string[]).map((name) => ({
+            value: name,
+            description: `${COLOUR_NAMES[name]!}■${p.reset} ${name}`,
+            active: now === name,
+          })),
+          { value: "hex", description: "type #rrggbb", edit: true },
+        ];
+      }
       case "prompt": {
         const text = ownText(cfg);
         const file = ownFile(cfg);
@@ -442,6 +462,20 @@ export function registerKeySetup(deps: KeySetupDeps): void {
         if (value !== "on" && value !== "off") return error(`/backend ${key} history: on or off`);
         cfg.history = value === "off" ? false : undefined;
         break;
+      case "color": {
+        if (value === "default") {
+          cfg.color = undefined;
+          break;
+        }
+        // `hex #rrggbb` is how the menu's own row reads; the hex is what is saved.
+        const prefixed = value.startsWith("hex ");
+        const typed = prefixed ? value.slice(4).trim() : value;
+        if (!parseColour(typed) || (prefixed && !typed.startsWith("#"))) {
+          return error(`/backend ${key} color: a name (red, orange, …), #rrggbb, or default`);
+        }
+        cfg.color = typed.startsWith("#") ? typed : typed.toLowerCase();
+        break;
+      }
       case "prompt": {
         const space = value.indexOf(" ");
         const first = space === -1 ? value : value.slice(0, space);
@@ -489,6 +523,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
       access: () => ACCESS[accessOf(after)].split(":")[0]!,
       web: () => webOf(after),
       history: () => (after.history === false ? "off" : "on"),
+      color: () => after.color ?? `default (${defaultColourName(key)})`,
       prompt: () => promptText(after),
       "prompt-mode": () => promptModeOf(after),
       label: () => labelOf(key, after),
@@ -537,10 +572,17 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     }
   });
 
+  /** The colour a key's sign is drawn in: the colour setting of the mode it
+   *  opens (an alias wears its target's), else the key's own. */
+  const keyColour = (key: string): string => {
+    const cfg = editable(key);
+    return modeColour({ color: cfg.color ? parseColour(cfg.color) : undefined }, key);
+  };
+
   const summary = (): void => {
     const lines = orderedKeys()
       .filter((key) => stateOf(key).kind !== "free")
-      .map((key) => `  ${p.accent}${key}${p.reset}  ${keyLine(key)}`);
+      .map((key) => `  ${keyColour(key)}${key}${p.reset}  ${keyLine(key)}`);
     const free = orderedKeys().filter((key) => stateOf(key).kind === "free");
     info([
       `Your backend: ${home() ?? "none yet"} (backends: ${backendNames().join(", ") || "none"})`,

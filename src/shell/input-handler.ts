@@ -7,7 +7,7 @@ import type { InputModeConfig, ModePicker } from "./host-types.js";
 import { TuiInputView, promptPrefix } from "./tui-input-view.js";
 import { charWidth, stripAnsi } from "../utils/ansi.js";
 import { palette as p } from "../utils/palette.js";
-import { modePromptIcon, triggerColour } from "./mode-style.js";
+import { modeColour, modePromptIcon, triggerColour } from "./mode-style.js";
 
 const HISTORY_FILE = path.join(CONFIG_DIR, "input-history");
 
@@ -341,7 +341,7 @@ export class InputHandler {
       displayCursor: this.editor.displayCursor,
       indicator: mode?.indicator ?? "●",
       promptIcon: mode ? modePromptIcon(mode, this.modeKey) : "❯",
-      iconColor: triggerColour(mode ? this.modeKey : ">"),
+      iconColor: mode ? modeColour(mode, this.modeKey) : triggerColour(">"),
       agentInfo: this.promptAgentInfo(),
     });
   }
@@ -374,10 +374,16 @@ export class InputHandler {
     this.view.drawAutocomplete({
       items: choices.map((c) => ({ name: c.name, description: c.description ?? "", ...(c.match ? { match: c.match } : {}) })),
       selected: Math.max(0, choices.findIndex((c) => c.selected)),
+      ...this.modeColourNow(),
       footer: choices.length > 0
         ? "type to search · ↑↓ pick · ⏎ keep · Esc undo"
         : `no model matches "${this.pickerQuery}" · ⌫ to change the search · Esc undo`,
     });
+  }
+
+  /** The open mode's colour for the menu drawn under the prompt, if a mode is open. */
+  private modeColourNow(): { color?: string } {
+    return this.activeMode ? { color: modeColour(this.activeMode, this.modeKey) } : {};
   }
 
   /** Enter in the picker: the mode's card above the prompt, if it has one. */
@@ -621,7 +627,7 @@ export class InputHandler {
     const mode = turn ? this.modesById.get(turn.id) : undefined;
     if (!turn || !mode) return null;
     const own = mode.promptInfo?.();
-    const iconColor = triggerColour(turn.key);
+    const iconColor = modeColour(mode, turn.key);
     const prefix = promptPrefix({
       agentInfo: typeof own === "string" ? { info: own } : this.onShowAgentInfo(),
       indicator: mode.indicator ?? "●",
@@ -802,7 +808,7 @@ export class InputHandler {
       this.bus.emit("input-mode:query", {
         id: currentMode.id,
         promptIcon: modePromptIcon(currentMode, currentKey),
-        color: triggerColour(currentKey),
+        color: modeColour(currentMode, currentKey),
       });
       this.handlers.call(`input-mode:${currentMode.id}:submit`, query, this.bus);
     } else {
@@ -935,6 +941,7 @@ export class InputHandler {
       items: this.autocompleteItems,
       selected: this.autocompleteIndex,
       stripPrefix,
+      ...this.modeColourNow(),
       ...(this.rewindMenu ? { footer: "⏎ go back to this prompt and edit it · Esc leave" } : {}),
     });
   }

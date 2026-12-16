@@ -38,6 +38,9 @@ export interface AutocompleteVM {
   selected: number;
   /** Left off every shown name — "/model " while picking a model's argument. */
   stripPrefix?: string;
+  /** The open mode's colour for the selected row; the palette's accent when
+   *  no mode is open (a command completion at the shell prompt). */
+  color?: string;
   /** A dim line under the rows: what Enter and Esc do here. */
   footer?: string;
 }
@@ -225,6 +228,9 @@ export class TuiInputView {
       // push a row past the terminal width (a wrapped row breaks clearing).
       const nameCap = Math.max(12, Math.floor(termW * 0.6));
       const nameW = Math.min(nameCap, Math.max(12, ...shown.map((it) => visibleLen(it.name))));
+      // The row the selection sits on wears the open mode's colour, like the
+      // prompt and the box a question is sent in.
+      const accent = vm.color ?? p.accent;
       for (let r = 0; r < shown.length; r++) {
         const item = { ...shown[r]! };
         if (visibleLen(item.name) > nameW) item.name = truncateToWidth(item.name, nameW);
@@ -245,7 +251,7 @@ export class TuiInputView {
         };
         if (selected) {
           lines.push(
-            `  \x1b[7m ${p.accent}${name(p.accent)}${p.reset}\x1b[7m ${desc} ${p.reset}`
+            `  \x1b[7m ${accent}${name(accent)}${p.reset}\x1b[7m ${desc} ${p.reset}`
           );
         } else {
           lines.push(

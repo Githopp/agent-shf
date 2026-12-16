@@ -10,7 +10,7 @@ import { palette as p } from "../utils/palette.js";
 import { modelDisplayName } from "../utils/model-label.js";
 import { renderBoxFrame } from "../utils/box-frame.js";
 import type { InputModeConfig, ModePicker } from "./host-types.js";
-import { modePromptIcon, styledIcon } from "./mode-style.js";
+import { defaultColourName, modeColour, modePromptIcon, parseColour, styledIcon } from "./mode-style.js";
 
 /** One entry of a backend's model list. */
 export interface ModelRef {
@@ -164,6 +164,9 @@ export interface ResolvedAgentMode extends AgentModeConfig {
   history: boolean;
   /** The thinking level this key's queries use; unset: the backend's own. */
   thinking: string | undefined;
+  /** The colour this key asked for (settings `color`, as typed); unset: the
+   *  key's own colour (see mode-style.ts). */
+  color: string | undefined;
   /** The indicator came from settings, so toggling read-only keeps it. */
   indicatorSet: boolean;
 }
@@ -181,6 +184,7 @@ function defaultMode(trigger: string): ResolvedAgentMode {
     jailOptions: {},
     history: true,
     thinking: undefined,
+    color: undefined,
     indicatorSet: false,
   };
 }
@@ -196,6 +200,14 @@ function resolveOne(trigger: string, raw: AgentModeConfig | boolean, jail?: Jail
   const base = defaultMode(trigger);
   const restricted = cfg.readOnly === true || cfg.terminalOnly === true;
   const jailed = cfg.jail === true || (typeof cfg.jail === "object" && cfg.jail !== null);
+  // A colour no terminal knows would leave the key as it was, so say so.
+  const asked = typeof cfg.color === "string" ? cfg.color.trim() : "";
+  const colour = parseColour(asked);
+  if (asked && !colour) {
+    console.warn(
+      `[agent-sh] agentModes[${JSON.stringify(trigger)}]: ignoring color ${JSON.stringify(cfg.color)} ` +
+      `(a name such as orange, or #rrggbb)`);
+  }
   return {
     ...base,
     ...cfg,
@@ -210,6 +222,7 @@ function resolveOne(trigger: string, raw: AgentModeConfig | boolean, jail?: Jail
     jailOptions: mergeJailSettings(jail, typeof cfg.jail === "object" && cfg.jail !== null ? cfg.jail : undefined),
     history: cfg.history !== false,
     thinking: typeof cfg.thinking === "string" && cfg.thinking.trim() ? cfg.thinking.trim() : undefined,
+    color: colour ? asked : undefined,
     indicatorSet: typeof cfg.indicator === "string",
   };
 }
@@ -610,6 +623,9 @@ export function registerAgentModes(
     }
 
     const pinned = pinnedTarget(mode, presets);
+    /** The colour this key asked for, as the terminal draws it: unset when
+     *  it asked for none, and then everything wears the opened key's own. */
+    const ownColour = mode.color ? parseColour(mode.color) : undefined;
     /** This mode's switches, changed with ← in the prompt: while the picker
      *  is open they live here, and when it closes keeping them they are
      *  saved to settings.json (`agentModes`, see agent-modes:save). The
@@ -820,6 +836,10 @@ export function registerAgentModes(
         ["history", state.history
           ? "on — your recent commands and output reach the agent"
           : "off — folder agent, no terminal history"],
+        // The swatch is drawn in the colour the mode wears, so the row shows
+        // what the setting looks like; the rest is what it says.
+        ["colour", `${modeColour({ color: ownColour }, key)}■${p.reset} ${
+          mode.color ?? `${defaultColourName(key)} (the key's own)`}`],
       ];
       const content = rows.map(([key, value]) => `${p.dim}${key.padEnd(10)}${p.reset} ${value}`);
 
@@ -842,7 +862,7 @@ export function registerAgentModes(
 
       return renderBoxFrame(content, {
         width,
-        title: ` ${mode.label} ${styledIcon(modePromptIcon(mode, key), key)} `,
+        title: ` ${mode.label} ${styledIcon(modePromptIcon(mode, key), key, modeColour({ color: ownColour }, key))} `,
         titleRight: " ← ↑↓ to change ",
       });
     };
@@ -1054,6 +1074,7 @@ export function registerAgentModes(
       label: mode.label,
       promptIcon: mode.promptIcon,
       indicator: mode.indicator,
+      ...(ownColour ? { color: ownColour } : {}),
       returnToSelf: true,
       /** Terminal-only modes answer and hand you back to the shell (with a
        *  command staged, if any) instead of opening again. */
@@ -1131,7 +1152,9 @@ export function registerAgentModes(
       config.onArrow = (delta) => selector.cycle(delta);
       config.promptInfo = () => {
         const preset = selector.current();
-        return fallbackInfo() ?? (preset ? `${p.accent}${preset.label}${p.reset}${p.dim} ↕${p.reset}` : undefined);
+        return fallbackInfo() ?? (preset
+          ? `${modeColour({ color: ownColour }, mode.trigger)}${preset.label}${p.reset}${p.dim} ↕${p.reset}`
+          : undefined);
       };
     } else if (pinned?.label) {
       config.promptInfo = () => {

@@ -139,6 +139,13 @@ export interface AgentModeConfig {
    *  e.g. off, low, medium, high); unset: the backend's own level. Changed
    *  with ← in the prompt. */
   thinking?: string;
+  /** The colour of this key's prompt sign, its question box, spinner, tool
+   *  lines and menus: a name (red, green, yellow, blue, magenta, cyan,
+   *  white, gray, bright-red, bright-green, bright-yellow, bright-blue,
+   *  bright-magenta, bright-cyan, orange, pink, purple) or `#rrggbb` /
+   *  `#rgb`. Unset: the key's own colour (`#` magenta, `?` yellow, …,
+   *  `>` the theme's accent). */
+  color?: string;
   /** @deprecated No longer used and ignored: a terminal-only key answers and hands you back to the shell, the others stay open. */
   followUp?: "direct" | "interactive";
 }

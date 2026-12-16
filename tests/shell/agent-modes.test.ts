@@ -1370,3 +1370,47 @@ test("an alias key saves under the key it opens: # on >", () => {
   picker.commit!();
   assert.deepEqual(h.saves, [{ key: ">", access: "r" }], "the settings entry is the mode's own key");
 });
+
+test("a key's color setting colours its mode; a colour no terminal knows warns and is dropped", () => {
+  const modes = resolveAgentModes({ agentModes: { "?": { color: " orange " } } });
+  assert.equal(modes[1]!.color, "orange", "kept as typed, trimmed");
+  const h = withBackends({ active: "ash" });
+  const [, explain] = registerAgentModes(h.bus, modes, { presets: [], call: h.call });
+  assert.equal(explain!.color, "\x1b[38;5;208m", "the registered mode draws in it");
+  assert.equal(registerAgentModes(captureModes().bus, resolveAgentModes({}), { presets: [] })[1]!.color,
+    undefined, "no colour: the key's own");
+
+  const warnings: string[] = [];
+  const warn = console.warn;
+  console.warn = (msg: string) => { warnings.push(msg); };
+  try {
+    const bad = resolveAgentModes({ agentModes: { "?": { color: "oragne" }, ">": { color: "#ff88" } } });
+    assert.deepEqual(bad.map((mode) => mode.color), [undefined, undefined], "both are dropped");
+    assert.deepEqual(warnings, [
+      "[agent-sh] agentModes[\"?\"]: ignoring color \"oragne\" (a name such as orange, or #rrggbb)",
+      "[agent-sh] agentModes[\">\"]: ignoring color \"#ff88\" (a name such as orange, or #rrggbb)",
+    ], "the order the settings list them in");
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test("the card names the colour in a row after history, its swatch drawn in it; the title icon wears it too", () => {
+  const h = withBackends({ active: "ash" });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "?": { color: "orange" }, "#": ">" },
+  }), { presets: [], call: h.call });
+  const own = modes[1]!.picker!()!.card!(100).map(strip).join("\n");
+  assert.match(own, /history\s+on/);
+  assert.match(own, /colour\s+■ orange/);
+  assert.ok(modes[1]!.picker!()!.card!(100).some((line) => line.includes("\x1b[38;5;208m■\x1b[0m orange")),
+    "the swatch is drawn in the setting's colour");
+  assert.match(modes[1]!.picker!()!.card!(100)[0]!, /agent \? \x1b\[38;5;208m\x1b\[1m\?\x1b\[0m/,
+    "the title's icon in the mode's colour");
+
+  // A key with no colour of its own: the row says which one it falls back on.
+  const plain = modes[0]!.picker!()!.card!(100).map(strip).join("\n");
+  assert.match(plain, /colour\s+■ cyan \(the theme's accent\) \(the key's own\)/);
+  const aliased = modes[0]!.picker!("#")!.card!(100).map(strip).join("\n");
+  assert.match(aliased, /colour\s+■ magenta \(the key's own\)/, "an alias names its own colour");
+});

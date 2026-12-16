@@ -1086,7 +1086,7 @@ export default function activate(ctx: ExtensionContext): void {
       locations: extra?.locations,
       rawInput: extra?.rawInput,
       displayDetail: extra?.displayDetail,
-    }, cappedW(), shellCwd);
+    }, cappedW(), shellCwd, { color: turnMode?.color });
 
     for (let i = 0; i < lines.length - 1; i++) {
       s.renderer!.writeLine(lines[i]!);
@@ -1413,13 +1413,15 @@ export default function activate(ctx: ExtensionContext): void {
     drain();
 
     const icon = KIND_ICONS[kind] ?? "▶";
+    // The grouped lines belong to the turn, so they wear its colour too.
+    const colour = turnMode?.color ?? p.warning;
     const mark = (m: GroupMember): string => ctx.call("tui:render-tool-complete", m.ok ? 0 : 1, "", m.summary);
 
     if (members.length === 1) {
       const m = members[0]!;
-      s.renderer!.writeLine(`${p.warning}${icon}${p.reset} ${kind} ${p.dim}${m.detail}${p.reset} ${mark(m)}`);
+      s.renderer!.writeLine(`${colour}${icon}${p.reset} ${kind} ${p.dim}${m.detail}${p.reset} ${mark(m)}`);
     } else {
-      s.renderer!.writeLine(`${p.warning}${icon}${p.reset} ${kind}`);
+      s.renderer!.writeLine(`${colour}${icon}${p.reset} ${kind}`);
       const visible = showAll() ? members.length : Math.min(members.length, GROUP_MAX_VISIBLE);
       const allShown = members.length <= visible;
       for (let i = 0; i < visible; i++) {

@@ -1,11 +1,12 @@
 /**
  * `renderToolArgs`: the exact arguments of a tool call, drawn under its call
  * line in `full` output mode — pretty-printed, indented, wrapped, never cut.
+ * `renderToolCall`: the call's own line, in the colour of the mode that asked.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { renderToolArgs } = await import("../../src/utils/tool-display.js");
+const { renderToolArgs, renderToolCall } = await import("../../src/utils/tool-display.js");
 
 /** The lines with their SGR colours taken off. */
 function plain(lines: string[]): string[] {
@@ -77,4 +78,23 @@ test("an empty object and a missing input draw nothing", () => {
   assert.deepEqual(renderToolArgs({}, 80), []);
   assert.deepEqual(renderToolArgs(undefined, 80), []);
   assert.deepEqual(renderToolArgs(null, 80), []);
+});
+
+test("a tool call's line wears the mode's colour when one is given, else the warning yellow", () => {
+  const orange = "\x1b[38;5;208m";
+  // No detail: the icon and the title, one colour.
+  assert.deepEqual(renderToolCall({ title: "Read file", kind: "read" }, 80, "/work"),
+    ["\x1b[33m◆ Read file\x1b[0m"], "the palette's yellow, as before");
+  assert.deepEqual(renderToolCall({ title: "Read file", kind: "read" }, 80, "/work", { color: orange }),
+    [`${orange}◆ Read file\x1b[0m`]);
+  assert.deepEqual(renderToolCall({ title: "Read file", kind: "read" }, 80, "/work", { color: undefined }),
+    ["\x1b[33m◆ Read file\x1b[0m"], "unset: the default stays");
+
+  // With a detail: the icon in the colour, the detail dim.
+  assert.deepEqual(renderToolCall({ title: "Bash", kind: "execute", command: "ls" }, 80, "/work", { color: orange }),
+    [`${orange}▶\x1b[0m \x1b[2mBash: $ ls\x1b[0m`]);
+
+  // The narrow summary form carries it too.
+  assert.deepEqual(renderToolCall({ title: "Read file", kind: "read" }, 30, "/work", { color: orange }),
+    [`${orange}◆ Read file\x1b[0m`]);
 });
