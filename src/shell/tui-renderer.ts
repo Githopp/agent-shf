@@ -689,7 +689,9 @@ export default function activate(ctx: ExtensionContext): void {
   // The footer goes the moment the answer is finished, drawn or not: the
   // shell's own handler draws the mode's prompt next, and it would land under
   // it. Before the turn's mode is forgotten, so the order stays as it was.
-  bus.on("agent:processing-done", () => { closeDock(); });
+  // The focus state ends here whatever `tui:should-render-agent` says: a turn
+  // hidden from the output still ends, or the next query would be swallowed.
+  bus.on("agent:processing-done", () => { closeDock(); resetFocus(); });
   // Forgotten only now, after the rule under the answer was drawn in its colour.
   bus.on("agent:processing-done", () => { turnMode = undefined; announcedMode = undefined; });
 
@@ -1319,6 +1321,18 @@ export default function activate(ctx: ExtensionContext): void {
     });
   }
 
+  /** Forget the focus turn: it is over, drawn or not. The turn must always end
+   *  its focus state, or the next query would be taken for a steered message
+   *  and the whole turn swallowed. */
+  function resetFocus(): void {
+    s.focusTurn = false;
+    s.focusQueries = [];
+    s.focusAnswer = [];
+    s.focusStaged = [];
+    s.focusErrors = [];
+    s.focusCancelled = false;
+  }
+
   /** Draw a focus turn that has ended: the questions it asked, then the answer
    *  in one piece, as a quiet turn would have drawn it live. The footer goes
    *  first, so what is drawn lands at the end of the output. */
@@ -1329,12 +1343,7 @@ export default function activate(ctx: ExtensionContext): void {
     const errors = s.focusErrors;
     const cancelled = s.focusCancelled;
     closeDock();
-    s.focusTurn = false;
-    s.focusQueries = [];
-    s.focusAnswer = [];
-    s.focusStaged = [];
-    s.focusErrors = [];
-    s.focusCancelled = false;
+    resetFocus();
 
     s.isThinking = false;
     for (const query of queries) showUserQuery(query);

@@ -32,6 +32,8 @@ interface Harness {
   dock: InstanceType<typeof TurnDock>;
   /** What `input:turn-prompt` answers: the mode's prompt line and its caret. */
   prompt: { line: string; cursor: number };
+  /** Wrap a named handler, the way an overlay that owns the display does. */
+  advise: (name: string, wrapper: (next: (...args: any[]) => any, ...args: any[]) => any) => () => void;
   /** Let the terminal finish parsing everything written so far. */
   flush(): Promise<void>;
   /** The visible rows, top to bottom. */
@@ -118,6 +120,7 @@ function harness(): Harness {
     compositor,
     dock,
     prompt,
+    advise: ctx.advise,
     flush,
     screen,
     scrollback,
@@ -446,4 +449,45 @@ test("the focus frame stands still with the animation off, and the light moves o
   moving.bus.emit("agent:processing-done", {});
   await moving.flush();
   moving.kill();
+});
+
+test("a focus turn that ends while drawing is suppressed still ends: the next turn is drawn", async () => {
+  const h = harness();
+  h.bus.emit("output:mode", { mode: "focus" });
+  modeTurn(h, "first question");
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "first answer\n" }] });
+  h.bus.emit("agent:response-done", { response: "first answer" });
+  await h.flush();
+
+  // An overlay owns the display while the turn ends: nothing of it is drawn,
+  // and the turn's focus state has to end anyway.
+  const restore = h.advise("tui:should-render-agent", () => false);
+  h.bus.emit("agent:processing-done", {});
+  await h.flush();
+  restore();
+
+  assert.equal(h.dock.isOpen, false, "the footer went with the turn");
+  assert.equal(shows(h, "first answer"), false, `nothing of the turn was drawn:\n${everything(h).join("\n")}`);
+
+  // The turn after it is a normal one: its query must not be taken for a
+  // steered message of the turn before, or the whole turn is swallowed.
+  h.bus.emit("output:mode", { mode: "normal" });
+  modeTurn(h, "second question");
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "second answer\n" }] });
+  await h.flush();
+
+  const during = everything(h);
+  assert.ok(during.some((line) => line.includes("second question")), `the second turn is drawn as it runs:\n${during.join("\n")}`);
+  assert.ok(during.some((line) => line.includes("second answer")), `its answer too, live:\n${during.join("\n")}`);
+  assert.equal(footerRows(h)[1], "> typed", `the footer is the ordinary one:\n${h.screen().join("\n")}`);
+
+  h.bus.emit("agent:response-done", { response: "second answer" });
+  h.bus.emit("agent:processing-done", {});
+  await h.flush();
+
+  const after = everything(h);
+  assert.equal(after.filter((line) => line.includes("second question")).length, 1, `the second question, once:\n${after.join("\n")}`);
+  assert.equal(after.filter((line) => line.includes("second answer")).length, 1, `the second answer, once:\n${after.join("\n")}`);
+  assert.equal(h.dock.isOpen, false, "and the footer is gone at the end");
+  h.kill();
 });
