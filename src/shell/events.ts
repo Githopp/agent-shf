@@ -69,6 +69,11 @@ declare module "../core/event-bus.js" {
      *  prompt showed (an alias: the key it was opened with) and `color` its
      *  SGR colour, so what is drawn for the query can carry the same sign. */
     "input-mode:query": { id: string; promptIcon: string; color: string };
+    /** The agent mode the user sees now: its prompt is open, or a turn asked
+     *  from it runs. `sign` is the icon its prompt shows (an alias: the key it
+     *  was opened with), `label` its name when it has one of its own; null at
+     *  the shell prompt. Said only when it changes. */
+    "input-mode:shown": { mode: { sign: string; label?: string } | null };
     /** Open the mode and submit `query` in it, as if typed. Ignored unless
      *  the shell prompt is idle and empty and no agent turn is running. */
     "input-mode:run": { id: string; query: string };

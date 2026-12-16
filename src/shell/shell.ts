@@ -390,6 +390,13 @@ export class Shell implements InputContext {
       this.handlers.call("shell:on-processing-redraw");
     });
 
+    // The agent mode the user sees, for the window title. Written straight to
+    // the terminal as the busy sign is: the shell's output may be muted.
+    this.bus.on("input-mode:shown", ({ mode }) => {
+      const seq = this.title.setMode(mode);
+      if (seq) this.terminal.write(seq);
+    });
+
     this.bus.on("agent:processing-start", () => {
       this.handlers.call("shell:on-processing-start");
     });

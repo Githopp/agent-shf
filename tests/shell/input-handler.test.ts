@@ -1712,3 +1712,98 @@ test("/ and a key with an argument runs that key's command; a /x that is no key 
   assert.deepEqual(k.commands, [{ name: "/x", args: "" }], "no mode has /x: a command as before");
   assert.deepEqual(k.submitted, []);
 });
+
+// ── input-mode:shown: the mode the window title names ────────────
+
+/** Collect the modes input-mode:shown says are on screen. */
+function shownModes(h: Harness): Array<{ sign: string; label?: string } | null> {
+  const shown: Array<{ sign: string; label?: string } | null> = [];
+  h.bus.on("input-mode:shown", ({ mode }) => shown.push(mode));
+  return shown;
+}
+
+/** > (label "agent") plus the ? mode, labelled `label`. */
+function titledHarness(label = "explain"): Harness {
+  const h = makeHarness();
+  h.bus.emit("input-mode:register", {
+    id: "explain",
+    trigger: "?",
+    label,
+    promptIcon: "?",
+    indicator: "○",
+    onSubmit(query, b) { b.emit("agent:submit", { query: `explain:${query}` }); },
+    returnToSelf: false,
+  });
+  return h;
+}
+
+test("opening a mode says which one is shown; leaving it, that none is", () => {
+  const h = titledHarness();
+  const shown = shownModes(h);
+  h.handler.handleInput("?");
+  assert.deepEqual(shown, [{ sign: "?", label: "explain" }]);
+
+  h.handler.handleInput("\x7f");         // Backspace on its empty input leaves the mode
+  assert.deepEqual(shown, [{ sign: "?", label: "explain" }, null]);
+});
+
+test("the name a mode has without one of its own is not said; > keeps its own name", () => {
+  const h = titledHarness("agent ?");
+  const shown = shownModes(h);
+  h.handler.handleInput("?");
+  assert.deepEqual(shown, [{ sign: "?" }], "\"agent ?\" is the default name: the sign says it");
+
+  h.handler.handleInput("\x03");         // Ctrl-C leaves ? too
+  h.handler.handleInput(">");
+  assert.deepEqual(shown, [{ sign: "?" }, null, { sign: "❯", label: "agent" }]);
+});
+
+test("typing another mode's key on the empty input says the new mode", () => {
+  const h = titledHarness();
+  const shown = shownModes(h);
+  h.handler.handleInput(">");
+  h.handler.handleInput("?");            // the first key of an empty mode input switches
+  assert.deepEqual(shown, [{ sign: "❯", label: "agent" }, { sign: "?", label: "explain" }]);
+});
+
+test("a query keeps its mode shown while its turn runs; the mode back after it, unchanged", () => {
+  const h = makeHarness({ mode: { returnToSelf: true } });
+  const shown = shownModes(h);
+  h.handler.handleInput(">");
+  type(h, "hi");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["hi"]);
+  assert.deepEqual(shown, [{ sign: "❯", label: "agent" }], "no null between the submit and the turn's end");
+
+  assert.equal(h.handler.handleProcessingDone(), true);
+  assert.deepEqual(shown, [{ sign: "❯", label: "agent" }], "the prompt that comes back is the same one");
+});
+
+test("a mode that does not come back after its answer ends with none shown", () => {
+  const cases: Array<[string, Partial<InputModeConfig>]> = [
+    ["returnToSelf: false", { returnToSelf: false }],
+    ["leaveAfterAnswer", { returnToSelf: true, leaveAfterAnswer: () => true }],
+  ];
+  for (const [name, mode] of cases) {
+    const h = makeHarness({ mode });
+    const shown = shownModes(h);
+    h.handler.handleInput(">");
+    type(h, "hi");
+    h.handler.handleInput("\r");
+    assert.deepEqual(shown, [{ sign: "❯", label: "agent" }], `${name}: its turn still shows the mode`);
+    assert.equal(h.handler.handleProcessingDone(), false, name);
+    assert.deepEqual(shown, [{ sign: "❯", label: "agent" }, null], name);
+  }
+});
+
+test("the same mode shown twice is said once", () => {
+  const h = makeHarness({ mode: { returnToSelf: true } });
+  const shown = shownModes(h);
+  h.handler.handleInput(">");
+  type(h, "hi");
+  h.handler.handleInput("\r");
+  assert.equal(h.handler.handleProcessingDone(), true, "the mode comes back after the answer");
+  type(h, "/help\r");                   // a command returns to the mode it ran in
+  assert.deepEqual(h.commands, [{ name: "/help", args: "" }]);
+  assert.deepEqual(shown, [{ sign: "❯", label: "agent" }]);
+});

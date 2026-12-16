@@ -157,6 +157,17 @@ function fitDraft(text: string, caret: number, room: number): { text: string; ca
   };
 }
 
+/**
+ * How the window title names a mode: the sign its prompt shows, and its name —
+ * left out when that is only the name a mode has without one of its own
+ * (`agent ?`), since the key's sign already says it.
+ */
+function titleMode(mode: InputModeConfig, key: string): { sign: string; label?: string } {
+  const plain = mode.trigger === ">" ? null : `agent ${mode.trigger}`;
+  const sign = modePromptIcon(mode, key);
+  return mode.label === plain || mode.label === "" ? { sign } : { sign, label: mode.label };
+}
+
 /** Line editor + shell-passthrough buffer. Delegates rendering to TuiInputView. */
 export class InputHandler {
   private ctx: InputContext;
@@ -186,6 +197,9 @@ export class InputHandler {
   /** The mode the running turn was asked in, and the key it was opened with:
    *  a query queued during the turn is asked there when it ends. */
   private turnMode: { id: string; key: string } | null = null;
+  /** What input-mode:shown said last: the mode the user saw, sign and label
+   *  (null at the shell prompt), so the same state is not announced twice. */
+  private shownMode: { sign: string; label?: string } | null = null;
   /** What was typed while the turn ran: Enter hands it to the agent as a
    *  steer (see sendSteer); the turn's end drops it or reopens it in the
    *  mode's input. A line editor, so you can go back and fix it. */
@@ -311,6 +325,7 @@ export class InputHandler {
     this.undefineSubmit.get(id)?.();
     this.undefineSubmit.delete(id);
     if (this.activeMode === config) this.exitMode();
+    this.syncShownMode();
   }
 
   private loadHistory(): void {
@@ -702,6 +717,24 @@ export class InputHandler {
     }
   }
 
+  /**
+   * Tell the shell which agent mode the user sees now — the open one, else the
+   * one whose turn is running, else none — so the window title can name it.
+   * Only a change is said (its sign or label), and a listener's fault never
+   * comes back out of the path that changed the mode.
+   */
+  private syncShownMode(): void {
+    const mode = this.activeMode ?? (this.turnMode ? this.modesById.get(this.turnMode.id) : undefined);
+    const key = this.activeMode ? this.modeKey : this.turnMode?.key ?? "";
+    const next = mode ? titleMode(mode, key) : null;
+    const prev = this.shownMode;
+    if (next === null ? prev === null : prev !== null && next.sign === prev.sign && next.label === prev.label) return;
+    this.shownMode = next;
+    try {
+      this.bus.emit("input-mode:shown", { mode: next });
+    } catch { /* the bus reports its listeners' faults; nothing throws out of here */ }
+  }
+
   /** Make `mode` the active one, opened with `key` (its trigger by default,
    *  else an alias; without a key, the key it was last opened with). */
   private setActiveMode(mode: InputModeConfig, key?: string): void {
@@ -713,6 +746,7 @@ export class InputHandler {
     this.picking = null;
     this.settingsMenu = null;
     this.editor.clear();
+    this.syncShownMode();
   }
 
   /** Switch to the mode `key` opens, as typing that key into an empty prompt
@@ -762,6 +796,7 @@ export class InputHandler {
     this.view.clearPromptArea();
     this.view.resetCursor();
     this.printPrompt();
+    this.syncShownMode();
   }
 
   printPrompt(): void {
@@ -828,6 +863,7 @@ export class InputHandler {
     } else {
       this.exitMode();
     }
+    this.syncShownMode();
   }
 
   /** input-mode:run: open the mode and submit `query` in it, as if typed
@@ -861,6 +897,7 @@ export class InputHandler {
       this.enterMode(queuedMode, turn?.key);
       this.emitSteerDraft();
       this.submitQuery(next);
+      this.syncShownMode();
       return true;
     }
     const draft = this.steerEditor.text;
@@ -876,11 +913,13 @@ export class InputHandler {
           this.modeTextBefore = text;
           this.drawPrompt();
         }
+        this.syncShownMode();
         return true;
       }
     }
     // Nowhere to put it: the draft goes with the turn.
     this.clearSteerDraft();
+    this.syncShownMode();
     return false;
   }
 
