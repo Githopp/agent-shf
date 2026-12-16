@@ -1,5 +1,6 @@
 /**
- * `/output` and Ctrl-O: the output mode a turn is drawn in.
+ * `/output`, `/focus` and Ctrl-O: the output mode a turn is drawn in, and how
+ * focus animates the question's frame.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -16,9 +17,11 @@ const { default: activateOutputMode } = await import("../../src/extensions/outpu
 const { reloadSettings } = await import("../../src/core/settings.js");
 type AppConfig = import("../../src/shell/host-types.js").AppConfig;
 
-/** A core with /output loaded, starting from `mode` on disk. */
-function setup(mode: "quiet" | "normal" | "full" = "normal") {
-  writeFileSync(join(HOME, "settings.json"), JSON.stringify({ outputMode: mode }), "utf8");
+type Mode = "quiet" | "normal" | "full" | "focus";
+
+/** A core with /output and /focus loaded, starting from `mode` on disk. */
+function setup(mode: Mode = "normal", more: Record<string, unknown> = {}) {
+  writeFileSync(join(HOME, "settings.json"), JSON.stringify({ outputMode: mode, ...more }), "utf8");
   reloadSettings();
   const core = createCore({} as AppConfig);
   const ctx = core.extensionContext({ quit: () => {} });
@@ -27,15 +30,19 @@ function setup(mode: "quiet" | "normal" | "full" = "normal") {
   const infos: string[] = [];
   const errors: string[] = [];
   const modes: string[] = [];
+  const animations: string[] = [];
   core.bus.on("ui:info", (e) => { infos.push(e.message); });
   core.bus.on("ui:error", (e) => { errors.push(e.message); });
   core.bus.on("output:mode", (e) => { modes.push(e.mode); });
+  core.bus.on("output:focus-animation", (e) => { animations.push(e.animation); });
   const run = (args: string) => core.bus.emit("command:execute", { name: "/output", args });
+  const runFocus = (args: string) => core.bus.emit("command:execute", { name: "/focus", args });
   const key = (k: string) => core.bus.emit("input:keypress", { key: k });
-  return { bus: core.bus, infos, errors, modes, run, key };
+  return { bus: core.bus, infos, errors, modes, animations, run, runFocus, key };
 }
 
-const saved = () => JSON.parse(readFileSync(join(HOME, "settings.json"), "utf8")).outputMode;
+const onDisk = () => JSON.parse(readFileSync(join(HOME, "settings.json"), "utf8")) as Record<string, unknown>;
+const saved = () => onDisk().outputMode;
 
 test("/output quiet saves the mode and announces it", () => {
   const s = setup();
@@ -49,11 +56,11 @@ test("/output quiet saves the mode and announces it", () => {
 test("/output alone says the current mode and the options", () => {
   const s = setup("full");
   s.run("");
-  assert.deepEqual(s.infos, ["Output: full. Modes: quiet, normal, full"]);
+  assert.deepEqual(s.infos, ["Output: full. Modes: quiet, normal, full, focus"]);
   assert.deepEqual(s.modes, [], "saying it changes nothing");
 });
 
-test("Ctrl-O cycles normal → full → quiet → normal, saving each", () => {
+test("Ctrl-O cycles normal → full → quiet → focus → normal, saving each", () => {
   const s = setup("normal");
   s.key("\x0f");
   assert.deepEqual(s.modes, ["full"]);
@@ -61,22 +68,26 @@ test("Ctrl-O cycles normal → full → quiet → normal, saving each", () => {
   s.key("\x0f");
   assert.deepEqual(s.modes, ["full", "quiet"]);
   s.key("\x0f");
-  assert.deepEqual(s.modes, ["full", "quiet", "normal"]);
+  assert.deepEqual(s.modes, ["full", "quiet", "focus"]);
+  assert.equal(saved(), "focus");
+  s.key("\x0f");
+  assert.deepEqual(s.modes, ["full", "quiet", "focus", "normal"]);
   assert.equal(saved(), "normal");
   assert.deepEqual(s.infos, [
     "Output: full (saved as default)",
     "Output: quiet (saved as default)",
+    "Output: focus (saved as default)",
     "Output: normal (saved as default)",
   ]);
   // Another key leaves the mode alone.
   s.key("\x14");
-  assert.deepEqual(s.modes, ["full", "quiet", "normal"]);
+  assert.deepEqual(s.modes, ["full", "quiet", "focus", "normal"]);
 });
 
 test("an unknown mode is refused and nothing is saved", () => {
   const s = setup("normal");
   s.run("loud");
-  assert.deepEqual(s.errors, ["Unknown output mode: loud. Modes: quiet, normal, full"]);
+  assert.deepEqual(s.errors, ["Unknown output mode: loud. Modes: quiet, normal, full, focus"]);
   assert.equal(saved(), "normal");
   assert.deepEqual(s.modes, []);
 });
@@ -85,8 +96,96 @@ test("the modes complete once typed, the active one marked", () => {
   const s = setup("normal");
   const ask = (args: string) => s.bus.emitPipe("autocomplete:request", { buffer: `/output ${args}`, command: "/output", commandArgs: args, items: [] }).items as { name: string; active?: boolean }[];
   const all = ask("");
-  assert.deepEqual(all.map((i) => i.name), ["/output quiet", "/output normal", "/output full"]);
+  assert.deepEqual(all.map((i) => i.name), ["/output quiet", "/output normal", "/output full", "/output focus"]);
   assert.deepEqual(all.filter((i) => i.active).map((i) => i.name), ["/output normal"]);
   assert.deepEqual(ask("q").map((i) => i.name), ["/output quiet"]);
   assert.deepEqual(ask("x"), []);
+});
+
+test("/output focus saves the mode and announces it", () => {
+  const s = setup("normal");
+  s.run("focus");
+  assert.equal(saved(), "focus");
+  assert.deepEqual(s.modes, ["focus"], "the renderer hears about it");
+  assert.deepEqual(s.infos, ["Output: focus (saved as default)"]);
+  assert.deepEqual(s.errors, []);
+});
+
+test("/focus toggles focus and comes back to the mode it was on", () => {
+  const s = setup("normal");
+  s.runFocus("");
+  assert.equal(saved(), "focus");
+  assert.deepEqual(s.modes, ["focus"]);
+  s.runFocus("");
+  assert.equal(saved(), "normal");
+  assert.deepEqual(s.modes, ["focus", "normal"]);
+  assert.deepEqual(s.infos, ["Output: focus (saved as default)", "Output: normal (saved as default)"]);
+  assert.deepEqual(s.errors, []);
+
+  // From full, back to full.
+  const f = setup("full");
+  f.runFocus("");
+  assert.equal(saved(), "focus");
+  f.runFocus("");
+  assert.equal(saved(), "full");
+  assert.deepEqual(f.modes, ["focus", "full"]);
+});
+
+test("/focus from a settings file that says focus goes back to normal", () => {
+  const s = setup("focus");
+  s.runFocus("");
+  assert.equal(saved(), "normal");
+  assert.deepEqual(s.modes, ["normal"]);
+  assert.deepEqual(s.infos, ["Output: normal (saved as default)"]);
+});
+
+test("focus remembers the mode it came from, whichever command turned it on", () => {
+  const s = setup("normal");
+  s.run("full");
+  s.run("focus");
+  s.runFocus("");
+  assert.equal(saved(), "full");
+  assert.deepEqual(s.modes, ["full", "focus", "full"]);
+
+  // Ctrl-O into focus: back to the mode it left.
+  const k = setup("quiet");
+  k.key("\x0f");
+  assert.equal(saved(), "focus");
+  k.runFocus("");
+  assert.equal(saved(), "quiet");
+  assert.deepEqual(k.modes, ["focus", "quiet"]);
+});
+
+test("/focus pulse saves the animation and turns focus on, one info line", () => {
+  const s = setup("normal");
+  s.runFocus("pulse");
+  assert.equal(onDisk().focusAnimation, "pulse", "the animation is saved");
+  assert.equal(onDisk().outputMode, "focus", "and so is the mode");
+  assert.deepEqual(s.animations, ["pulse"]);
+  assert.deepEqual(s.modes, ["focus"]);
+  assert.deepEqual(s.infos, ["Focus: pulse (saved as default)"]);
+  assert.deepEqual(s.errors, []);
+});
+
+test("an unknown focus animation is refused and nothing is saved or emitted", () => {
+  const s = setup("normal");
+  s.runFocus("wobble");
+  assert.deepEqual(s.errors, ["Unknown focus animation: wobble. Animations: light, pulse, off"]);
+  assert.equal(saved(), "normal");
+  assert.equal(onDisk().focusAnimation, undefined);
+  assert.deepEqual(s.modes, []);
+  assert.deepEqual(s.animations, []);
+  assert.deepEqual(s.infos, []);
+});
+
+test("the focus animations complete, the active one marked", () => {
+  const s = setup("normal");
+  const ask = (args: string) => s.bus.emitPipe("autocomplete:request", { buffer: `/focus ${args}`, command: "/focus", commandArgs: args, items: [] }).items as { name: string; active?: boolean }[];
+  const all = ask("");
+  assert.deepEqual(all.map((i) => i.name), ["/focus light", "/focus pulse", "/focus off"]);
+  assert.deepEqual(all.filter((i) => i.active).map((i) => i.name), ["/focus light"], "light is the default");
+  assert.deepEqual(ask("p").map((i) => i.name), ["/focus pulse"]);
+  assert.deepEqual(ask("x"), []);
+  s.runFocus("pulse");
+  assert.deepEqual(ask("").filter((i) => i.active).map((i) => i.name), ["/focus pulse"], "follows the pick");
 });

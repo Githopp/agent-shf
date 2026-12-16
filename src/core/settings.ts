@@ -247,9 +247,18 @@ export interface Settings {
   /** How much of a turn is drawn: `"normal"` (default) everything — thinking,
    *  tool calls and their output, the usage line; `"quiet"` the query box, the
    *  answer and errors only (nothing about the tools, no usage line);
-   *  `"full"` like normal, with thinking text shown. `/output` sets it and
-   *  saves the choice here; Ctrl-O cycles it. */
-  outputMode?: "quiet" | "normal" | "full";
+   *  `"full"` like normal, with thinking text shown; `"focus"` hides the turn's
+   *  work while it runs (thinking, tools and their output, the text between
+   *  steps, the usage line): only your question's box, its frame animated, and
+   *  the prompt stay on screen; the final answer appears in one piece when the
+   *  turn ends. `/output` sets it and saves the choice here; Ctrl-O cycles it;
+   *  `/focus` toggles it. */
+  outputMode?: "quiet" | "normal" | "full" | "focus";
+  /** How the frame of the question's box moves in focus while the agent
+   *  works: `"light"` (default) a light runs around the frame, `"pulse"` the
+   *  whole frame slowly brightens and dims, `"off"` a still frame.
+   *  `/focus light|pulse|off` sets it. */
+  focusAnimation?: "light" | "pulse" | "off";
   /** Display names for models in the agent prompt, the model picker and the
    *  query box, keyed by `provider/id` or the bare id
    *  (`{ "strata/swift-1.5": "swift", "opus": "Opus" }`). */
@@ -352,7 +361,8 @@ const DEFAULTS: Required<Settings> = {
   autoCompactThreshold: 0.5,
   contentWidth: "full" as number | "full",
   theme: "default",
-  outputMode: "normal" as "quiet" | "normal" | "full",
+  outputMode: "normal" as "quiet" | "normal" | "full" | "focus",
+  focusAnimation: "light" as "light" | "pulse" | "off",
   modelLabels: {},
   maxCommandOutputLines: 3,
   readOutputMaxLines: 10,
