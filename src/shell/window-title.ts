@@ -10,14 +10,27 @@
  *
  * So this class writes the title instead. Every title sequence the shell
  * emits is remembered and, on its way to the terminal, replaced by one that
- * carries agent-sh's mark and the activity sign of the moment:
+ * carries agent-sh's mark, the activity sign of the moment and the agent mode
+ * that is open:
  *
  *   idle:          ash · <the shell's title>
  *   agent working: ✳ ash · <the shell's title>
  *
- * A shell that hasn't set a title yet gets `ash` / `✳ ash` alone. Everything
- * that isn't a title sequence passes through byte-for-byte: OSC 1 sets the
- * icon name, and the other OSCs carry agent-sh's own cwd/prompt markers.
+ * While an agent mode is open, the key that opened it and the mode's name go
+ * between the mark and the shell's title, so a window or tab says which agent
+ * shell runs in it:
+ *
+ *   idle:             ash ? history · <the shell's title>
+ *   agent working:    ✳ ash ? history · <the shell's title>
+ *   mode without one: ash ? · <the shell's title>
+ *
+ * The sign and the name lose their control characters on the way in, so
+ * neither can end the OSC sequence early.
+ *
+ * A shell that hasn't set a title yet gets the same without the ` · ` part:
+ * `ash`, `✳ ash`, `ash ? history`, `✳ ash ? history`. Everything that isn't a
+ * title sequence passes through byte-for-byte: OSC 1 sets the icon name, and
+ * the other OSCs carry agent-sh's own cwd/prompt markers.
  *
  * Pure — no I/O. Shell feeds it PTY output and writes what it gets back, so
  * the whole thing is testable as strings.
@@ -30,12 +43,20 @@ const BEL = "\x07";
 const ESC = "\x1b";
 /** String terminator: the other way to end an OSC. */
 const ST = "\x1b\\";
-/** OSC 2 — set the window title. What setBusy() writes. */
+/** OSC 2 — set the window title. What setBusy() and setMode() write. */
 const SET_TITLE = "\x1b]2;";
 
 /** The mark agent-sh carries in the title, idle and while a turn runs. */
 const IDLE_MARK = "ash";
 const BUSY_MARK = "✳ ash";
+
+/** An open agent mode as the title shows it: the key that opened it, its name. */
+type TitleMode = { sign: string; label?: string };
+
+/** Drop the control characters that would end or garble a title sequence. */
+function clean(text: string): string {
+  return text.replace(/[\x00-\x1f\x7f]/g, "");
+}
 
 /**
  * How long an unterminated title sequence may wait for its rest before it is
@@ -90,6 +111,8 @@ export class WindowTitle {
   /** The shell's own title, as last set by the shell; null before it sets one. */
   private shellTitle: string | null = null;
   private busy = false;
+  /** The agent mode that is open, or null for none. */
+  private mode: TitleMode | null = null;
   /** A title sequence whose rest is still in the PTY, kept for the next chunk. */
   private tail = "";
 
@@ -152,9 +175,41 @@ export class WindowTitle {
     return `${SET_TITLE}${this.current()}${BEL}`;
   }
 
-  /** The decorated title: agent-sh's mark, the activity sign, the shell's title. */
+  /**
+   * Remember the agent mode that is open (or that none is) and return the OSC 2
+   * that puts the current decorated title on the terminal, the way setBusy()
+   * does. Setting the mode already shown returns nothing to write: the title on
+   * screen already says it.
+   */
+  setMode(mode: { sign: string; label?: string } | null): string {
+    if (!this.enabled) return "";
+
+    const label = mode === null ? "" : clean(mode.label ?? "");
+    const next = mode === null ? null : { sign: clean(mode.sign), label: label === "" ? undefined : label };
+    const same =
+      next === null
+        ? this.mode === null
+        : this.mode !== null && this.mode.sign === next.sign && this.mode.label === next.label;
+    if (same) return "";
+
+    this.mode = next;
+    return `${SET_TITLE}${this.current()}${BEL}`;
+  }
+
+  /**
+   * The decorated title: agent-sh's mark, the activity sign, the open mode's
+   * sign and name, then the shell's title.
+   */
   current(): string {
     const mark = this.busy ? BUSY_MARK : IDLE_MARK;
-    return this.shellTitle === null ? mark : `${mark} · ${this.shellTitle}`;
+    const base = `${mark}${this.modePart()}`;
+    return this.shellTitle === null ? base : `${base} · ${this.shellTitle}`;
+  }
+
+  /** The mode's part of the title: ` <sign>`, plus ` <label>` when it has one. */
+  private modePart(): string {
+    if (this.mode === null) return "";
+    const parts = [this.mode.sign, this.mode.label ?? ""].filter((part) => part !== "");
+    return parts.length === 0 ? "" : ` ${parts.join(" ")}`;
   }
 }

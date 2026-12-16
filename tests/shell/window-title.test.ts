@@ -171,3 +171,79 @@ test("enabled: false leaves setBusy with nothing to write", () => {
   assert.equal(t.setBusy(false), "");
   assert.equal(t.current(), "ash");
 });
+
+test("an open mode puts its sign and label in the title", () => {
+  const t = new WindowTitle();
+  t.rewrite(osc(0, "fish ~/projects"));
+  assert.equal(t.setMode({ sign: "?", label: "history" }), osc(2, "ash ? history · fish ~/projects"));
+  assert.equal(t.current(), "ash ? history · fish ~/projects");
+});
+
+test("busy and idle titles carry the mode once it is open", () => {
+  const t = new WindowTitle();
+  t.rewrite(osc(0, "fish ~/projects"));
+  t.setMode({ sign: "?", label: "history" });
+  assert.equal(t.setBusy(true), osc(2, "✳ ash ? history · fish ~/projects"));
+  assert.equal(t.current(), "✳ ash ? history · fish ~/projects");
+  assert.equal(t.setBusy(false), osc(2, "ash ? history · fish ~/projects"));
+});
+
+test("a mode without a label shows its sign alone", () => {
+  const t = new WindowTitle();
+  t.rewrite(osc(0, "fish ~/projects"));
+  assert.equal(t.setMode({ sign: "?" }), osc(2, "ash ? · fish ~/projects"));
+  assert.equal(t.current(), "ash ? · fish ~/projects");
+});
+
+test("a mode before the shell set a title has no ` · ` part", () => {
+  const t = new WindowTitle();
+  assert.equal(t.setMode({ sign: "?", label: "history" }), osc(2, "ash ? history"));
+  assert.equal(t.current(), "ash ? history");
+  assert.equal(t.setBusy(true), osc(2, "✳ ash ? history"));
+  assert.equal(t.setBusy(false), osc(2, "ash ? history"));
+});
+
+test("setMode(null) takes the mode out of the title again", () => {
+  const t = new WindowTitle();
+  t.rewrite(osc(0, "vim README.md"));
+  t.setMode({ sign: "?", label: "history" });
+  assert.equal(t.setMode(null), osc(2, "ash · vim README.md"));
+  assert.equal(t.current(), "ash · vim README.md");
+});
+
+test("setting the mode already shown has nothing to write", () => {
+  const t = new WindowTitle();
+  assert.equal(t.setMode({ sign: "?", label: "history" }), osc(2, "ash ? history"));
+  assert.equal(t.setMode({ sign: "?", label: "history" }), "");
+  assert.equal(t.setMode({ sign: "?", label: "explain" }), osc(2, "ash ? explain"));
+  assert.equal(t.setMode(null), osc(2, "ash"));
+  assert.equal(t.setMode(null), "");
+});
+
+test("a shell title sequence after setMode carries the mode, and drops it after null", () => {
+  const t = new WindowTitle();
+  t.setMode({ sign: "?", label: "history" });
+  assert.equal(t.rewrite(osc(0, "fish ~/proj")), osc(0, "ash ? history · fish ~/proj"));
+  assert.equal(t.rewrite(osc(2, "make", ST)), `\x1b]2;ash ? history · make${ST}`);
+  t.setMode(null);
+  assert.equal(t.rewrite(osc(0, "fish ~/proj")), osc(0, "ash · fish ~/proj"));
+});
+
+test("control characters in the sign and label are stripped", () => {
+  const t = new WindowTitle();
+  t.rewrite(osc(0, "fish"));
+  const sign = "?\x07\x1b";
+  const label = "hist\x07ory\x1b]2;evil\x7f";
+  assert.equal(t.setMode({ sign, label }), osc(2, "ash ? history]2;evil · fish"));
+  assert.equal(t.current(), "ash ? history]2;evil · fish");
+  // Cleaned on the way in, so the same mode with the junk removed is the one shown.
+  assert.equal(t.setMode({ sign: "?", label: "history]2;evil" }), "");
+});
+
+test("enabled: false leaves setMode with nothing to write", () => {
+  const t = new WindowTitle({ enabled: false });
+  t.rewrite(osc(2, "~/proj"));
+  assert.equal(t.setMode({ sign: "?", label: "history" }), "");
+  assert.equal(t.setMode(null), "");
+  assert.equal(t.current(), "ash");
+});
