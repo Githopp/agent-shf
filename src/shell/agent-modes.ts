@@ -9,6 +9,7 @@ import {
 import { palette as p } from "../utils/palette.js";
 import { modelDisplayName } from "../utils/model-label.js";
 import { renderBoxFrame } from "../utils/box-frame.js";
+import { wrapLine } from "../utils/markdown.js";
 import type { InputModeConfig, ModePicker } from "./host-types.js";
 import { defaultColourName, modeColour, modePromptIcon, parseColour, styledIcon } from "./mode-style.js";
 
@@ -23,6 +24,15 @@ type Segment = "h" | "rw" | "w" | "model" | "think";
 
 /** Lines of a mode's own instructions the card shows before "… more lines". */
 const CARD_INSTRUCTION_LINES = 5;
+
+/** The columns a card row's label takes: the name, then a space. A value
+ *  starts there, and a wrapped one goes on under itself. */
+const CARD_LABEL_WIDTH = 11;
+
+/** What renderBoxFrame takes off a card's width for the two borders and the
+ *  spaces around the text, and the columns a row's value therefore has
+ *  left: `width - CARD_FRAME_WIDTH - CARD_LABEL_WIDTH`. */
+const CARD_FRAME_WIDTH = 4;
 
 /**
  * What a mode with terminal history on (and no system prompt of its own)
@@ -813,6 +823,8 @@ export function registerAgentModes(
      *  sign. `full` lists every line of its instructions, for `/<key> print`. */
     const modeCard = (columns: number, key: string = mode.trigger, opts: { full?: boolean } = {}): string[] => {
       const width = Math.max(40, Math.min(columns, 80));
+      /** The room a row's value has inside the box (see renderBoxFrame). */
+      const room = width - CARD_FRAME_WIDTH - CARD_LABEL_WIDTH;
       const r = route();
       const chosen = r.target;
       const backend = r.backend;
@@ -852,7 +864,15 @@ export function registerAgentModes(
           ? [[`keys`, `${mode.trigger}, also ${mode.aliases.join(" ")}`] as [string, string]]
           : []),
       ];
-      const content = rows.map(([key, value]) => `${p.dim}${key.padEnd(10)}${p.reset} ${value}`);
+      /** A row of the card: its label, then its value. `full` keeps the whole
+       *  value: one wider than the room wraps at word ends, the rest of it on
+       *  the rows below, lined up under the value. */
+      const row = (label: string, value: string): string[] => {
+        const head = `${p.dim}${label.padEnd(CARD_LABEL_WIDTH - 1)}${p.reset} `;
+        const [first = "", ...rest] = opts.full ? wrapLine(value, room) : [value];
+        return [`${head}${first}`, ...rest.map((piece) => `${" ".repeat(CARD_LABEL_WIDTH)}${piece}`)];
+      };
+      const content = rows.flatMap(([label, value]) => row(label, value));
 
       let instructions: string[];
       try {
@@ -868,8 +888,16 @@ export function registerAgentModes(
       }
       const shown = opts.full ? [...instructions] : instructions.slice(0, CARD_INSTRUCTION_LINES);
       if (instructions.length > shown.length) shown.push(`… ${instructions.length - shown.length} more lines`);
-      content.push(`${p.dim}${"prompt".padEnd(10)}${p.reset} ${shown[0]}`);
-      for (const line of shown.slice(1)) content.push(`${" ".repeat(11)}${p.dim}${line}${p.reset}`);
+      if (opts.full) {
+        // Nothing is cut away here: every line wraps to the room, one row per piece.
+        shown.flatMap((line) => wrapLine(`${p.dim}${line}${p.reset}`, room))
+          .forEach((piece, i) => content.push(i === 0
+            ? `${p.dim}${"prompt".padEnd(CARD_LABEL_WIDTH - 1)}${p.reset} ${piece}`
+            : `${" ".repeat(CARD_LABEL_WIDTH)}${piece}`));
+      } else {
+        content.push(`${p.dim}${"prompt".padEnd(CARD_LABEL_WIDTH - 1)}${p.reset} ${shown[0]}`);
+        for (const line of shown.slice(1)) content.push(`${" ".repeat(CARD_LABEL_WIDTH)}${p.dim}${line}${p.reset}`);
+      }
 
       return renderBoxFrame(content, {
         width,

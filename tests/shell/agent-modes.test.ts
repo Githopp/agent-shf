@@ -5,6 +5,7 @@ import type { BusEvents } from "../../src/core/event-bus.js";
 import { mountAgentModes, registerAgentModes, resolveAgentModes, SAFE_TRIGGERS, TERMINAL_EXPLAINER_PROMPT, TERMINAL_HELPER_PROMPT } from "../../src/shell/agent-modes.js";
 import { modePromptIcon, styledIcon, triggerColour } from "../../src/shell/mode-style.js";
 import { palette as p } from "../../src/utils/palette.js";
+import { visibleLen } from "../../src/utils/ansi.js";
 import type { InputModeConfig, ModePicker } from "../../src/shell/host-types.js";
 
 const strip = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, "");
@@ -1442,4 +1443,33 @@ test("card(key): the mode a key opens, in full whole prompt with { full }; [] fo
   assert.match(alias, /keys\s+>, also #/);
 
   assert.deepEqual(modes.card("x", 80), [], "no mode has that key");
+});
+
+// ── the full card wraps instead of cutting ─────────────────────────
+
+test("card(key, cols, { full: true }) wraps the whole prompt into the box: every word, nothing cut, no line past 80", () => {
+  const h = withBackends({ active: "ash" });
+  // One line of about 200 characters, its words all distinct, then nine more.
+  const long = Array.from({ length: 30 }, (_, i) => `word${String(i + 1).padStart(2, "0")}`).join(" ");
+  assert.ok(long.length > 190 && long.length < 230, `about 200 characters: ${long.length}`);
+  const lines = [long, ...Array.from({ length: 9 }, (_, i) => `Line ${i + 2} of the prompt.`)];
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "-": { systemPrompt: lines.join("\n") } },
+  }), { presets: [], call: h.call });
+
+  const full = modes.card("-", 80, { full: true });
+  const text = full.map(strip).join("\n");
+  for (const line of lines) {
+    for (const word of line.split(" ")) assert.ok(text.includes(word), `every word of the prompt: ${word}`);
+  }
+  for (const line of lines.slice(1)) assert.ok(text.includes(line), `a line with room to spare stays whole: ${line}`);
+  assert.ok(!text.includes(long), "the long line is spread over several rows");
+  assert.doesNotMatch(text, /…/, "nothing is cut away and no line is left out");
+  for (const line of full) assert.ok(visibleLen(line) <= 80, `no line wider than the box: ${strip(line)}`);
+
+  // Enter's card is the one that still cuts: five lines of the prompt, then a count.
+  const cut = strip(modes.card("-", 80).join("\n"));
+  assert.match(cut, /… \d+ more lines/);
+  assert.match(cut, /word01 .*…/, "the long line is cut");
+  assert.ok(!cut.includes("word30"), "and what it leaves out is the end of it");
 });
