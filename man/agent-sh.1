@@ -112,7 +112,9 @@ line under it; the turn is drawn in one piece when it ends). Saved as the
 Show or hide the thinking text.
 .TP
 .BI / command
-Run a slash command, e.g. \fB/help\fR, \fB/model\fR, \fB/backend\fR (set up the
+Run a slash command, e.g. \fB/help\fR, \fB/model\fR, \fB/models\fR (the models a
+provider with \fBfetchModels\fR gets from its API: picking one enables or
+disables it in the provider's \fBmodels\fR setting), \fB/backend\fR (set up the
 keys, see \fBMODES AND PRESETS\fR), \fB/output\fR (how much of a turn is drawn:
 \fBquiet\fR, \fBnormal\fR, \fBfull\fR or \fBfocus\fR; alone it says which, with a
 mode it sets and saves it), \fB/focus\fR (alone it turns \fBfocus\fR on and off;
@@ -335,6 +337,9 @@ Extensions loaded at startup, e.g. \fIclaude-code-bridge\fR, \fIpi-bridge\fR.
 .TP
 .I ~/.agent-sh/keys.json
 API keys stored by \fBagent-sh auth login\fR.
+.TP
+.I ~/.agent-sh/cache/models/
+The last model list of each provider with \fBfetchModels\fR, as its API gave it.
 .TP
 .I ~/.agent-sh/AGENTS.md
 Your instructions for the agent.

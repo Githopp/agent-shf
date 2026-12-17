@@ -387,7 +387,7 @@ interface Model {
 
 The credentials and provider-shape transforms needed to actually call a model — `apiKey`/`baseURL` plus the reasoning/cache encoders — live in a separate `ModelEndpoint`, resolved internally by `(provider, id)`. It never travels on a frontend-facing event, so `Model` stays secret-free and serializable.
 
-`agent:get-models` returns the catalog; `agent:models-changed` fires when it changes. When all models share the same provider, switching just changes the model. When they span providers (e.g. OpenAI + Anthropic via OpenRouter), switching also reconfigures the LLM client with the new endpoint's credentials and base URL.
+`agent:get-models` returns the catalog; `agent:models-changed` fires when it changes. A settings provider with `fetchModels: true` adds only the models its `models` setting enables; `agent:model-catalog` returns everything such providers' APIs list (`src/agent/providers/model-catalog.ts`), each model marked `enabled`, which is what `/models` shows and switches. When all models share the same provider, switching just changes the model. When they span providers (e.g. OpenAI + Anthropic via OpenRouter), switching also reconfigures the LLM client with the new endpoint's credentials and base URL.
 
 ### Switching
 

@@ -10,6 +10,20 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- A provider in `settings.json` can fetch its model list from its API:
+  `"fetchModels": true` asks `GET <baseURL>/models` at every start, in the
+  background, and keeps the answer in `~/.agent-sh/cache/models/<provider>.json`
+  for the next start and for when the API cannot be reached. Each model
+  brings its context window, whether it takes images and its thinking levels
+  (Mistral's `reasoning_efforts`, `none` read as `off`), so `models` needs
+  only the ids. Only chat models that can call tools and have no
+  deprecation date are listed, one entry per model however many ids the API
+  serves it under. A fetched model starts disabled: the model picker,
+  `/model` and the keys offer only what the provider's `models` names (or its
+  `defaultModel`). `/models` lists each such provider's models as enabled or
+  disabled, with context, images and thinking levels, and picking one (or
+  `/models <provider> <model>`) switches it on or off in `models`; disabling a
+  model a key is pinned to says which keys can no longer switch to it.
 - Each key can have its own colour: mode option `color` in `agentModes`, a
   name (`red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray`
   or `grey`, `bright-red`, `bright-green`, `bright-yellow`, `bright-blue`,

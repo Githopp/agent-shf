@@ -302,6 +302,45 @@ A plain-string entry inherits the provider-level values and the defaults above. 
 
 If neither level declares a `contextWindow`, agent-sh falls back to a conservative 60k-token budget. Override that fallback globally with the `AGENT_SH_DEFAULT_CONTEXT_WINDOW` environment variable (a positive integer; ignored otherwise).
 
+### Fetching the model list from the API
+
+With `"fetchModels": true` a provider asks its API which models it has
+(`GET <baseURL>/models`) at every start, in the background, and what each one
+can do: its context window, whether it takes images, and its thinking levels
+(Mistral's `reasoning_efforts`, where `none` is `off`). The list is kept in
+`~/.agent-sh/cache/models/<provider>.json`, so the next start has it at once
+and a start without the API still has the last one.
+
+A fetched model starts **disabled**: the model picker (← then ↑/↓), `/model`
+and the keys offer only the models the provider's `models` list names (or its
+`defaultModel` when there is no list). Naming a model enables it; a plain id
+is enough, since the API says the rest. An object entry still wins over what
+the API says, field by field.
+
+```json
+"mistral": {
+  "baseURL": "https://api.mistral.ai/v1",
+  "apiKey": "!jq -r .mistral.key ~/.pi/agent/auth.json",
+  "fetchModels": true,
+  "defaultModel": "deepseek-v4-1-flash-1017",
+  "models": ["deepseek-v4-1-flash-1017", "mistral-5-nano", "mistral-5-flash"]
+}
+```
+
+Only chat models that can call tools are listed, without the ones that have
+a deprecation date. A model the API serves under several ids (Mistral lists
+`mistral-large-latest` and `mistral-large-4-0` as entries of their own) is one
+entry under its main id; `models` may name it by any of them. A server that
+says nothing about its models (llama.cpp, vLLM) has all of them listed.
+
+**`/models`** shows the lists: alone it opens a menu of the providers that
+fetch, then of a provider's models, each `enabled` or `disabled` with its
+context, `image` and thinking levels; picking one switches it on or off. It
+writes the provider's `models` in `settings.json`, so the change stays.
+`/models <provider> <model>` does the same without the menu. A key pinned to
+a model you disable is told so: it cannot switch to the model until you
+enable it again.
+
 ### Switching models at runtime
 
 - **`/model`** — open a menu of the available models (↑↓ move, typing filters, enter switches, esc cancels)
@@ -1203,6 +1242,7 @@ This means you can run a failing command, then type `> fix this` and the agent k
 |---|---|
 | `/help` | Show available commands |
 | `/model [name]` | Pick a model from a menu; with a name, switch to it directly |
+| `/models [provider [model]]` | The models a `fetchModels` provider's API lists, each enabled or disabled; picking one (or naming it) switches it on or off in the provider's `models` setting. See [Fetching the model list from the API](#fetching-the-model-list-from-the-api) |
 | `/backend [name]` | In the shell: set up the keys (backend, model, access, history, prompt, label; new keys, remove) from menus, saved and live; see [`/backend`](#backend-set-up-the-keys). With a backend name, or `default <name>`, switch your backend. Other frontends: pick a backend from a menu |
 | `/theme [name]` | Switch the colour theme and save it: alone, to the next one (with `default` and `vibe`, a toggle); with a name, to that one |
 | `/thinking [level]` | Pick a reasoning effort from a menu, or set one directly (off, low, medium, high) |
