@@ -6,12 +6,14 @@
  * - Responds to "autocomplete:request" pipe for /-prefixed completions
  * - Handles "command:execute" events and dispatches to matching handler
  * - Uses "ui:info"/"ui:error" for user feedback (no direct TUI dependency)
+ * - Owns /settings: a menu over the sections extensions add with
+ *   "settings:register-section" (keys, backend, theme, output …)
  *
  * Argument completion is composable: any extension can onPipe("autocomplete:request")
  * and check payload.command / payload.commandArgs to add completions for any command.
  */
 import "./events.js";
-import type { CommandOption } from "./events.js";
+import type { CommandOption, SettingsSection } from "./events.js";
 import { palette as p } from "../../utils/palette.js";
 import type { ExtensionContext } from "../../shell/host-types.js";
 import { discoverSkills, loadSkillContent, type Skill } from "../../agent/skills.js";
@@ -150,6 +152,97 @@ export default function activate(ctx: ExtensionContext): void {
       } else {
         bus.emit("config:switch-backend", { name });
       }
+    },
+  });
+
+  // ── /settings: one menu over every section ────────────────────
+
+  const sections = new Map<string, SettingsSection>();
+
+  /** The sections in their order (lowest first; ties as registered). */
+  const sectionList = (): SettingsSection[] =>
+    [...sections.values()].sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+
+  bus.on("settings:register-section", (section) => {
+    sections.set(section.name, section);
+  });
+  bus.on("settings:unregister-section", ({ name }) => {
+    sections.delete(name);
+  });
+
+  /** A section's own line, or why it has none (a description that throws
+   *  must not take the whole menu with it). */
+  const describeSection = (section: SettingsSection): string => {
+    try {
+      return section.description();
+    } catch (err) {
+      return `(${err instanceof Error ? err.message : String(err)})`;
+    }
+  };
+
+  register({
+    name: "/settings",
+    description: "Set agent-sh up from menus: the keys, your backend, the theme, the output … saved to settings.json",
+    menu: (words) => {
+      if (words.length === 0) {
+        return sectionList().map((section) => ({ value: section.name, description: describeSection(section) }));
+      }
+      const [name, ...rest] = words;
+      return sections.get(name!)?.menu(rest) ?? [];
+    },
+    handler: (args) => {
+      const words = argWords(args);
+      if (words.length === 0) {
+        const list = sectionList();
+        const pad = Math.max(0, ...list.map((section) => section.name.length)) + 1;
+        bus.emit("ui:info", {
+          message: ["Settings:", ...list.map((section) =>
+            `  ${p.accent}${section.name.padEnd(pad)}${p.reset} ${describeSection(section)}`)].join("\n"),
+        });
+        return;
+      }
+      const section = sections.get(words[0]!);
+      if (!section) {
+        bus.emit("ui:error", {
+          message: `/settings: no section "${words[0]}" (sections: ${sectionList().map((s) => s.name).join(", ")})`,
+        });
+        return;
+      }
+      // The rest exactly as typed: a label or a prompt keeps its spaces.
+      return section.handler(args.trim().slice(words[0]!.length).trim());
+    },
+  });
+
+  /** Your backend: the one you chose. A frontend with keys that switch
+   *  backends per query (the shell) says which one that is (backend:home);
+   *  elsewhere it is the active one. */
+  const yourBackend = (): { names: string[]; yours: string | null } => {
+    const { names, active } = bus.emitPipe("config:get-backends", { names: [], active: null });
+    const home = ctx.list().includes("backend:home") ? ctx.call("backend:home") as string | null : null;
+    return { names, yours: home ?? active };
+  };
+
+  bus.emit("settings:register-section", {
+    name: "backend",
+    order: 20,
+    description: () => {
+      const { names, yours } = yourBackend();
+      const keys = ctx.list().includes("backend:home") ? "; a key without a backend of its own asks it" : "";
+      return `${yours ?? "none yet"} — your backend${keys} (installed: ${names.join(", ") || "none"})`;
+    },
+    menu: (words) => {
+      if (words.length > 0) return [];
+      const { names, yours } = yourBackend();
+      return names.map((n) => ({ value: n, active: n === yours }));
+    },
+    handler: (args) => {
+      const name = args.trim();
+      if (!name) {
+        const { names, yours } = yourBackend();
+        bus.emit("ui:info", { message: `Your backend: ${yours ?? "none yet"} (installed: ${names.join(", ") || "none"})` });
+        return;
+      }
+      bus.emit("config:switch-backend", { name });
     },
   });
 
