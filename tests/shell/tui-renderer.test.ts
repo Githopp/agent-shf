@@ -189,16 +189,16 @@ test("a tool that really ran still draws its ✓", () => {
   h.kill();
 });
 
-// ── Output modes (quiet) ─────────────────────────────────────────
+// ── Output modes (clean) ─────────────────────────────────────────
 
 /** Start settings from `mode` on disk; the renderer reads it when it activates. */
-function startIn(mode: "quiet" | "normal" | "full"): void {
+function startIn(mode: "clean" | "normal" | "full"): void {
   writeFileSync(join(TEST_HOME, "settings.json"), JSON.stringify({ outputMode: mode }), "utf8");
   reloadSettings();
 }
 
-test("quiet draws the query box and the answer, nothing about the tools or the usage", () => {
-  startIn("quiet");
+test("clean draws the query box and the answer, nothing about the tools or the usage", () => {
+  startIn("clean");
   const h = harness();
   h.bus.emit("agent:query", { query: "what changed" });
   h.bus.emit("agent:thinking-chunk", { text: "let me look at the files" });
@@ -226,8 +226,8 @@ test("quiet draws the query box and the answer, nothing about the tools or the u
   startIn("normal");
 });
 
-test("quiet still draws a staged command at your prompt", () => {
-  startIn("quiet");
+test("clean still draws a staged command at your prompt", () => {
+  startIn("clean");
   const h = harness();
   h.bus.emit("agent:query", { query: "list the files here" });
   toolCall(h, { id: "call-1", name: "suggest_command", rawInput: { command: "ls -la" } });
@@ -240,7 +240,7 @@ test("quiet still draws a staged command at your prompt", () => {
   startIn("normal");
 });
 
-test("focus with no footer to show the question in draws like quiet", () => {
+test("focus with no footer to show the question in draws like clean", () => {
   const h = harness();
   h.bus.emit("output:mode", { mode: "focus" });
   h.bus.emit("agent:query", { query: "what changed" });
@@ -275,12 +275,12 @@ test("output:mode switches what is drawn from then on", () => {
   assert.match(h.written.join(""), /✓/, "normal draws the tool line");
   h.bus.emit("agent:processing-done", {});
 
-  // quiet: the same tool draws nothing.
-  h.bus.emit("output:mode", { mode: "quiet" });
+  // clean: the same tool draws nothing.
+  h.bus.emit("output:mode", { mode: "clean" });
   h.written.length = 0;
   h.bus.emit("agent:query", { query: "again" });
   toolCall(h, { id: "call-2", name: "bash", title: "bash", rawInput: { command: "echo hi" } });
-  assert.doesNotMatch(h.written.join(""), /✓|bash/, "quiet draws no tool line");
+  assert.doesNotMatch(h.written.join(""), /✓|bash/, "clean draws no tool line");
   h.bus.emit("agent:processing-done", {});
 
   // full: like normal, with the thinking text.

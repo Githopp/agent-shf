@@ -17,7 +17,7 @@ const { default: activateOutputMode } = await import("../../src/extensions/outpu
 const { reloadSettings } = await import("../../src/core/settings.js");
 type AppConfig = import("../../src/shell/host-types.js").AppConfig;
 
-type Mode = "quiet" | "normal" | "full" | "focus";
+type Mode = "clean" | "normal" | "full" | "focus";
 
 /** A core with /output and /focus loaded, starting from `mode` on disk. */
 function setup(mode: Mode = "normal", more: Record<string, unknown> = {}) {
@@ -44,50 +44,50 @@ function setup(mode: Mode = "normal", more: Record<string, unknown> = {}) {
 const onDisk = () => JSON.parse(readFileSync(join(HOME, "settings.json"), "utf8")) as Record<string, unknown>;
 const saved = () => onDisk().outputMode;
 
-test("/output quiet saves the mode and announces it", () => {
+test("/output clean saves the mode and announces it", () => {
   const s = setup();
-  s.run("quiet");
-  assert.equal(saved(), "quiet");
-  assert.deepEqual(s.modes, ["quiet"], "the renderer hears about it");
-  assert.deepEqual(s.infos, ["Output: quiet (saved as default)"]);
+  s.run("clean");
+  assert.equal(saved(), "clean");
+  assert.deepEqual(s.modes, ["clean"], "the renderer hears about it");
+  assert.deepEqual(s.infos, ["Output: clean (saved as default)"]);
   assert.deepEqual(s.errors, []);
 });
 
 test("/output alone says the current mode and the options", () => {
   const s = setup("full");
   s.run("");
-  assert.deepEqual(s.infos, ["Output: full. Modes: quiet, normal, full, focus"]);
+  assert.deepEqual(s.infos, ["Output: full. Modes: clean, normal, full, focus"]);
   assert.deepEqual(s.modes, [], "saying it changes nothing");
 });
 
-test("Ctrl-O cycles normal → full → quiet → focus → normal, saving each", () => {
+test("Ctrl-O cycles normal → full → clean → focus → normal, saving each", () => {
   const s = setup("normal");
   s.key("\x0f");
   assert.deepEqual(s.modes, ["full"]);
   assert.equal(saved(), "full");
   s.key("\x0f");
-  assert.deepEqual(s.modes, ["full", "quiet"]);
+  assert.deepEqual(s.modes, ["full", "clean"]);
   s.key("\x0f");
-  assert.deepEqual(s.modes, ["full", "quiet", "focus"]);
+  assert.deepEqual(s.modes, ["full", "clean", "focus"]);
   assert.equal(saved(), "focus");
   s.key("\x0f");
-  assert.deepEqual(s.modes, ["full", "quiet", "focus", "normal"]);
+  assert.deepEqual(s.modes, ["full", "clean", "focus", "normal"]);
   assert.equal(saved(), "normal");
   assert.deepEqual(s.infos, [
     "Output: full (saved as default)",
-    "Output: quiet (saved as default)",
+    "Output: clean (saved as default)",
     "Output: focus (saved as default)",
     "Output: normal (saved as default)",
   ]);
   // Another key leaves the mode alone.
   s.key("\x14");
-  assert.deepEqual(s.modes, ["full", "quiet", "focus", "normal"]);
+  assert.deepEqual(s.modes, ["full", "clean", "focus", "normal"]);
 });
 
 test("an unknown mode is refused and nothing is saved", () => {
   const s = setup("normal");
   s.run("loud");
-  assert.deepEqual(s.errors, ["Unknown output mode: loud. Modes: quiet, normal, full, focus"]);
+  assert.deepEqual(s.errors, ["Unknown output mode: loud. Modes: clean, normal, full, focus"]);
   assert.equal(saved(), "normal");
   assert.deepEqual(s.modes, []);
 });
@@ -96,9 +96,9 @@ test("the modes complete once typed, the active one marked", () => {
   const s = setup("normal");
   const ask = (args: string) => s.bus.emitPipe("autocomplete:request", { buffer: `/output ${args}`, command: "/output", commandArgs: args, items: [] }).items as { name: string; active?: boolean }[];
   const all = ask("");
-  assert.deepEqual(all.map((i) => i.name), ["/output quiet", "/output normal", "/output full", "/output focus"]);
+  assert.deepEqual(all.map((i) => i.name), ["/output clean", "/output normal", "/output full", "/output focus"]);
   assert.deepEqual(all.filter((i) => i.active).map((i) => i.name), ["/output normal"]);
-  assert.deepEqual(ask("q").map((i) => i.name), ["/output quiet"]);
+  assert.deepEqual(ask("c").map((i) => i.name), ["/output clean"]);
   assert.deepEqual(ask("x"), []);
 });
 
@@ -148,12 +148,12 @@ test("focus remembers the mode it came from, whichever command turned it on", ()
   assert.deepEqual(s.modes, ["full", "focus", "full"]);
 
   // Ctrl-O into focus: back to the mode it left.
-  const k = setup("quiet");
+  const k = setup("clean");
   k.key("\x0f");
   assert.equal(saved(), "focus");
   k.runFocus("");
-  assert.equal(saved(), "quiet");
-  assert.deepEqual(k.modes, ["focus", "quiet"]);
+  assert.equal(saved(), "clean");
+  assert.deepEqual(k.modes, ["focus", "clean"]);
 });
 
 test("/focus pulse saves the animation and turns focus on, one info line", () => {

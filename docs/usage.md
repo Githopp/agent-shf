@@ -692,13 +692,13 @@ session, an overlay — has no footer and draws as before.
 | Mode | What is drawn |
 |---|---|
 | `normal` | the default, as before: the query box, the thinking, the tool lines and their output, the answer, the usage line. Its caps stay: tool output cut to `maxCommandOutputLines` lines, read output to `readOutputMaxLines`, diffs to `diffMaxLines`, and five members of a read or search batch |
-| `quiet` | the question and the answer only: no thinking, no tool lines or tool output, no usage line; a staged command still shows |
+| `clean` | the question and the answer only: no thinking, no tool lines or tool output, no usage line; a staged command still shows |
 | `full` | everything, nothing cut: the thinking text, each tool call's exact arguments under its line (pretty-printed JSON; a lone command as `$ <command>`), every line of the tool's output (no `… more lines`), whole diffs and every member of a read or search batch; long lines wrap instead of being cut |
-| `focus` | while the agent works, nothing of the turn: your question in a box, framed in the colour of the key you asked with, and under it the prompt line you type in. When the turn ends it is drawn in one piece, as `quiet` is: the question's box (with the time the turn took), the final answer, the commands it staged (`→ at your prompt: …`), errors and `(cancelled)` |
+| `focus` | while the agent works, nothing of the turn: your question in a box, framed in the colour of the key you asked with, and under it the prompt line you type in. When the turn ends it is drawn in one piece, as `clean` is: the question's box (with the time the turn took), the final answer, the commands it staged (`→ at your prompt: …`), errors and `(cancelled)` |
 
-`/output quiet`, `/output normal`, `/output full` and `/output focus` set it
+`/output clean`, `/output normal`, `/output full` and `/output focus` set it
 and save it to `settings.json`; `/output` alone says which one is on. Ctrl-O
-cycles them without a command — `normal` → `full` → `quiet` → `focus` →
+cycles them without a command — `normal` → `full` → `clean` → `focus` →
 `normal` — at the shell prompt, in an agent prompt and while an agent works.
 Ctrl-T still toggles just the thinking text; `full` turns it on, and leaving
 `full` puts it back as it was.
@@ -735,9 +735,9 @@ call is narration and is left out — then the commands it staged
 (`→ at your prompt: …`), errors and `(cancelled)`.
 
 A turn keeps the view it started in: switching the mode mid-turn applies from
-the next turn on (between `normal`, `full` and `quiet` it applies at once, as
+the next turn on (between `normal`, `full` and `clean` it applies at once, as
 before). A turn with no footer, not asked from a mode, draws `focus` like
-`quiet`.
+`clean`.
 
 #### Esc: go back to an earlier prompt
 
@@ -1206,7 +1206,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `skillPaths` | `[]` | Extra directories to scan for skills (supports `~` expansion) |
 | `diagnose` | `false` | Enable the `diagnose` tool — lets the agent evaluate JS expressions against its own runtime state (introspection; agent already has bash, so this is convenience, not new capability) |
 | `startupBanner` | `true` | Show the startup banner (backend / model / extensions / skills) on launch |
-| `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before, tool output cut to its caps), `quiet` (the question and the answer only: no thinking, no tool lines or their output, no usage line), `focus` (while the agent works only your question, in a framed box with the prompt line under it) or `full` (nothing cut: the thinking text, each tool call's exact arguments under its line, every line of its output, whole diffs and every batch member, long lines wrapped). `/output` sets it and saves it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
+| `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before, tool output cut to its caps), `clean` (the question and the answer only: no thinking, no tool lines or their output, no usage line), `focus` (while the agent works only your question, in a framed box with the prompt line under it) or `full` (nothing cut: the thinking text, each tool call's exact arguments under its line, every line of its output, whole diffs and every batch member, long lines wrapped). `/output` sets it and saves it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
 | `focusAnimation` | `"light"` | How the frame of `focus` moves: `"light"` (a light runs around the frame, about one lap every 2.4 s), `"pulse"` (the whole frame slowly brightens and dims, every 2 s) or `"off"` (a still frame). `/focus light\|pulse\|off` sets it and saves it. |
 | `promptIndicator` | `true` | Mark the terminal's title with `ash` (`✳ ash` while the agent works), name the open mode in it, and let the shell show the folder there: `ash ? history · fish ~/projects` while a mode's prompt is open or its turn runs (`✳` in front while it works), `ash · fish ~/projects` at the plain shell prompt. The sign is the one the prompt shows, and the label is left out when it is only `agent <key>` |
 | `agentModes` | `>` and `?` (explain) | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); `false` turns a built-in key off. `/backend` writes it for you; see [Agent modes and presets](#agent-modes-and-presets). |
@@ -1247,7 +1247,7 @@ This means you can run a failing command, then type `> fix this` and the agent k
 | `/backend [name]` | In the shell: set up the keys (backend, model, access, history, prompt, label; new keys, remove) from menus, saved and live; see [`/backend`](#backend-set-up-the-keys). With a backend name, or `default <name>`, switch your backend. Other frontends: pick a backend from a menu |
 | `/theme [name]` | Switch the colour theme and save it: alone, to the next one (with `default` and `vibe`, a toggle); with a name, to that one |
 | `/thinking [level]` | Pick a reasoning effort from a menu, or set one directly (off, low, medium, high) |
-| `/output [quiet\|normal\|full\|focus]` | How much of a turn is drawn; alone, the mode that is on. With a mode it is set and saved as `outputMode`; Ctrl-O cycles them |
+| `/output [clean\|normal\|full\|focus]` | How much of a turn is drawn; alone, the mode that is on. With a mode it is set and saved as `outputMode`; Ctrl-O cycles them |
 | `/focus [light\|pulse\|off]` | Hide the agent's work while it runs: only your question, in a framed box, and the prompt line under it. Alone it turns `focus` on and off (off goes back to the mode that was on before); with an animation it sets and saves `focusAnimation` and turns focus on |
 | `/compact` | Fire the compaction handler (a no-op stock — no strategy installed; active only with an installed `conversation:compact` advisor) |
 | `/context` | Show context budget usage (active tokens vs. budget) |

@@ -273,9 +273,9 @@ Releases before this file are recorded in the git tags and GitHub releases.
   aside while a command the agent runs in your shell or a tool's own prompt
   draws.
 - Output modes: `outputMode` says how much of a turn is drawn, and
-  `/output quiet|normal|full` sets and saves it (alone, it says which one is
-  on); Ctrl-O cycles `normal` → `full` → `quiet` → `focus` at the shell
-  prompt, in an agent prompt and while an agent works. `quiet` draws the
+  `/output clean|normal|full` sets and saves it (alone, it says which one is
+  on); Ctrl-O cycles `normal` → `full` → `clean` → `focus` at the shell
+  prompt, in an agent prompt and while an agent works. `clean` draws the
   question and the answer only (no thinking, no tool lines or tool output, no
   usage line; a staged command still shows), `full` everything, nothing cut:
   the thinking text, each tool call's exact arguments under its line
@@ -285,7 +285,7 @@ Releases before this file are recorded in the git tags and GitHub releases.
   (`maxCommandOutputLines`, `readOutputMaxLines`, `diffMaxLines`, five members
   per batch). Ctrl-T still toggles the thinking text.
 - Output mode `focus`: `/output focus` and Ctrl-O (`normal` → `full` →
-  `quiet` → `focus` → `normal`) draw none of a running turn — no thinking,
+  `clean` → `focus` → `normal`) draw none of a running turn — no thinking,
   no tool lines or their output, no diffs, no usage line, no streamed text:
   your question, in a box framed in the key's colour (its sign on the left,
   the backend and model on the right, the elapsed time and `· N queued` in
@@ -302,7 +302,7 @@ Releases before this file are recorded in the git tags and GitHub releases.
   after the agent's last tool call; what it wrote before one was narration
   and is left out — then the commands it staged (`→ at your prompt: …`),
   errors and `(cancelled)`. A turn keeps the view it started in, and a turn
-  without a footer (not asked from a mode) draws `focus` like `quiet`.
+  without a footer (not asked from a mode) draws `focus` like `clean`.
 
 ### Changed
 

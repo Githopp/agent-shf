@@ -1,8 +1,8 @@
 /**
  * Output modes: how much of a turn is drawn (`outputMode` in settings).
  *
- * `/output quiet|normal|full|focus` picks one and saves it, like `/theme`;
- * `/output` alone says the current mode. Ctrl-O cycles normal → full → quiet →
+ * `/output clean|normal|full|focus` picks one and saves it, like `/theme`;
+ * `/output` alone says the current mode. Ctrl-O cycles normal → full → clean →
  * focus → normal. `/focus` toggles focus and picks how its frame moves
  * (`focusAnimation` in settings). The renderer draws from `output:mode` and
  * `output:focus-animation` (and the settings at startup); this extension only
@@ -11,11 +11,11 @@
 import type { ExtensionContext } from "../shell/host-types.js";
 import { getSettings, updateSettings } from "../core/settings.js";
 
-/** `quiet`: the query box, the answer and errors; `normal`: everything;
+/** `clean`: the query box, the answer and errors; `normal`: everything;
  *  `full`: like normal, with thinking text; `focus`: while the agent works
  *  only the question's box, its frame animated, and the prompt, then the
  *  answer in one piece. */
-export type OutputMode = "quiet" | "normal" | "full" | "focus";
+export type OutputMode = "clean" | "normal" | "full" | "focus";
 
 /** How the frame of the question's box moves in focus while the agent works:
  *  `light` a light runs around the frame, `pulse` the whole frame slowly
@@ -31,10 +31,10 @@ declare module "../core/event-bus.js" {
   }
 }
 
-const MODES: OutputMode[] = ["quiet", "normal", "full", "focus"];
+const MODES: OutputMode[] = ["clean", "normal", "full", "focus"];
 
-/** The order Ctrl-O walks: normal → full → quiet → focus → normal. */
-const CYCLE: OutputMode[] = ["normal", "full", "quiet", "focus"];
+/** The order Ctrl-O walks: normal → full → clean → focus → normal. */
+const CYCLE: OutputMode[] = ["normal", "full", "clean", "focus"];
 
 const ANIMATIONS: FocusAnimation[] = ["light", "pulse", "off"];
 
@@ -103,7 +103,7 @@ export default function activate(ctx: ExtensionContext): void {
     announceAnimation(saved);
   });
 
-  // Modes complete (/output q → /output quiet; all four after a space) and so
+  // Modes complete (/output c → /output clean; all four after a space) and so
   // do the focus animations once a prefix is typed (/focus p → /focus pulse),
   // the active one marked.
   bus.onPipe("autocomplete:request", (payload) => {

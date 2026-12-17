@@ -187,7 +187,7 @@ export default function activate(ctx: ExtensionContext): void {
   const compositor = ctx.shell!.compositor;
   const s = createRenderState();
 
-  /** How much of a turn is drawn (the `outputMode` setting): `quiet` keeps
+  /** How much of a turn is drawn (the `outputMode` setting): `clean` keeps
    *  the query box, the answer with its code blocks, errors and staged
    *  commands; `full` is `normal` with the thinking text shown. The
    *  output-mode extension picks it and announces it on the bus. */
@@ -210,15 +210,15 @@ export default function activate(ctx: ExtensionContext): void {
   }
 
   /** `full` hides nothing: each cut below is skipped, and what does not fit
-   *  the width wraps instead of being cut. `normal` and `quiet` are as they
+   *  the width wraps instead of being cut. `normal` and `clean` are as they
    *  were. */
   function showAll(): boolean { return outputMode === "full"; }
 
-  /** `quiet` hides the agent's work: no thinking, no tool lines, no tool
+  /** `clean` hides the agent's work: no thinking, no tool lines, no tool
    *  output, no diffs, no usage. `focus` draws exactly like it wherever there
    *  is no footer to show the question in (a headless renderer, a redirected
    *  stream, a session whose dock never opened). */
-  function quiet(): boolean { return outputMode === "quiet" || outputMode === "focus"; }
+  function hidesWork(): boolean { return outputMode === "clean" || outputMode === "focus"; }
 
   /** How the focus frame moves (`focusAnimation` in settings): `/focus
    *  light|pulse|off` announces the new one on the bus. */
@@ -375,7 +375,7 @@ export default function activate(ctx: ExtensionContext): void {
     }
     // Focus, decided once for the turn: with a footer to show the question in,
     // nothing of the turn reaches the output while it runs. Without one there
-    // is nowhere to wait, so it draws like quiet does. The flag is set before
+    // is nowhere to wait, so it draws like clean does. The flag is set before
     // the footer's first frame, so it opens on the box, not on a spinner line.
     if (outputMode === "focus" && !s.docked) {
       s.focusTurn = true;
@@ -397,9 +397,9 @@ export default function activate(ctx: ExtensionContext): void {
     if (!shouldRender()) return;
     // A focus turn shows nothing of its work: the answer comes in one piece.
     if (s.focusTurn) return;
-    // quiet draws no thinking at all: neither the text nor the spinner's
+    // clean draws no thinking at all: neither the text nor the spinner's
     // "thought" line (the spinner started with the query keeps running).
-    if (quiet()) return;
+    if (hidesWork()) return;
     s.thinkingPending = true;
     if (!s.isThinking) {
       s.isThinking = true;
@@ -464,13 +464,13 @@ export default function activate(ctx: ExtensionContext): void {
 
   bus.on("agent:response-done", () => {
     if (!shouldRender()) return;
-    // A focus turn's usage is not drawn: the turn ends as quiet, without one.
+    // A focus turn's usage is not drawn: the turn ends as clean, without one.
     if (s.focusTurn) {
       pendingUsage = null;
       return;
     }
     s.isThinking = false;
-    if (pendingUsage && s.renderer && !quiet()) {
+    if (pendingUsage && s.renderer && !hidesWork()) {
       // Flush any buffered partial line first — otherwise responses that
       // don't end with a newline emit the usage line before their final text.
       s.renderer.flush();
@@ -512,7 +512,7 @@ export default function activate(ctx: ExtensionContext): void {
   bus.on("agent:tool-batch", (e) => {
     if (!shouldRender()) return;
     if (s.focusTurn) return;              // a focus turn draws no batch groups
-    if (quiet()) return;                  // no batch groups are drawn in quiet
+    if (hidesWork()) return;                  // no batch groups are drawn in clean
     fencedTransform.flush();
     finalizeAllGroups();
     closeToolLine();
@@ -564,8 +564,8 @@ export default function activate(ctx: ExtensionContext): void {
       return;
     }
 
-    // quiet draws no tool lines: the spinner keeps going as it was.
-    if (quiet()) return;
+    // clean draws no tool lines: the spinner keeps going as it was.
+    if (hidesWork()) return;
 
     if (e.title === "user_shell") {
       stopCurrentSpinner();
@@ -609,8 +609,8 @@ export default function activate(ctx: ExtensionContext): void {
       startThinkingSpinner();
       return;
     }
-    // quiet draws no ✓, no output and no result body; the spinner goes on.
-    if (quiet()) {
+    // clean draws no ✓, no output and no result body; the spinner goes on.
+    if (hidesWork()) {
       s.currentToolKind = undefined;
       if (!s.spinner) startThinkingSpinner();
       return;
@@ -655,12 +655,12 @@ export default function activate(ctx: ExtensionContext): void {
   bus.on("agent:tool-output-chunk", (e) => {
     if (!shouldRender()) return;
     if (s.focusTurn) return;
-    if (quiet()) return;
+    if (hidesWork()) return;
     if (e.toolCallId && s.swallowedSuggestCalls.has(e.toolCallId)) return;
     writeCommandOutput(e.chunk);
   });
   bus.on("agent:tool-output", () => {
-    if (!shouldRender() || s.focusTurn || quiet()) return;
+    if (!shouldRender() || s.focusTurn || hidesWork()) return;
     flushCommandOutput();
   });
 
@@ -679,7 +679,7 @@ export default function activate(ctx: ExtensionContext): void {
   bus.on("agent:processing-done", () => {
     if (!shouldRender()) return;
     // A focus turn is drawn here, in one piece, before anything else: the
-    // footer goes first, then the turn as quiet would have drawn it live.
+    // footer goes first, then the turn as clean would have drawn it live.
     if (s.focusTurn) drawFocusTurn();
     s.isThinking = false;
     s.steerDraft = "";
@@ -796,7 +796,7 @@ export default function activate(ctx: ExtensionContext): void {
   }
 
   function showCollapsedThinking(): void {
-    if (quiet()) return;   // quiet draws no thinking at all
+    if (hidesWork()) return;   // clean draws no thinking at all
     if (s.thinkingPending && !s.showThinkingText) {
       // Just clear the pending flag — the spinner already indicates thinking.
       // No need for a separate "… thinking" label that clutters the output.
@@ -965,7 +965,7 @@ export default function activate(ctx: ExtensionContext): void {
   define("tui:show-diff", (filePath: string, diff: DiffResult): void => {
     if (!shouldRender()) return;
     if (s.focusTurn) return;              // no diffs in a focus turn
-    if (quiet()) return;                  // no diffs in quiet
+    if (hidesWork()) return;                  // no diffs in clean
     stopCurrentSpinner();
     showCollapsedThinking();
     const lines = ctx.call("tui:render-diff", filePath, diff, cappedW()) as string[];
@@ -1338,7 +1338,7 @@ export default function activate(ctx: ExtensionContext): void {
   }
 
   /** Draw a focus turn that has ended: the questions it asked, then the answer
-   *  in one piece, as a quiet turn would have drawn it live. The footer goes
+   *  in one piece, as a clean turn would have drawn it live. The footer goes
    *  first, so what is drawn lands at the end of the output. The last
    *  question's box keeps the time the turn took in its bottom border, where
    *  the live box counted it. */
