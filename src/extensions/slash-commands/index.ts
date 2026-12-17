@@ -136,23 +136,45 @@ export default function activate(ctx: ExtensionContext): void {
     },
   });
 
-  register({
-    name: "/backend",
-    description: "Switch your backend; in the shell, set up each key's backend, model and access",
-    // A menu, so a frontend can add levels to it (the shell: its keys).
+  /** Your backend: the one you chose. A frontend with keys that switch
+   *  backends per query (the shell) says which one that is (backend:home);
+   *  elsewhere it is the active one. */
+  const yourBackend = (): { names: string[]; yours: string | null } => {
+    const { names, active } = bus.emitPipe("config:get-backends", { names: [], active: null });
+    const home = ctx.list().includes("backend:home") ? ctx.call("backend:home") as string | null : null;
+    return { names, yours: home ?? active };
+  };
+
+  /** /settings backend, and /backend as its shortcut. */
+  const backendSection: SettingsSection = {
+    name: "backend",
+    order: 20,
+    description: () => {
+      const { names, yours } = yourBackend();
+      const keys = ctx.list().includes("backend:home") ? "; a key without a backend of its own asks it" : "";
+      return `${yours ?? "none yet"} — your backend${keys} (installed: ${names.join(", ") || "none"})`;
+    },
     menu: (words) => {
       if (words.length > 0) return [];
-      const { names, active } = bus.emitPipe("config:get-backends", { names: [], active: null });
-      return names.map((n) => ({ value: n, active: n === active }));
+      const { names, yours } = yourBackend();
+      return names.map((n) => ({ value: n, active: n === yours }));
     },
     handler: (args) => {
       const name = args.trim();
       if (!name) {
-        bus.emit("config:list-backends", {});
-      } else {
-        bus.emit("config:switch-backend", { name });
+        const { names, yours } = yourBackend();
+        bus.emit("ui:info", { message: `Your backend: ${yours ?? "none yet"} (installed: ${names.join(", ") || "none"})` });
+        return;
       }
+      bus.emit("config:switch-backend", { name });
     },
+  };
+
+  register({
+    name: "/backend",
+    description: "Switch your backend, as /settings backend does",
+    options: () => backendSection.menu([]),
+    handler: backendSection.handler,
   });
 
   // ── /settings: one menu over every section ────────────────────
@@ -213,38 +235,7 @@ export default function activate(ctx: ExtensionContext): void {
     },
   });
 
-  /** Your backend: the one you chose. A frontend with keys that switch
-   *  backends per query (the shell) says which one that is (backend:home);
-   *  elsewhere it is the active one. */
-  const yourBackend = (): { names: string[]; yours: string | null } => {
-    const { names, active } = bus.emitPipe("config:get-backends", { names: [], active: null });
-    const home = ctx.list().includes("backend:home") ? ctx.call("backend:home") as string | null : null;
-    return { names, yours: home ?? active };
-  };
-
-  bus.emit("settings:register-section", {
-    name: "backend",
-    order: 20,
-    description: () => {
-      const { names, yours } = yourBackend();
-      const keys = ctx.list().includes("backend:home") ? "; a key without a backend of its own asks it" : "";
-      return `${yours ?? "none yet"} — your backend${keys} (installed: ${names.join(", ") || "none"})`;
-    },
-    menu: (words) => {
-      if (words.length > 0) return [];
-      const { names, yours } = yourBackend();
-      return names.map((n) => ({ value: n, active: n === yours }));
-    },
-    handler: (args) => {
-      const name = args.trim();
-      if (!name) {
-        const { names, yours } = yourBackend();
-        bus.emit("ui:info", { message: `Your backend: ${yours ?? "none yet"} (installed: ${names.join(", ") || "none"})` });
-        return;
-      }
-      bus.emit("config:switch-backend", { name });
-    },
-  });
+  bus.emit("settings:register-section", backendSection);
 
   register({
     name: "/reload",

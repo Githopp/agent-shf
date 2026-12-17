@@ -63,7 +63,7 @@ Inside the shell:
   Type normally        Commands run in your real shell
   > <query>           Ask the AI agent (it decides how to help)
   ? <question>        Explain what the terminal shows (it sees only its text)
-  > /backend          Set up the keys: each one's backend, model, access …
+  > /settings         Set up the keys, your backend, the theme, the output …
   > /help             Show available slash commands
   > !<command>        Run the command in your shell
   ↑ / ↓               In an agent mode: pick a model preset (settings agentPresets);

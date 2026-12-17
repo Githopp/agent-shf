@@ -248,7 +248,7 @@ function resolveOne(trigger: string, raw: AgentModeConfig | boolean, jail?: Jail
 export function resolveAgentModes(
   settings: Pick<Settings, "agentModes" | "jail"> = {},
 ): ResolvedAgentMode[] {
-  // An entry set to undefined (a key /backend removed) is no entry at all.
+  // An entry set to undefined (a key /settings keys removed) is no entry at all.
   const raw = Object.fromEntries(Object.entries(settings.agentModes ?? {})
     .filter(([, value]) => value !== undefined)) as Record<string, AgentModeSetting>;
 
@@ -376,7 +376,7 @@ export interface AgentModeDeps {
   memory?: AgentModeMemory;
 }
 
-/** What the modes know that a reload (/backend changing a key) must keep. */
+/** What the modes know that a reload (/settings keys changing a key) must keep. */
 export interface AgentModeMemory {
   /** The last agent:info. */
   identity: Identity | null;
@@ -777,7 +777,7 @@ export function registerAgentModes(
       return !r.from && r.missing.some((need) => need === "readOnly" || need === "jail");
     };
 
-    /** The access level these switches are now, as /backend names it. */
+    /** The access level these switches are now, as /settings keys names it. */
     const accessLevel = (s: typeof state): "rw" | "r" | "j" | "t" =>
       s.terminalOnly ? "t" : s.readOnly ? "r" : s.jail ? "j" : "rw";
 
@@ -1015,7 +1015,7 @@ export function registerAgentModes(
         card: (columns) => modeCard(columns, key ?? mode.trigger),
         // The mode's own key, also when an alias opened it: the picks are
         // saved there too (commit).
-        settings: () => `/backend ${mode.trigger}`,
+        settings: () => `/settings keys ${mode.trigger}`,
       };
     };
 
@@ -1039,7 +1039,7 @@ export function registerAgentModes(
             : "";
           refuse(b,
             `Mode "${mode.label}" needs ${needList(missing)}, which backend "${active.name}" cannot enforce — ` +
-            `not sent, so it cannot run unrestricted.${ashToo} choose another backend for this key in /backend.`);
+            `not sent, so it cannot run unrestricted.${ashToo} choose another backend for this key in /settings keys.`);
           return;
         }
       }
@@ -1254,7 +1254,7 @@ export interface MountedAgentModes {
 }
 
 /**
- * Register the agent modes `read()` describes, so that `/backend` can change
+ * Register the agent modes `read()` describes, so that `/settings keys` can change
  * a key and have it take effect at once: reload() takes the modes back and
  * registers them again. What the modes learnt (the backends' models and
  * folders, your backend) carries over; the ← picks of the session start

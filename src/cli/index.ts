@@ -208,7 +208,7 @@ async function main(): Promise<void> {
     // the others are refused).
     const free = SAFE_TRIGGERS.filter((key) => !used.includes(key));
     if (free.length > 0) {
-      hints.push(`${p.muted}Free keys: ${keys(free)}${p.muted} · ${p.warning}>/backend${p.muted} sets up every key${p.reset}`);
+      hints.push(`${p.muted}Free keys: ${keys(free)}${p.muted} · ${p.warning}>/settings keys${p.muted} sets one up${p.reset}`);
     }
     const borderLine = `${p.muted}${"─".repeat(bannerW)}${p.reset}`;
 
@@ -244,18 +244,18 @@ async function main(): Promise<void> {
   });
   bus.off("ui:error", bootUiError);
 
-  // Registered again whenever /backend changes a key, from the settings then.
+  // Registered again whenever /settings keys changes a key, from the settings then.
   const modeSettings = () => core.settings.get();
   const mountedModes = mountAgentModes(bus, modeSettings, {
     call: extCtx.call,
     initialIdentity: agentInfo,
     modelLabels: () => modeSettings().modelLabels,
   }, { modes: agentModes, presets: agentPresets });
-  // /backend sets up those keys: backend, model, access … saved and live.
+  // /settings keys sets up those keys: backend, model, access … saved and live.
   registerKeySetup({
     bus,
     call: extCtx.call,
-    advise: extCtx.advise,
+    define: extCtx.define,
     settings: core.settings,
     modes: mountedModes,
     modelLabels: () => modeSettings().modelLabels,

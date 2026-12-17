@@ -409,21 +409,29 @@ test("a bare command without choices still runs at once", () => {
 });
 
 /** A /set command with a menu: key → field → value, and a label to type
- *  (what slash-commands answers for a command with `menu`). */
-function withSetMenu(h: Harness): void {
+ *  (what slash-commands answers for a command with `menu`). With `section`,
+ *  that word comes first, as `keys` does in /settings keys ? access. */
+function withSetMenu(h: Harness, section?: string): void {
   h.bus.onPipe("autocomplete:request", (p) => {
     if (p.command !== "/set") return p;
     const args = p.commandArgs ?? "";
     const cut = args.lastIndexOf(" ");
-    const words = cut === -1 ? [] : args.slice(0, cut).split(/\s+/).filter(Boolean);
+    const all = cut === -1 ? [] : args.slice(0, cut).split(/\s+/).filter(Boolean);
     const partial = args.slice(cut + 1);
+    if (section && all.length === 0) {
+      return section.includes(partial)
+        ? { ...p, items: [...p.items, { name: `/set ${section}`, description: "", menu: true }] }
+        : p;
+    }
+    if (section && all[0] !== section) return p;
+    const words = section ? all.slice(1) : all;
     const level: Array<{ value: string; edit?: boolean }> =
       words.length === 0 ? [{ value: "?" }, { value: "@" }]
       : words.length === 1 ? [{ value: "access" }, { value: "label", edit: true }]
       : words.length === 2 && words[1] === "access" ? [{ value: "rw" }, { value: "t" }]
       : [];
     const items = level.filter((o) => o.value.includes(partial)).map((o) => ({
-      name: ["/set", ...words, o.value].join(" "), description: "", menu: true, ...(o.edit ? { edit: true } : {}),
+      name: ["/set", ...all, o.value].join(" "), description: "", menu: true, ...(o.edit ? { edit: true } : {}),
     }));
     return { ...p, items: [...p.items, ...items] };
   });
@@ -830,6 +838,34 @@ test("segments: ← past the leftmost one opens the mode's settings with the pic
   for (let i = 0; i < 4; i++) plain.handler.handleInput("\x1b[D");
   plain.handler.handleInput("\x1b[B");             // still in the picker, on h
   assert.equal(plain.values["h:on"], "h:off");
+});
+
+test("segments: ← past the leftmost one opens settings that are several words deep (/settings keys ?) the same way", async () => {
+  const esc = async (h: Harness) => {
+    h.handler.handleInput("\x1b");
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  };
+  const h = segmentHarness("/set keys ?");
+  withSetMenu(h, "keys");
+  h.handler.handleInput(">");
+  for (let i = 0; i < 3; i++) h.handler.handleInput("\x1b[D");   // model, rw, h:on
+  h.screen.length = 0;
+  h.handler.handleInput("\x1b[D");                 // past it: the settings
+  const shown = h.screen.join("").replace(/\x1b\[[0-9;?<>]*[a-zA-Z]/g, "");
+  assert.match(shown, /\n {3}access +\n/, "the key's fields are listed");
+
+  h.handler.handleInput("\r");                     // access → its values
+  await esc(h);                                    // Esc: back to the fields
+  h.handler.handleInput("\x1b[B");                 // label
+  h.handler.handleInput("\r");                     // type it
+  type(h, "why");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [{ name: "/set", args: "keys ? label why" }]);
+  // Set, and back on the fields, on label: Enter types it again.
+  h.handler.handleInput("\r");
+  type(h, "y");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands.at(-1), { name: "/set", args: "keys ? label y" });
 });
 
 test("segments: Esc restores every segment", async () => {

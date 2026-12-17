@@ -1,5 +1,5 @@
 /**
- * /backend sets up the keys that open agent modes, without editing
+ * `/settings keys` sets up the keys that open agent modes, without editing
  * settings.json: which backend and model each key asks, what it may do
  * (read-write, read-only, jailed, terminal only), a jail's web, history, its
  * system prompt, its label; new keys from the free ones, and removing keys.
@@ -7,24 +7,25 @@
  * saved to settings.json (agentModes) and the modes are registered again at
  * once, so it applies to the next query.
  *
- *   /backend                      menu: your backend, then every key
- *   /backend default <backend>    switch your backend (as /backend <backend>)
- *   /backend <key>                menu: the key's fields
- *   /backend <key> <field>        menu: the field's values
- *   /backend <key> <field> <v>    set it
- *   /backend <key> remove         take the key away
+ *   /settings keys                       menu: every key, then `new`
+ *   /settings keys new                   menu: the free keys
+ *   /settings keys <key>                 menu: the key's fields (a free key's too)
+ *   /settings keys <key> <field>         menu: the field's values
+ *   /settings keys <key> <field> <v>     set it
+ *   /settings keys <key> remove          take the key away
  *
- * The menus are levels of the /backend command's menu (command-menu:/backend),
- * so they also complete as you type.
+ * `new <key>` is the same as `<key>`: it is the way the menu reaches a free
+ * key. The menus are levels of the `keys` section of /settings, so they also
+ * complete as you type.
  *
  * Each key that exists also has a command of its own, so a key can be set up
- * without naming /backend (frontends without the input handler's `/` + key
+ * without naming /settings (frontends without the input handler's `/` + key
  * switch run it too):
  *
  *   /<key>                        the key in a line
  *   /<key> print                  its whole card, then its settings.json entry
- *   /<key> <field> <value>        set it, as /backend <key> <field> <value>
- *   /<key> <backend>              pick its backend, as /backend <key> backend
+ *   /<key> <field> <value>        set it, as /settings keys <key> <field> <value>
+ *   /<key> <backend>              pick its backend, as /settings keys <key> backend
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -45,6 +46,9 @@ import {
   type MountedAgentModes,
 } from "./agent-modes.js";
 import { COLOUR_NAMES, defaultColourName, modeColour, parseColour } from "./mode-style.js";
+
+/** The command that sets the keys up, as messages name it. */
+const SETUP = "/settings keys";
 
 /** The fields of a key, in the order its menu lists them. */
 const FIELDS = ["backend", "model", "access", "web", "history", "color", "prompt", "prompt-mode", "label", "remove"] as const;
@@ -117,8 +121,8 @@ export interface KeySetupDeps {
   bus: EventBus;
   /** Handler registry: backend:names, backend:capabilities, backend:models. */
   call: (name: string, ...args: unknown[]) => unknown;
-  /** Wrap a handler (command:/backend, command-menu:/backend). */
-  advise: (name: string, wrapper: (next: (...args: any[]) => any, ...args: any[]) => any) => unknown;
+  /** Define a handler: backend:home, your backend for /settings and /backend. */
+  define: (name: string, fn: (...args: any[]) => any) => unknown;
   /** Where agentModes is read from and saved to. */
   settings: { get(): Settings; update(patch: Record<string, unknown>): boolean | void };
   /** The registered modes: reload() after a change. */
@@ -196,7 +200,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     const r = routeOf(cfg);
     const asked = cfg.backend
       ? `${cfg.backend}${cfg.model ? ` (${modelText(cfg.backend, cfg.model, cfg.provider)})` : ""}`
-      : `${r.asked ?? "your backend"} (default)`;
+      : `${r.asked ?? "none yet"} (your backend)`;
     if (r.from) return `${asked} → ${r.backend}`;
     if (r.missing.length > 0) return `${asked} — cannot enforce ${needList(r.missing)}`;
     return asked;
@@ -239,13 +243,35 @@ export function registerKeySetup(deps: KeySetupDeps): void {
 
   // ── Menus ──────────────────────────────────────────────────────
 
-  const topMenu = (): CommandOption[] => [
-    {
-      value: "default",
-      description: `${home() ?? "none yet"} — your backend: keys without their own ask it`,
-    },
-    ...orderedKeys().map((key) => ({ value: key, description: keyLine(key) })),
-  ];
+  const freeKeys = (): string[] => orderedKeys().filter((key) => stateOf(key).kind === "free");
+
+  /** The keys that exist, then `new` while a key is free. */
+  const keysMenu = (): CommandOption[] => {
+    const free = freeKeys();
+    return [
+      ...orderedKeys()
+        .filter((key) => stateOf(key).kind !== "free")
+        .map((key) => ({ value: key, description: keyLine(key) })),
+      ...(free.length > 0 ? [{ value: "new", description: `set up a free key: ${free.join(" ")}` }] : []),
+    ];
+  };
+
+  /** The free keys, each in the colour it would wear. */
+  const newMenu = (): CommandOption[] =>
+    freeKeys().map((key) => ({
+      value: key,
+      description: `${keyColour(key)}■${p.reset} ${defaultColourName(key)} — pick what to set first`,
+    }));
+
+  /** The `keys` row of /settings: each key that exists, and how many are free. */
+  const keysSummary = (): string => {
+    const own = orderedKeys().filter((key) => stateOf(key).kind !== "free").map((key) => {
+      const state = stateOf(key);
+      return state.kind === "alias" ? `${key} opens ${state.target}` : `${key} ${labelOf(key, editable(key))}`;
+    });
+    const free = freeKeys().length;
+    return `${own.join(" · ")}${free > 0 ? ` — ${free} free` : ""}`;
+  };
 
   const keyMenu = (key: string): CommandOption[] => {
     const state = stateOf(key);
@@ -297,7 +323,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
         return [
           {
             value: "default",
-            description: [`${yours ?? "your backend"}: follows /backend default`, note].filter(Boolean).join("; "),
+            description: [`your backend, ${yours ?? "none yet"}: follows /settings backend`, note].filter(Boolean).join("; "),
             active: !cfg.backend,
           },
           ...backendNames().map((name) => ({
@@ -395,15 +421,19 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     }
   };
 
-  deps.advise("command-menu:/backend", (next, words: string[] = []) => {
-    if (words.length === 0) return topMenu();
-    const [first, second] = words;
-    if (first === "default") return words.length === 1 ? next([]) : [];
-    if (!SAFE_TRIGGERS.includes(first!)) return next(words);
-    if (words.length === 1) return keyMenu(first!);
-    if (words.length === 2) return fieldMenu(first!, second!);
+  /** The menu after `/settings keys` and `words`. */
+  const keysSectionMenu = (words: string[]): CommandOption[] => {
+    if (words.length === 0) return keysMenu();
+    if (words[0] === "new") {
+      if (words.length === 1) return newMenu();
+      words = words.slice(1);
+    }
+    const [key, field] = words;
+    if (!SAFE_TRIGGERS.includes(key!)) return [];
+    if (words.length === 1) return keyMenu(key!);
+    if (words.length === 2) return fieldMenu(key!, field!);
     return [];
-  });
+  };
 
   // ── Changes ────────────────────────────────────────────────────
 
@@ -427,7 +457,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     const cfg: Record<string, unknown> = { ...before };
     switch (field as Field) {
       case "backend": {
-        if (!value) return error(`/backend ${key} backend: name one: default, ${backendNames().join(", ")}`);
+        if (!value) return error(`${SETUP} ${key} backend: name one: default, ${backendNames().join(", ")}`);
         if (value === "default") {
           Object.assign(cfg, { backend: undefined, provider: undefined, model: undefined, preset: undefined });
         } else {
@@ -441,7 +471,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
         break;
       }
       case "model": {
-        if (!value) return error(`/backend ${key} model: name one, or default`);
+        if (!value) return error(`${SETUP} ${key} model: name one, or default`);
         if (value === "default") {
           Object.assign(cfg, { provider: undefined, model: undefined });
         } else {
@@ -456,13 +486,13 @@ export function registerKeySetup(deps: KeySetupDeps): void {
         break;
       }
       case "access": {
-        if (!(value in ACCESS)) return error(`/backend ${key} access: one of rw, r, j, t`);
+        if (!(value in ACCESS)) return error(`${SETUP} ${key} access: one of rw, r, j, t`);
         Object.assign(cfg, withAccess(before, value as Access, true));
         break;
       }
       case "web": {
-        if (accessOf(before) !== "j") return error(`/backend ${key} web: only for a jailed key (set access to j first)`);
-        if (!(value in WEB)) return error(`/backend ${key} web: on, off or default`);
+        if (accessOf(before) !== "j") return error(`${SETUP} ${key} web: only for a jailed key (set access to j first)`);
+        if (!(value in WEB)) return error(`${SETUP} ${key} web: on, off or default`);
         const own: JailSettings = typeof before.jail === "object" && before.jail !== null ? { ...before.jail } : {};
         if (value === "default") delete own.web;
         else own.web = value === "on";
@@ -470,7 +500,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
         break;
       }
       case "history":
-        if (value !== "on" && value !== "off") return error(`/backend ${key} history: on or off`);
+        if (value !== "on" && value !== "off") return error(`${SETUP} ${key} history: on or off`);
         cfg.history = value === "off" ? false : undefined;
         break;
       case "color": {
@@ -482,7 +512,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
         const prefixed = value.startsWith("hex ");
         const typed = prefixed ? value.slice(4).trim() : value;
         if (!parseColour(typed) || (prefixed && !typed.startsWith("#"))) {
-          return error(`/backend ${key} color: a name (red, orange, …), #rrggbb, or default`);
+          return error(`${SETUP} ${key} color: a name (red, orange, …), #rrggbb, or default`);
         }
         cfg.color = typed.startsWith("#") ? typed : typed.toLowerCase();
         break;
@@ -492,14 +522,14 @@ export function registerKeySetup(deps: KeySetupDeps): void {
         const first = space === -1 ? value : value.slice(0, space);
         if (!value) {
           const files = promptFiles();
-          return error(`/backend ${key} prompt: default, text <instructions>, or a file (${
+          return error(`${SETUP} ${key} prompt: default, text <instructions>, or a file (${
             files.length > 0 ? files.join(", ") : `none in ${shownFolder(PROMPTS_DIR)} yet`})`);
         }
         if (value === "default") {
           Object.assign(cfg, { systemPrompt: undefined, systemPromptFile: undefined, systemPromptMode: undefined });
         } else if (first === "text") {
           const text = space === -1 ? "" : value.slice(space + 1).trim();
-          if (!text) return error(`/backend ${key} prompt text: type the instructions after it`);
+          if (!text) return error(`${SETUP} ${key} prompt text: type the instructions after it`);
           Object.assign(cfg, { systemPrompt: text, systemPromptFile: undefined });
         } else {
           // A bare name is a file in ~/.agent-sh/prompts; a path is any file.
@@ -507,7 +537,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
             ? path.resolve(expandHome(value))
             : path.join(PROMPTS_DIR, value);
           if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
-            return error(`/backend ${key} prompt: no file ${shownFolder(file)}`);
+            return error(`${SETUP} ${key} prompt: no file ${shownFolder(file)}`);
           }
           Object.assign(cfg, { systemPrompt: undefined, systemPromptFile: shownFolder(file) });
         }
@@ -515,9 +545,9 @@ export function registerKeySetup(deps: KeySetupDeps): void {
       }
       case "prompt-mode": {
         if (!ownText(before) && !ownFile(before)) {
-          return error(`/backend ${key} prompt-mode: only for a key with a prompt of its own (set prompt first)`);
+          return error(`${SETUP} ${key} prompt-mode: only for a key with a prompt of its own (set prompt first)`);
         }
-        if (!(value in PROMPT_MODE)) return error(`/backend ${key} prompt-mode: append or replace`);
+        if (!(value in PROMPT_MODE)) return error(`${SETUP} ${key} prompt-mode: append or replace`);
         cfg.systemPromptMode = value === "replace" ? "replace" : undefined;
         break;
       }
@@ -525,7 +555,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
         cfg.label = value || undefined;
         break;
       default:
-        return error(`/backend ${key}: set one of ${FIELDS.join(", ")}`);
+        return error(`${SETUP} ${key}: set one of ${FIELDS.join(", ")}`);
     }
     const after = cfg as AgentModeConfig;
     const shown: Record<Field, () => string> = {
@@ -546,7 +576,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
 
   const removeKey = (key: string): void => {
     const state = stateOf(key);
-    if (key === ">") return error("> stays: it is the main key. Change what it asks instead (/backend >).");
+    if (key === ">") return error("> stays: it is the main key. Change what it asks instead (/settings keys >).");
     if (state.kind === "free") return info(`${key} is free already`);
     // A built-in key turns off with false; any other key's entry goes away,
     // and so do the aliases that would open nothing now.
@@ -588,7 +618,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
   };
 
   /** What `/<key>` does: bare it names the key (a frontend without the input
-   *  handler's switch runs it), a field sets it up as /backend <key> does,
+   *  handler's switch runs it), a field sets it up as /settings keys <key> does,
    *  and a backend name right after it picks that backend. */
   const keyCommand = (key: string): { menu: (words: string[]) => CommandOption[]; handler: (args: string) => void } => ({
     menu: (words) => {
@@ -648,7 +678,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
   };
 
   /** The ← picker in a mode's prompt kept its changes: save them to the
-   *  key's entry, as /backend would. The live mode already has them, so no
+   *  key's entry, as /settings keys would. The live mode already has them, so no
    *  reload() — that would close the open mode. */
   bus.on("agent-modes:save", (e) => {
     const before = editable(e.key);
@@ -687,26 +717,46 @@ export function registerKeySetup(deps: KeySetupDeps): void {
       .map((key) => `  ${keyColour(key)}${key}${p.reset}  ${keyLine(key)}`);
     const free = orderedKeys().filter((key) => stateOf(key).kind === "free");
     info([
-      `Your backend: ${home() ?? "none yet"} (backends: ${backendNames().join(", ") || "none"})`,
+      `Your backend: ${home() ?? "none yet"} — keys without a backend of their own ask it (/settings backend)`,
       "Keys:",
       ...lines,
-      ...(free.length > 0 ? [`Free: ${free.join(" ")} — /backend <key> sets one up`] : []),
+      ...(free.length > 0 ? [`Free: ${free.join(" ")} — ${SETUP} new <key> sets one up`] : []),
     ].join("\n"));
   };
 
-  deps.advise("command:/backend", (next, args: string = "") => {
-    const words = args.split(/\s+/).filter(Boolean);
+  /** `/settings keys …`: the words after `keys`. */
+  const keysSectionHandler = (args: string): void => {
+    let words = args.split(/\s+/).filter(Boolean);
     if (words.length === 0) return summary();
-    const [first, field, ...rest] = words;
-    if (first === "default") {
-      if (!field) return info(`Your backend: ${home() ?? "none yet"}. Switch with /backend default <backend>.`);
-      return next(field);
+    if (words[0] === "new") {
+      if (words.length === 1) {
+        const free = freeKeys();
+        return info(free.length > 0
+          ? `Free: ${free.join(" ")} — ${SETUP} new <key> <field> <value> sets one up`
+          : "No key is free: every key is set up");
+      }
+      words = words.slice(1);
     }
-    if (!SAFE_TRIGGERS.includes(first!)) return next(args);
-    if (!field) return info(`${first}: ${keyLine(first!)}\nSet it with /backend ${first} <${FIELDS.join("|")}> …`);
-    if (field === "remove") return removeKey(first!);
-    return setField(first!, field, rest.join(" "));
+    const [key, field, ...rest] = words;
+    if (!SAFE_TRIGGERS.includes(key!)) {
+      return error(`${SETUP}: no key "${key}" (keys: ${SAFE_TRIGGERS.join(" ")}, or new)`);
+    }
+    if (!field) return info(`${key}: ${keyLine(key!)}\nSet it with ${SETUP} ${key} <${FIELDS.join("|")}> …`);
+    if (field === "remove") return removeKey(key!);
+    return setField(key!, field, rest.join(" "));
+  };
+
+  bus.emit("settings:register-section", {
+    name: "keys",
+    order: 10,
+    description: keysSummary,
+    menu: keysSectionMenu,
+    handler: keysSectionHandler,
   });
+
+  // Your backend is the one you chose, also while a pinned key's query has
+  // another one active: /settings backend and /backend mark it.
+  deps.define("backend:home", () => home() ?? null);
 
   syncKeyCommands();
 }

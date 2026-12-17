@@ -1,4 +1,4 @@
-/** /backend sets up the agent-mode keys: menus, saved changes, live reload. */
+/** /settings keys sets up the agent-mode keys: menus, saved changes, live reload. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -48,16 +48,16 @@ async function setup(agentModes: Record<string, unknown> = {}) {
   core.bus.on("ui:info", ({ message }) => infos.push(message));
   core.bus.on("ui:error", ({ message }) => errors.push(message));
   const modes = mountAgentModes(core.bus, () => settings.get(), { call: ctx.call });
-  /** How often /backend registered the modes again (the picker must not). */
+  /** How often /settings keys registered the modes again (the picker must not). */
   const reloads: number[] = [];
   registerKeySetup({
-    bus: core.bus, call: ctx.call, advise: ctx.advise, settings,
+    bus: core.bus, call: ctx.call, define: ctx.define, settings,
     modes: { ...modes, reload: () => { reloads.push(1); modes.reload(); } },
   });
   const menu = (args: string) => core.bus.emitPipe("autocomplete:request", {
-    buffer: `/backend ${args}`, command: "/backend", commandArgs: args, items: [],
-  }).items.map((item) => ({ ...item, name: item.name.slice("/backend ".length) }));
-  const run = (args: string) => core.bus.emit("command:execute", { name: "/backend", args });
+    buffer: `/settings keys ${args}`, command: "/settings", commandArgs: `keys ${args}`, items: [],
+  }).items.map((item) => ({ ...item, name: item.name.slice("/settings keys ".length) }));
+  const run = (args: string) => core.bus.emit("command:execute", { name: "/settings", args: `keys ${args}` });
   /** The `/`-commands of the keys, as typing `/` lists them. */
   const commands = () => core.bus.emitPipe("autocomplete:request", {
     buffer: "/", command: null, commandArgs: null, items: [],
@@ -71,18 +71,47 @@ async function setup(agentModes: Record<string, unknown> = {}) {
   return { core, settings, live, infos, errors, menu, run, keys, reloads, commands, keyMenu, runKey };
 }
 
-test("/backend lists your backend, then every key: its own ones, aliases, free ones", async () => {
+test("/settings keys lists the keys that exist, own ones then aliases, then new for the free ones", async () => {
   const s = await setup({ "#": ">", "-": { label: "claude", backend: "claude-code" } });
   const items = s.menu("");
-  assert.deepEqual(items.map((i) => i.name), ["default", ">", "-", "?", "#", "<", "+", ",", "'", "\"", "=", "@"]);
+  assert.deepEqual(items.map((i) => i.name), [">", "-", "?", "#", "new"]);
   const about = Object.fromEntries(items.map((i) => [i.name, i.description]));
-  assert.equal(about.default, "pi — your backend: keys without their own ask it");
-  assert.equal(about[">"], "agent · pi (default) · read-write · also #");
+  assert.equal(about[">"], "agent · pi (your backend) · read-write · also #");
   assert.equal(about["-"], "claude · claude-code · read-write");
-  assert.equal(about["?"], "explain · pi (default) → ash · terminal only");
+  assert.equal(about["?"], "explain · pi (your backend) → ash · terminal only");
   assert.equal(about["#"], "opens > (agent)");
-  assert.equal(about["@"], "free — set it up");
+  assert.equal(about.new, "set up a free key: < + , ' \" = @");
   assert.ok(items.every((i) => i.menu), "each opens its next menu");
+
+  // new: the free keys, each in its colour; a pick opens its fields.
+  const free = s.menu("new ");
+  assert.deepEqual(free.map((i) => i.name), ["new <", "new +", "new ,", "new '", "new \"", "new =", "new @"]);
+  assert.equal(strip(free.at(-1)!.description!), "■ bright-blue — pick what to set first");
+  assert.deepEqual(s.menu("new @ ").map((i) => i.name.slice(4)), s.menu("@ ").map((i) => i.name));
+  assert.deepEqual(s.menu("new @ access ").map((i) => i.name.slice(4)), s.menu("@ access ").map((i) => i.name));
+
+  // The keys row of /settings: the keys that exist, and how many are free.
+  const top = s.core.bus.emitPipe("autocomplete:request", {
+    buffer: "/settings ", command: "/settings", commandArgs: "", items: [],
+  }).items;
+  assert.deepEqual(top.map((i) => i.name).slice(0, 2), ["/settings keys", "/settings backend"]);
+  assert.equal(top[0]!.description, "> agent · - claude · ? explain · # opens > — 7 free");
+});
+
+test("new <key> sets up a free key as <key> does; with every key set up there is no new", async () => {
+  const s = await setup();
+  s.run("new @ access r");
+  assert.deepEqual(s.keys()["@"], { readOnly: true });
+  assert.equal(s.infos.at(-1), "@ (new key): access read-only (saved)");
+  assert.ok(s.menu("").some((i) => i.name === "@"), "@ is listed with the keys now");
+  assert.ok(!s.menu("new ").some((i) => i.name === "new @"), "and no longer free");
+  s.run("new");
+  assert.equal(s.infos.at(-1), "Free: < # - + , ' \" = — /settings keys new <key> <field> <value> sets one up");
+
+  const full = await setup(Object.fromEntries(["<", "+", ",", "'", "\"", "=", "@", "#", "-"].map((key) => [key, ">"])));
+  assert.ok(!full.menu("").some((i) => i.name === "new"));
+  full.run("new");
+  assert.equal(full.infos.at(-1), "No key is free: every key is set up");
 });
 
 test("a key's menu lists its fields; a field's menu its values, with what each backend can enforce", async () => {
@@ -97,7 +126,7 @@ test("a key's menu lists its fields; a field's menu its values, with what each b
   assert.match(access[1]!.description, /^read-only.* — pi cannot enforce read-only: answers on ash/);
   const backends = s.menu("? backend ");
   assert.deepEqual(backends.map((i) => i.name), ["? backend default", "? backend ash", "? backend claude-code", "? backend pi"]);
-  assert.equal(backends[0]!.description, "pi: follows /backend default; cannot enforce terminal-only: answers on ash (active)");
+  assert.equal(backends[0]!.description, "your backend, pi: follows /settings backend; cannot enforce terminal-only: answers on ash (active)");
   assert.equal(backends[2]!.description, "");
   assert.equal(s.menu("? backend c").length, 1, "typing filters the level");
 });
@@ -151,7 +180,7 @@ test("a free key becomes a key; remove takes it away; a built-in key turns off; 
   s.run("? remove");
   assert.equal(s.keys()["?"], false);
   assert.equal(s.live.has("?"), false);
-  assert.equal(s.menu("").find((i) => i.name === "?")!.description, "free — set it up");
+  assert.ok(s.menu("new ").some((i) => i.name === "new ?"), "? is free now");
   s.run("? access t");
   assert.deepEqual(s.keys()["?"], { terminalOnly: true });
 
@@ -172,18 +201,38 @@ test("an alias set up becomes a key of its own, a copy of the mode it opened; re
   assert.match(s.infos.at(-1)!, /- removed, and its aliases =/);
 });
 
-test("/backend <backend> and /backend default <backend> still switch your backend; bare /backend sums the keys up", async () => {
+test("/backend only switches your backend, as /settings backend does; bare /settings keys sums the keys up", async () => {
   const s = await setup();
-  s.run("default claude-code");
+  const backendMenu = () => s.core.bus.emitPipe("autocomplete:request", {
+    buffer: "/backend ", command: "/backend", commandArgs: "", items: [],
+  }).items;
+  const settingsRow = () => s.core.bus.emitPipe("autocomplete:request", {
+    buffer: "/settings ", command: "/settings", commandArgs: "", items: [],
+  }).items.find((i) => i.name === "/settings backend")!.description;
+  assert.deepEqual(backendMenu().map((i) => i.name), ["/backend ash", "/backend claude-code", "/backend pi"]);
+  assert.ok(backendMenu().every((i) => !i.menu), "one level: no keys behind it");
+
+  s.core.bus.emit("command:execute", { name: "/backend", args: "claude-code" });
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(s.settings.get().defaultBackend, "claude-code");
-  assert.equal(s.menu("")[0]!.description, "claude-code — your backend: keys without their own ask it");
-  s.run("ash");
+  assert.equal(settingsRow(), "claude-code — your backend; a key without a backend of its own asks it (installed: ash, claude-code, pi)");
+  assert.match(s.menu("")[0]!.description!, /^agent · claude-code \(your backend\)/);
+
+  s.core.bus.emit("command:execute", { name: "/settings", args: "backend ash" });
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(s.settings.get().defaultBackend, "ash");
+
+  // A key's query on another backend (not persisted) leaves yours marked.
+  s.core.bus.emit("config:switch-backend", { name: "pi", persist: false });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(backendMenu().filter((i) => i.active).map((i) => i.name), ["/backend ash"]);
+
   s.run("");
   const summary = strip(s.infos.at(-1)!);
-  assert.match(summary, /^Your backend: ash \(backends: ash, claude-code, pi\)\nKeys:\n {2}> {2}agent · ash \(default\) · read-write\n {2}\? {2}explain · ash \(default\) · terminal only\nFree: /);
+  assert.match(summary, /^Your backend: ash — keys without a backend of their own ask it \(\/settings backend\)\nKeys:\n {2}> {2}agent · ash \(your backend\) · read-write\n {2}\? {2}explain · ash \(your backend\) · terminal only\nFree: < # - \+ , ' " = @ — \/settings keys new <key> sets one up$/);
+
+  s.run("nope");
+  assert.equal(s.errors.at(-1), "/settings keys: no key \"nope\" (keys: > < # - + , ' \" ? = @, or new)");
 });
 
 test("wrong values are refused with what is allowed, and nothing is saved", async () => {
@@ -192,9 +241,9 @@ test("wrong values are refused with what is allowed, and nothing is saved", asyn
   s.run("? backend nope");
   s.run("? colour red");
   assert.deepEqual(s.errors, [
-    "/backend ? access: one of rw, r, j, t",
+    "/settings keys ? access: one of rw, r, j, t",
     "No backend \"nope\" (available: ash, claude-code, pi)",
-    "/backend ?: set one of backend, model, access, web, history, color, prompt, prompt-mode, label, remove",
+    "/settings keys ?: set one of backend, model, access, web, history, color, prompt, prompt-mode, label, remove",
   ]);
   assert.equal("?" in s.keys(), false);
 });
@@ -239,18 +288,21 @@ test("prompt: the built-in one, a file from ~/.agent-sh/prompts or typed text; p
   s.run("? prompt text");
   s.run("? prompt-mode replace");
   assert.deepEqual(s.errors, [
-    `/backend ? prompt: no file ${join(prompts, "nope.md")}`,
-    "/backend ? prompt text: type the instructions after it",
-    "/backend ? prompt-mode: only for a key with a prompt of its own (set prompt first)",
+    `/settings keys ? prompt: no file ${join(prompts, "nope.md")}`,
+    "/settings keys ? prompt text: type the instructions after it",
+    "/settings keys ? prompt-mode: only for a key with a prompt of its own (set prompt first)",
   ]);
   assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true });
 });
 
-test("typing /backend @ completes the key, not files: a command with a menu owns its words", async () => {
+test("typing /settings keys @ completes the key, not files: a command with a menu owns its words", async () => {
   const { default: activateFileAutocomplete } = await import("../../src/extensions/file-autocomplete.js");
-  const s = await setup();
+  const s = await setup({ "@": { label: "fix" } });
   activateFileAutocomplete(s.core.extensionContext({ quit: () => {} }));
   assert.deepEqual(s.menu("@").map((i) => i.name), ["@"]);
+  // A free key completes after new; nothing else claims the word.
+  assert.deepEqual(s.menu("new =").map((i) => i.name), ["new ="]);
+  assert.deepEqual(s.menu("=").map((i) => i.name), [], "a free key is not listed with the keys, and no file either");
   // Elsewhere @ still completes files (the tests run in the repo).
   const elsewhere = s.core.bus.emitPipe("autocomplete:request", { buffer: "look at @pack", command: null, commandArgs: null, items: [] });
   assert.ok(elsewhere.items.some((i) => i.name.startsWith("package")));
@@ -280,7 +332,7 @@ test("a jailed key has a web field: on, off, or the jail settings' default; it s
 
 // ── the ← picker's changes, saved to settings.json ──────────────────
 
-test("the picker's access change is saved as /backend saves it, without reloading the modes", async () => {
+test("the picker's access change is saved as /settings keys saves it, without reloading the modes", async () => {
   const s = await setup();
   s.core.bus.emit("agent-modes:save", { key: "?", access: "rw" });
   assert.deepEqual(s.keys()["?"], { label: "explain" }, "read-write: no terminalOnly left");
@@ -385,9 +437,9 @@ test("color: a name or a hex is saved as typed, default takes it back, junk is r
   s.run("? color hex nope");
   s.run("? color #ff88");
   assert.deepEqual(s.errors.slice(before), [
-    "/backend ? color: a name (red, orange, …), #rrggbb, or default",
-    "/backend ? color: a name (red, orange, …), #rrggbb, or default",
-    "/backend ? color: a name (red, orange, …), #rrggbb, or default",
+    "/settings keys ? color: a name (red, orange, …), #rrggbb, or default",
+    "/settings keys ? color: a name (red, orange, …), #rrggbb, or default",
+    "/settings keys ? color: a name (red, orange, …), #rrggbb, or default",
   ]);
   assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true, color: "#ff8800" }, "nothing changed");
   assert.equal(s.reloads.length, 6, "only the good values registered the modes again");
@@ -396,7 +448,7 @@ test("color: a name or a hex is saved as typed, default takes it back, junk is r
 test("a key with a colour says so in its line; the summary draws each sign in its key's colour", async () => {
   const s = await setup({ "?": { color: "orange" }, "-": { color: "purple" }, "#": "-" });
   s.run("-");
-  assert.match(s.infos.at(-1)!, /agent - · pi \(default\) · read-write · colour purple/);
+  assert.match(s.infos.at(-1)!, /agent - · pi \(your backend\) · read-write · colour purple/);
   s.run("");
   const summary = s.infos.at(-1)!;
   assert.ok(summary.includes("\x1b[38;5;141m-\x1b[0m"), "the key's own setting");
@@ -419,7 +471,7 @@ test("every key that exists has a command of its own — the own keys and the al
   assert.equal(about["/@"], undefined, "@ is free");
 });
 
-test("/backend @ backend ash gives @ its command; remove takes it away; a new label shows in it", async () => {
+test("/settings keys @ backend ash gives @ its command; remove takes it away; a new label shows in it", async () => {
   const s = await setup();
   const names = () => s.commands().map((item) => item.name).sort();
   assert.deepEqual(names(), ["/?", "/>"].sort());
@@ -438,7 +490,7 @@ test("/backend @ backend ash gives @ its command; remove takes it away; a new la
   assert.deepEqual(s.errors, []);
 });
 
-test("/<key> <field> <value> saves what /backend <key> <field> <value> saves; a backend name alone picks it", async () => {
+test("/<key> <field> <value> saves what /settings keys <key> <field> <value> saves; a backend name alone picks it", async () => {
   const byBackend = await setup();
   byBackend.run("? access r");
 
@@ -468,7 +520,7 @@ test("/<key> with no field or backend says so, with what it takes, and saves not
   assert.deepEqual(s.keys(), before, "nothing saved");
 });
 
-test("/<key> opens the key's menu: print first, then the rows /backend <key> opens; a field the same values", async () => {
+test("/<key> opens the key's menu: print first, then the rows /settings keys <key> opens; a field the same values", async () => {
   const s = await setup();
   const rows = s.keyMenu("?");
   assert.equal(rows.length, s.menu("? ").length + 1);

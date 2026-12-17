@@ -60,7 +60,7 @@ declare module "../core/event-bus.js" {
     /** The user opened mode `id` with `key` (a trigger or an alias): the folder its prompt works in is taken now. */
     "input-mode:activate": { id: string; key: string };
     /** Take the mode `id` back: its trigger and aliases open nothing until
-     *  a mode registers them again (agent modes after /backend changed a key). */
+     *  a mode registers them again (agent modes after /settings keys changed a key). */
     "input-mode:unregister": { id: string };
     /** `!command` typed in a mode with shellEscape: the command was sent to
      *  the shell prompt (it has not finished yet). */

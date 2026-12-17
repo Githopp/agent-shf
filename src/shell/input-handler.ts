@@ -224,7 +224,7 @@ export class InputHandler {
   private autocompleteItems: { name: string; description: string; active?: boolean; menu?: boolean; edit?: boolean }[] = [];
   /** Set while a bare command's choices are open as a menu (see openCommandMenu). */
   private commandMenu = false;
-  /** The mode's settings menu (`/backend ?`) while ← past the picker's
+  /** The mode's settings menu (`/settings keys ?`) while ← past the picker's
    *  leftmost choice has it open: Esc in one of its fields and a field set
    *  come back to it; Esc on it closes it. */
   private settingsMenu: string | null = null;
@@ -834,7 +834,7 @@ export class InputHandler {
       const name = spaceIdx === -1 ? query : query.slice(0, spaceIdx);
       const args = spaceIdx === -1 ? "" : query.slice(spaceIdx + 1).trim();
       this.bus.emit("command:execute", { name, args });
-      // The command may have registered the mode again (/backend changing a
+      // The command may have registered the mode again (/settings keys changing a
       // key) or taken it away: return to it by id.
       const again = currentMode.returnToSelf ? this.modesById.get(currentMode.id) : undefined;
       if (again) {
@@ -985,7 +985,7 @@ export class InputHandler {
 
   /** Draw the dropdown; while completing a command's argument, rows show
    *  just the word being chosen ("swift-1.5", not "/model swift-1.5";
-   *  "access", not "/backend ? access"). */
+   *  "access", not "/settings keys ? access"). */
   private drawDropdown(): void {
     const buf = this.editor.text;
     const space = buf.lastIndexOf(" ");
@@ -1055,7 +1055,7 @@ export class InputHandler {
 
   /**
    * A bare `/command` whose argument has choices (anything answering
-   * autocomplete:request for it, e.g. /model, /thinking, /backend) opens
+   * autocomplete:request for it, e.g. /model, /thinking, /settings) opens
    * those choices as a menu instead of running: ↑↓ move, typing filters,
    * enter runs the command with the pick, esc closes the menu. `select`
    * names the item to start on, else the current setting.
@@ -1072,7 +1072,7 @@ export class InputHandler {
       items: [],
     });
     // A bare command opens any choices; one with arguments opens only the
-    // next level of its menu (/backend ? → its fields), never completions an
+    // next level of its menu (/settings keys ? → its fields), never completions an
     // extension offers for whatever follows.
     if (items.length === 0 || (args && !items.every((it) => it.menu))) return false;
     this.editor.setText(`${query} `);
@@ -1099,7 +1099,7 @@ export class InputHandler {
     const selected = this.autocompleteItems[this.autocompleteIndex];
     if (!selected) return undefined;
 
-    // A menu's @ key (/backend @) is a choice, not a file to complete.
+    // A menu's @ key (/settings keys @) is a choice, not a file to complete.
     const atPos = this.editor.text.lastIndexOf("@");
     const isFileAc = !selected.menu &&
       atPos >= 0 &&
@@ -1161,7 +1161,7 @@ export class InputHandler {
         }
         if (key === "prev" || key === "next") picker.cycle(key === "prev" ? -1 : 1);
         // ← past the leftmost choice keeps the picks and opens the mode's
-        // settings (/backend <key>) in the input.
+        // settings (/settings keys <key>) in the input.
         else if (key === "left" && !picker.focus?.(-1) && picker.settings) {
           const settings = picker.settings();
           this.picking = null;
@@ -1267,7 +1267,7 @@ export class InputHandler {
           // Use editor.text (not act.buffer) so autocomplete selections take effect.
           const query = this.editor.text.trim();
           if (applied?.edit) {
-            // A pick that leaves the rest to type (/backend ? label …).
+            // A pick that leaves the rest to type (/settings keys ? label …).
             this.commandMenu = false;
             this.editor.setText(`${query} `);
             this.renderModeInput();

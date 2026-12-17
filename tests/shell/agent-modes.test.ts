@@ -306,7 +306,7 @@ test("without ash to answer in its place, a mode its backend cannot enforce is r
   await flush();
   assert.deepEqual(h.submits, []);
   assert.match(h.refusals.at(-1)!, /needs terminal-only, which backend "pi" cannot enforce — not sent/);
-  assert.match(h.refusals.at(-1)!, /ash, which could answer it instead, is not available here; choose another backend for this key in \/backend/);
+  assert.match(h.refusals.at(-1)!, /ash, which could answer it instead, is not available here; choose another backend for this key in \/settings keys/);
 });
 
 test("? on pi: the card says ash answers and why; ← ↑↓ steps ash's models, and the pick stays with ash", async () => {
@@ -326,11 +326,11 @@ test("? on pi: the card says ash answers and why; ← ↑↓ steps ash's models,
   assert.deepEqual(h.submits, [{ query: "q", terminalOnly: true }]);
 });
 
-test("← past the leftmost switch opens /backend for the mode's own key, also when an alias opened it", () => {
+test("← past the leftmost switch opens /settings keys for the mode's own key, also when an alias opened it", () => {
   const modes = registerAgentModes(captureModes().bus, resolveAgentModes({ "#": "?" }));
   const explain = modes.find((m) => m.trigger === "?")!;
-  assert.equal(explain.picker!("?")!.settings!(), "/backend ?");
-  assert.equal(explain.picker!("#")!.settings!(), "/backend ?", "the alias's picks are saved to ? too");
+  assert.equal(explain.picker!("?")!.settings!(), "/settings keys ?");
+  assert.equal(explain.picker!("#")!.settings!(), "/settings keys ?", "the alias's picks are saved to ? too");
 });
 
 test("a terminal-only mode leaves after the answer; > opens again", () => {
