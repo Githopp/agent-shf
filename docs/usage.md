@@ -694,7 +694,7 @@ session, an overlay — has no footer and draws as before.
 | `normal` | the default, as before: the query box, the thinking, the tool lines and their output, the answer, the usage line. Its caps stay: tool output cut to `maxCommandOutputLines` lines, read output to `readOutputMaxLines`, diffs to `diffMaxLines`, and five members of a read or search batch |
 | `quiet` | the question and the answer only: no thinking, no tool lines or tool output, no usage line; a staged command still shows |
 | `full` | everything, nothing cut: the thinking text, each tool call's exact arguments under its line (pretty-printed JSON; a lone command as `$ <command>`), every line of the tool's output (no `… more lines`), whole diffs and every member of a read or search batch; long lines wrap instead of being cut |
-| `focus` | while the agent works, nothing of the turn: your question in a box, framed in the colour of the key you asked with, and under it the prompt line you type in. When the turn ends it is drawn in one piece, as `quiet` is: the question's box, the final answer, the commands it staged (`→ at your prompt: …`), errors and `(cancelled)` |
+| `focus` | while the agent works, nothing of the turn: your question in a box, framed in the colour of the key you asked with, and under it the prompt line you type in. When the turn ends it is drawn in one piece, as `quiet` is: the question's box (with the time the turn took), the final answer, the commands it staged (`→ at your prompt: …`), errors and `(cancelled)` |
 
 `/output quiet`, `/output normal`, `/output full` and `/output focus` set it
 and save it to `settings.json`; `/output` alone says which one is on. Ctrl-O
@@ -728,9 +728,10 @@ and save it and turn focus on.
 (`normal` when it is not known), and alone it never opens a menu.
 
 When the turn ends, it is drawn in one piece: the question's box (each
-question of the turn, also the ones you steered in), then the final answer —
-the text after the agent's last tool call; what it wrote before a tool call is
-narration and is left out — then the commands it staged
+question of the turn, also the ones you steered in; the last box keeps the time
+the whole turn took in its bottom border, as `╰──── 12s ╯`), then the final
+answer — the text after the agent's last tool call; what it wrote before a tool
+call is narration and is left out — then the commands it staged
 (`→ at your prompt: …`), errors and `(cancelled)`.
 
 A turn keeps the view it started in: switching the mode mid-turn applies from

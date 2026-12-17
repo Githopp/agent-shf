@@ -329,6 +329,25 @@ test("a focus turn shows only the question's box and your prompt: the work, and 
   h.kill();
 });
 
+test("a focus turn that ends keeps the time it took in its box: only the last question's box has it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const h = harness();
+  h.bus.emit("output:mode", { mode: "focus" });
+  modeTurn(h, "first question");
+  h.bus.emit("agent:query", { query: "second question" });
+  t.mock.timers.tick(12_400);
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "the answer\n" }] });
+  h.bus.emit("agent:processing-done", {});
+  await h.flush();
+
+  const after = everything(h);
+  const bottoms = after.filter((line) => line.startsWith("╰"));
+  assert.equal(bottoms.length, 2, `two boxes are drawn:\n${after.join("\n")}`);
+  assert.doesNotMatch(bottoms[0]!, /\d+s/, "the first question's box has no time");
+  assert.match(bottoms[1]!, /─ 12s ╯$/, `the last one keeps the turn's time:\n${after.join("\n")}`);
+  h.kill();
+});
+
 test("a message steered into a focus turn shows in the box at once, and both questions are drawn after it", async () => {
   const h = harness();
   h.bus.emit("output:mode", { mode: "focus" });

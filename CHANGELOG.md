@@ -297,7 +297,8 @@ Releases before this file are recorded in the git tags and GitHub releases.
   `/focus light|pulse|off` sets and saves it and turns focus on; `/focus`
   alone toggles focus, and off goes back to the mode that was on before.
   When the turn ends it is drawn in one piece: the question's box (each
-  question of the turn, the ones steered in too), the final answer — the text
+  question of the turn, the ones steered in too; the last one keeps the time
+  the turn took in its bottom border, as `12s`), the final answer — the text
   after the agent's last tool call; what it wrote before one was narration
   and is left out — then the commands it staged (`→ at your prompt: …`),
   errors and `(cancelled)`. A turn keeps the view it started in, and a turn

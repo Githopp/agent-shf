@@ -43,6 +43,10 @@ export interface BoxFrameOptions {
   titleRight?: string;
   /** Footer lines shown below a divider, inside the box. */
   footer?: string[];
+  /** Text shown on the right of the bottom border (pre-styled, e.g. a dim
+   *  "12s"), placed as titleRight is on top. Left out when the border has
+   *  no room for it. */
+  bottomRight?: string;
   /** Raw bg ANSI open code (e.g. "\x1b[48;2;40;50;40m"). When set, fills
    *  the frame interior with this bg and rewrites internal `\x1b[49m` /
    *  `\x1b[0m` resets so per-cell colors in content don't punch holes. */
@@ -108,8 +112,16 @@ export function renderBoxFrame(content: string[], opts: BoxFrameOptions): string
     }
   }
 
-  // Bottom border
-  output.push(paintBg(`${bc}${b.bl}${b.h.repeat(width - 2)}${b.br}${p.reset}`, bg));
+  // Bottom border (with optional right text, at least one dash before it)
+  const bottomVis = opts.bottomRight ? visibleLen(opts.bottomRight) + 2 : 0;
+  if (bottomVis > 0 && width - 2 - bottomVis >= 1) {
+    const rightPart = `${p.reset} ${opts.bottomRight} ${bc}`;
+    output.push(
+      paintBg(`${bc}${b.bl}${b.h.repeat(width - 2 - bottomVis)}${rightPart}${b.br}${p.reset}`, bg),
+    );
+  } else {
+    output.push(paintBg(`${bc}${b.bl}${b.h.repeat(width - 2)}${b.br}${p.reset}`, bg));
+  }
 
   return output;
 }

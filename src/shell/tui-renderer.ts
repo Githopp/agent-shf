@@ -315,8 +315,9 @@ export default function activate(ctx: ExtensionContext): void {
   /** `icon`: the sign of the input mode the query came from, styled as the
    *  prompt shows it, and `color` that mode's colour, which the frame and
    *  the query take on; `❯` and the palette's accent when no input mode is
-   *  behind the query (a remote session, a script). */
-  define("tui:render-user-query", (query: string, width: number, modelLabel: string | undefined, icon?: string, color?: string): string[] => {
+   *  behind the query (a remote session, a script). `footerRight` is drawn
+   *  dim in the bottom border: the time a focus turn took. */
+  define("tui:render-user-query", (query: string, width: number, modelLabel: string | undefined, icon?: string, color?: string, footerRight?: string): string[] => {
     const c = color ?? p.accent;
     const contentW = width - 4;
     let lines: string[] = [];
@@ -336,6 +337,7 @@ export default function activate(ctx: ExtensionContext): void {
       borderColor: c,
       title: icon ?? `${c}${p.bold}❯${p.reset}`,
       titleRight: modelLabel,
+      bottomRight: footerRight ? `${p.dim}${footerRight}${p.reset}` : undefined,
     });
   });
 
@@ -828,9 +830,11 @@ export default function activate(ctx: ExtensionContext): void {
     return undefined;
   }
 
-  function showUserQuery(query: string): void {
+  /** Draw the question's box; `footerRight` goes in its bottom border (the
+   *  time a focus turn took). */
+  function showUserQuery(query: string, footerRight?: string): void {
     const querySurface = compositor.surface("query");
-    const framed: string[] = ctx.call("tui:render-user-query", query, querySurface.columns, queryModelLabel(), turnMode?.icon, turnMode?.color);
+    const framed: string[] = ctx.call("tui:render-user-query", query, querySurface.columns, queryModelLabel(), turnMode?.icon, turnMode?.color, footerRight);
     if (framed.length > 0) {
       querySurface.write("\n");
       for (const line of framed) {
@@ -1335,8 +1339,11 @@ export default function activate(ctx: ExtensionContext): void {
 
   /** Draw a focus turn that has ended: the questions it asked, then the answer
    *  in one piece, as a quiet turn would have drawn it live. The footer goes
-   *  first, so what is drawn lands at the end of the output. */
+   *  first, so what is drawn lands at the end of the output. The last
+   *  question's box keeps the time the turn took in its bottom border, where
+   *  the live box counted it. */
   function drawFocusTurn(): void {
+    const took = formatElapsed(Date.now() - s.dockStart);
     const queries = s.focusQueries;
     const answer = s.focusAnswer;
     const staged = s.focusStaged;
@@ -1346,7 +1353,7 @@ export default function activate(ctx: ExtensionContext): void {
     resetFocus();
 
     s.isThinking = false;
-    for (const query of queries) showUserQuery(query);
+    queries.forEach((query, i) => showUserQuery(query, i === queries.length - 1 && took ? took : undefined));
     startAgentResponse();
     for (const block of answer) {
       if (block.type === "text") {
