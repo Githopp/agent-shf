@@ -95,4 +95,11 @@ test("fetchModels: the API's models wait disabled; settings and /models enable t
   assert.deepEqual(r.errors, ["mist lists no model embed"]);
   // /models mist lists the catalog with each model's state.
   assert.equal(r.infos.at(-1), "mist\n  ○ beta-2501  disabled · 262k · image · think off/high\n  ● gamma  enabled · 131k");
+
+  // /settings models: the same lists and the same command, and a row that
+  // says how many each provider enables.
+  assert.equal(r.section.description, "mist 1 of 2 — the models the model picker offers");
+  assert.deepEqual(r.section.providers, [{ value: "mist", description: "1 of 2 enabled" }]);
+  assert.deepEqual(r.section.models, ["beta-2501", "gamma"]);
+  assert.equal(r.section.sameAsModels, true);
 });

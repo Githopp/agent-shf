@@ -2,7 +2,8 @@
  * Output modes: how much of a turn is drawn (`outputMode` in settings).
  *
  * `/output clean|normal|full|focus` picks one and saves it, like `/theme`;
- * `/output` alone says the current mode. Ctrl-O cycles normal → full → clean →
+ * `/output` alone says the current mode. The `output` and `focus` sections
+ * of `/settings` set the same two settings from menus. Ctrl-O cycles normal → full → clean →
  * focus → normal. `/focus` toggles focus and picks how its frame moves
  * (`focusAnimation` in settings). The renderer draws from `output:mode` and
  * `output:focus-animation` (and the settings at startup); this extension only
@@ -38,6 +39,21 @@ const CYCLE: OutputMode[] = ["normal", "full", "clean", "focus"];
 
 const ANIMATIONS: FocusAnimation[] = ["light", "pulse", "off"];
 
+/** Each mode in a few words, for the /settings output menu. */
+const MODE_TEXT: Record<OutputMode, string> = {
+  clean: "your question and the answer only",
+  normal: "the agent's work too, long output cut",
+  full: "nothing cut: thinking, each call's arguments, whole output",
+  focus: "only your question while the agent works, then the answer",
+};
+
+/** Each animation in a few words, for the /settings focus menu. */
+const ANIMATION_TEXT: Record<FocusAnimation, string> = {
+  light: "a light runs around the frame",
+  pulse: "the frame slowly brightens and dims",
+  off: "a still frame",
+};
+
 function isMode(value: string): value is OutputMode {
   return (MODES as string[]).includes(value);
 }
@@ -71,7 +87,8 @@ export default function activate(ctx: ExtensionContext): void {
     bus.emit("ui:info", { message: `Focus: ${animation} (${saved ? "saved as default" : "this session only; settings not saved"})` });
   }
 
-  ctx.registerCommand("/output", `How much of a turn is drawn (${MODES.join(", ")})`, (args) => {
+  /** /output and /settings output: alone, say the mode; else set it. */
+  function outputCommand(args: string): void {
     const name = args.trim().toLowerCase();
     if (!name) {
       bus.emit("ui:info", { message: `Output: ${mode}. Modes: ${MODES.join(", ")}` });
@@ -82,7 +99,17 @@ export default function activate(ctx: ExtensionContext): void {
       return;
     }
     announce(apply(name));
-  });
+  }
+
+  /** Set and save the focus frame's animation; false: not saved. */
+  function setAnimation(next: FocusAnimation): boolean {
+    animation = next;
+    const saved = updateSettings({ focusAnimation: next });
+    bus.emit("output:focus-animation", { animation: next });
+    return saved;
+  }
+
+  ctx.registerCommand("/output", `How much of a turn is drawn (${MODES.join(", ")})`, outputCommand);
 
   // `/focus` alone toggles; `/focus light|pulse|off` picks the frame's
   // animation and turns focus on. One info line either way.
@@ -96,11 +123,42 @@ export default function activate(ctx: ExtensionContext): void {
       bus.emit("ui:error", { message: `Unknown focus animation: ${wanted}. Animations: ${ANIMATIONS.join(", ")}` });
       return;
     }
-    animation = wanted;
-    const saved = updateSettings({ focusAnimation: wanted });
-    bus.emit("output:focus-animation", { animation: wanted });
+    const saved = setAnimation(wanted);
     if (mode !== "focus") apply("focus");
     announceAnimation(saved);
+  });
+
+  bus.emit("settings:register-section", {
+    name: "output",
+    order: 40,
+    description: () => `${mode} — how much of a turn is drawn (Ctrl-O cycles it)`,
+    menu: (words) => (words.length > 0 ? [] : MODES.map((name) => ({
+      value: name, description: MODE_TEXT[name], active: name === mode,
+    }))),
+    handler: outputCommand,
+  });
+
+  // Only the setting: unlike /focus <animation>, it leaves the output mode
+  // as it is, so it can be set before focus is turned on.
+  bus.emit("settings:register-section", {
+    name: "focus",
+    order: 50,
+    description: () => `${animation} — how the frame moves in focus output`,
+    menu: (words) => (words.length > 0 ? [] : ANIMATIONS.map((name) => ({
+      value: name, description: ANIMATION_TEXT[name], active: name === animation,
+    }))),
+    handler: (args) => {
+      const wanted = args.trim().toLowerCase();
+      if (!wanted) {
+        bus.emit("ui:info", { message: `Focus: ${animation}. Animations: ${ANIMATIONS.join(", ")}` });
+        return;
+      }
+      if (!isAnimation(wanted)) {
+        bus.emit("ui:error", { message: `Unknown focus animation: ${wanted}. Animations: ${ANIMATIONS.join(", ")}` });
+        return;
+      }
+      announceAnimation(setAnimation(wanted));
+    },
   });
 
   // Modes complete (/output c → /output clean; all four after a space) and so

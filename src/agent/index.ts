@@ -572,45 +572,69 @@ export default function agentBackend(ctx: ExtensionContext): void {
     ].filter(Boolean).join(" · ");
   };
 
+  /** /models and /settings models: a provider, then its models. */
+  const modelsMenu = (words: string[]) => {
+    const views = catalogView();
+    if (words.length === 0) {
+      return views.map((v) => ({
+        value: v.provider,
+        description: v.fetched
+          ? `${v.models.filter((m) => m.enabled).length} of ${v.models.length} enabled`
+          : "not fetched yet",
+      }));
+    }
+    const view = words.length === 1 ? views.find((v) => v.provider === words[0]) : undefined;
+    return view?.models.map((m) => ({ value: m.id, description: describeModel(m) })) ?? [];
+  };
+
+  /** The `models` row of /settings: each fetching provider, how many it enables. */
+  const modelsSummary = (): string => {
+    const views = catalogView();
+    if (views.length === 0) return 'none: no provider fetches its models ("fetchModels": true in settings.json)';
+    const each = views.map((v) => v.fetched
+      ? `${v.provider} ${v.models.filter((m) => m.enabled).length} of ${v.models.length}`
+      : `${v.provider} not fetched yet`);
+    return `${each.join(" · ")} — the models the model picker offers`;
+  };
+
+  /** /models and /settings models: a provider and a model switch that model
+   *  on or off; a provider alone, or nothing, lists the models. */
+  const modelsCommand = (args: string): void => {
+    const [provider, id] = args.trim().split(/\s+/).filter(Boolean);
+    if (provider && id) {
+      toggleCatalogModel(provider, id);
+      return;
+    }
+    const views = catalogView().filter((v) => !provider || v.provider === provider);
+    if (views.length === 0) {
+      bus.emit("ui:info", { message: provider
+        ? `${provider} does not fetch its models (set "fetchModels": true on it in settings.json)`
+        : 'No provider fetches its models: set "fetchModels": true on one in settings.json' });
+      return;
+    }
+    const lines: string[] = [];
+    for (const v of views) {
+      lines.push(`${v.provider}${v.fetched ? "" : " (not fetched yet)"}`);
+      for (const m of v.models) lines.push(`  ${m.enabled ? "●" : "○"} ${m.id}  ${describeModel(m)}`);
+      for (const id of v.unlisted) lines.push(`  ● ${id}  enabled${v.fetched ? " · not in the list the API gave" : ""}`);
+    }
+    bus.emit("ui:info", { message: lines.join("\n") });
+  };
+
   const registerModelsCommand = () => {
     bus.emit("command:unregister", { name: "/models" });
     bus.emit("command:register", {
       name: "/models",
       description: "The models a fetchModels provider's API lists: <provider> <model> enables or disables one",
-      menu: (words) => {
-        const views = catalogView();
-        if (words.length === 0) {
-          return views.map((v) => ({
-            value: v.provider,
-            description: v.fetched
-              ? `${v.models.filter((m) => m.enabled).length} of ${v.models.length} enabled`
-              : "not fetched yet",
-          }));
-        }
-        const view = words.length === 1 ? views.find((v) => v.provider === words[0]) : undefined;
-        return view?.models.map((m) => ({ value: m.id, description: describeModel(m) })) ?? [];
-      },
-      handler: (args) => {
-        const [provider, id] = args.trim().split(/\s+/).filter(Boolean);
-        if (provider && id) {
-          toggleCatalogModel(provider, id);
-          return;
-        }
-        const views = catalogView().filter((v) => !provider || v.provider === provider);
-        if (views.length === 0) {
-          bus.emit("ui:info", { message: provider
-            ? `${provider} does not fetch its models (set "fetchModels": true on it in settings.json)`
-            : 'No provider fetches its models: set "fetchModels": true on one in settings.json' });
-          return;
-        }
-        const lines: string[] = [];
-        for (const v of views) {
-          lines.push(`${v.provider}${v.fetched ? "" : " (not fetched yet)"}`);
-          for (const m of v.models) lines.push(`  ${m.enabled ? "●" : "○"} ${m.id}  ${describeModel(m)}`);
-          for (const id of v.unlisted) lines.push(`  ● ${id}  enabled${v.fetched ? " · not in the list the API gave" : ""}`);
-        }
-        bus.emit("ui:info", { message: lines.join("\n") });
-      },
+      menu: modelsMenu,
+      handler: modelsCommand,
+    });
+    bus.emit("settings:register-section", {
+      name: "models",
+      order: 60,
+      description: modelsSummary,
+      menu: modelsMenu,
+      handler: modelsCommand,
     });
   };
 

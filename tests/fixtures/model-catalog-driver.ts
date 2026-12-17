@@ -49,6 +49,11 @@ async function main() {
   core.bus.on("command:register" as never, (cmd: { name: string; handler: (args: string) => unknown }) => {
     if (cmd.name === "/models") modelsCommand = cmd.handler;
   });
+  type Section = { name: string; description: () => string; menu: (words: string[]) => Array<{ value: string; description?: string }>; handler: (args: string) => unknown };
+  let modelsSection: Section | undefined;
+  core.bus.on("settings:register-section" as never, (section: Section) => {
+    if (section.name === "models") modelsSection = section;
+  });
   const infos: string[] = [];
   core.bus.on("ui:info" as never, ({ message }: { message: string }) => { infos.push(message); });
   const errors: string[] = [];
@@ -82,9 +87,17 @@ async function main() {
   const disabled = { settings: settingsModels(), offered: offered().map((m) => m.id) };
   modelsCommand?.("mist embed");
   modelsCommand?.("mist");
+  // /settings models: the same menu and the same command.
+  modelsSection?.handler("mist");
+  const section = {
+    description: modelsSection?.description(),
+    providers: modelsSection?.menu([]),
+    models: modelsSection?.menu(["mist"]).map((m) => m.value),
+    sameAsModels: infos.at(-1) === infos.at(-2),
+  };
 
   server.close();
-  process.stdout.write(JSON.stringify({ before, after, cache, enabled, disabled, auth: auth[0], infos, errors }) + "\n");
+  process.stdout.write(JSON.stringify({ before, after, cache, enabled, disabled, section, auth: auth[0], infos, errors }) + "\n");
   process.exit(0);
 }
 

@@ -90,3 +90,23 @@ test("theme names complete once typed; a bare /theme has no menu, so it toggles"
   assert.deepEqual(ask("v").map((i) => i.name), ["/theme vibe"]);
   assert.deepEqual(ask(""), []);
 });
+
+test("/settings theme lists the themes, the active one marked; a pick applies and saves it; alone it says the theme", () => {
+  writeFileSync(join(HOME, "settings.json"), JSON.stringify({ theme: "default" }));
+  reloadSettings();
+  resetPalette();
+  const s = setup();
+  const ask = (args: string) => s.bus.emitPipe("autocomplete:request", {
+    buffer: `/settings ${args}`, command: "/settings", commandArgs: args, items: [],
+  }).items;
+  assert.equal(ask("").find((i) => i.name === "/settings theme")?.description, "default — the colours (default, vibe)");
+  assert.deepEqual(ask("theme ").map((i) => [i.name, !!i.active]), [["/settings theme default", true], ["/settings theme vibe", false]]);
+  s.bus.emit("command:execute", { name: "/settings", args: "theme vibe" });
+  assert.equal(palette.accent, VIBE_ACCENT);
+  assert.equal(saved(), "vibe");
+  assert.deepEqual(ask("theme ").filter((i) => i.active).map((i) => i.name), ["/settings theme vibe"]);
+  s.bus.emit("command:execute", { name: "/settings", args: "theme" });
+  assert.equal(palette.accent, VIBE_ACCENT, "alone it does not toggle");
+  assert.deepEqual(s.infos, ["Theme: vibe (saved as default)", "Theme: vibe. Themes: default, vibe"]);
+  applyTheme("default");
+});

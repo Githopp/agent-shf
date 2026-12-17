@@ -193,3 +193,36 @@ test("the focus animations complete after a prefix, the active one marked", () =
   assert.deepEqual(picked.map((i) => [i.description, i.active]), [["(active)", true]], "follows the pick");
   assert.deepEqual(ask(""), [], "still no menu once focus is on");
 });
+
+test("/settings output lists the modes with what each draws; a pick sets and saves it, as /output does", () => {
+  const s = setup("normal");
+  const ask = (args: string) => s.bus.emitPipe("autocomplete:request", {
+    buffer: `/settings ${args}`, command: "/settings", commandArgs: args, items: [],
+  }).items as { name: string; description?: string; active?: boolean }[];
+  assert.equal(ask("").find((i) => i.name === "/settings output")?.description, "normal — how much of a turn is drawn (Ctrl-O cycles it)");
+  const rows = ask("output ");
+  assert.deepEqual(rows.map((i) => i.name), ["/settings output clean", "/settings output normal", "/settings output full", "/settings output focus"]);
+  assert.deepEqual(rows.filter((i) => i.active).map((i) => i.name), ["/settings output normal"]);
+  assert.match(rows[0]!.description!, /^your question and the answer only/);
+  s.bus.emit("command:execute", { name: "/settings", args: "output full" });
+  assert.equal(saved(), "full");
+  assert.deepEqual(s.modes, ["full"]);
+  assert.deepEqual(s.infos, ["Output: full (saved as default)"]);
+});
+
+test("/settings focus sets and saves the animation only: the output mode stays", () => {
+  const s = setup("normal");
+  const ask = (args: string) => s.bus.emitPipe("autocomplete:request", {
+    buffer: `/settings ${args}`, command: "/settings", commandArgs: args, items: [],
+  }).items as { name: string; description?: string; active?: boolean }[];
+  assert.equal(ask("").find((i) => i.name === "/settings focus")?.description, "light — how the frame moves in focus output");
+  assert.deepEqual(ask("focus ").map((i) => [i.name.split(" ").pop(), !!i.active]), [["light", true], ["pulse", false], ["off", false]]);
+  s.bus.emit("command:execute", { name: "/settings", args: "focus pulse" });
+  assert.equal(onDisk().focusAnimation, "pulse");
+  assert.equal(saved(), "normal", "focus is not turned on");
+  assert.deepEqual(s.modes, []);
+  assert.deepEqual(s.animations, ["pulse"]);
+  assert.deepEqual(s.infos, ["Focus: pulse (saved as default)"]);
+  s.bus.emit("command:execute", { name: "/settings", args: "focus wobble" });
+  assert.deepEqual(s.errors, ["Unknown focus animation: wobble. Animations: light, pulse, off"]);
+});
