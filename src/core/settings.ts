@@ -180,6 +180,10 @@ export interface ProviderConfig {
   defaultModel?: string;
   /** Models available for cycling. Plain strings or objects with capabilities. */
   models?: (string | ModelCapabilityConfig)[];
+  /** Ask the API which models it has (GET `<baseURL>/models`) and what each
+   *  can do. Only the ones `models` names are offered; the rest wait,
+   *  disabled, until `models` (or `/models`) names them. */
+  fetchModels?: boolean;
   /** Context window size in tokens (e.g. 128000). Used for usage display. */
   contextWindow?: number;
   /** Case-insensitive regex sources matched against model id; matches default
@@ -667,6 +671,8 @@ export interface ResolvedProvider {
   models: string[];
   /** User explicitly listed `models` (locks the catalog to that list). */
   modelsExplicit: boolean;
+  /** The API lists the models (settings `fetchModels`); `models` is the enabled ones. */
+  fetchModels?: boolean;
   contextWindow?: number;
   /** Provider supports the reasoning_effort parameter. Default: true. */
   supportsReasoningEffort?: boolean;
@@ -713,6 +719,7 @@ function resolveProviderFromSettings(name: string, settings: Settings): Resolved
     defaultModel,
     models: modelIds.length ? modelIds : (defaultModel ? [defaultModel] : []),
     modelsExplicit: Array.isArray(provider.models),
+    ...(provider.fetchModels === true && { fetchModels: true }),
     contextWindow: provider.contextWindow,
     modelCapabilities: caps.size > 0 ? caps : undefined,
     reasoningShape: provider.reasoningShape,

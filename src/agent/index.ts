@@ -40,6 +40,7 @@ import { createGlobTool } from "./tools/glob.js";
 import { createLsTool } from "./tools/ls.js";
 import { createListSkillsTool } from "./tools/list-skills.js";
 import { normalizeReasoningLevels } from "../core/reasoning-levels.js";
+import { fetchCatalog, findCatalogModel, readCatalogCache, writeCatalogCache, type CatalogModel } from "./providers/model-catalog.js";
 
 /** The OpenAI SDK silently defaults an empty baseURL to api.openai.com, so a
  *  provider with a key but no endpoint would misroute its key there. `openai`
@@ -88,6 +89,16 @@ function mergeCaps(
   return out.size > 0 ? out : undefined;
 }
 
+/** What the catalog says about each enabled model, found by its id or an alias. */
+function catalogCaps(catalog: CatalogModel[], modelIds: string[]): Map<string, ModelCap> {
+  const out = new Map<string, ModelCap>();
+  for (const id of modelIds) {
+    const m = findCatalogModel(catalog, id);
+    if (m) out.set(id, { reasoning: m.reasoning, contextWindow: m.contextWindow, modalities: m.modalities, reasoningLevels: m.reasoningLevels });
+  }
+  return out;
+}
+
 function splitRegistration(p: ProviderRegistration): { ids: string[]; caps: Map<string, ModelCap> } {
   const raw = p.models ?? (p.defaultModel ? [p.defaultModel] : []);
   const ids: string[] = [];
@@ -112,12 +123,42 @@ export default function agentBackend(ctx: ExtensionContext): void {
 
   // Settings overlay — fields here win over contributing extensions' payloads.
   const settingsProviders = new Map<string, ResolvedProvider>();
+
+  // What the API of each `fetchModels` provider lists: the cached list until
+  // this run's fetch answers. It only says what each model can do and what
+  // there is to enable; the provider's `models` setting is what is offered.
+  const catalogs = new Map<string, { baseURL: string; models: CatalogModel[] }>();
+  /** provider + baseURL fetched (or being fetched) in this run. */
+  const fetchedCatalogs = new Set<string>();
+  const loadCatalogs = () => {
+    for (const [id, p] of settingsProviders) {
+      if (!p.fetchModels || !p.baseURL) continue;
+      const baseURL = p.baseURL;
+      if (catalogs.get(id)?.baseURL !== baseURL) {
+        const cached = readCatalogCache(id, baseURL);
+        if (cached) catalogs.set(id, { baseURL, models: cached });
+        else catalogs.delete(id);
+      }
+      const key = `${id}\n${baseURL}`;
+      if (!p.apiKey || fetchedCatalogs.has(key)) continue;
+      fetchedCatalogs.add(key);
+      fetchCatalog(baseURL, p.apiKey).then((models) => {
+        if (!models) return;
+        writeCatalogCache(id, baseURL, models);
+        if (settingsProviders.get(id)?.baseURL !== baseURL) return;
+        catalogs.set(id, { baseURL, models });
+        bus.emit("agent:providers:changed", {});
+      }, () => {});
+    }
+  };
+
   const refreshSettingsProviders = () => {
     settingsProviders.clear();
     for (const name of settingsService.getProviderNames()) {
       const p = settingsService.resolveProvider(name);
       if (p) settingsProviders.set(name, p);
     }
+    loadCatalogs();
   };
   refreshSettingsProviders();
 
@@ -176,9 +217,14 @@ export default function agentBackend(ctx: ExtensionContext): void {
     const s = settingsProviders.get(id);
     const { ids: payloadIds, caps: payloadCaps } = p ? splitRegistration(p) : { ids: [], caps: new Map<string, ModelCap>() };
     const fallbackIds = s?.models ?? (s?.defaultModel ? [s.defaultModel] : []);
-    const modelIds = s?.modelsExplicit && s.models.length > 0
+    // A fetchModels provider offers what settings enable (`models`, else its
+    // defaultModel), never the whole list its API answers with.
+    const modelIds = s?.fetchModels
+      ? fallbackIds
+      : s?.modelsExplicit && s.models.length > 0
       ? s.models
       : payloadIds.length > 0 ? payloadIds : fallbackIds;
+    const catalog = s?.fetchModels ? catalogs.get(id)?.models : undefined;
     return {
       id,
       // keys.json fallback for settings-only providers (auth login)
@@ -189,7 +235,7 @@ export default function agentBackend(ctx: ExtensionContext): void {
       modelsExplicit: s?.modelsExplicit ?? false,
       contextWindow: s?.contextWindow,
       supportsReasoningEffort: s?.supportsReasoningEffort ?? p?.supportsReasoningEffort,
-      modelCapabilities: mergeCaps(s?.modelCapabilities, payloadCaps, modelIds),
+      modelCapabilities: mergeCaps(s?.modelCapabilities, catalog ? catalogCaps(catalog, modelIds) : payloadCaps, modelIds),
       reasoningShape: s?.reasoningShape,
       reasoningLevels: s?.reasoningLevels ?? normalizeReasoningLevels(p?.reasoningLevels),
     };
@@ -247,6 +293,53 @@ export default function agentBackend(ctx: ExtensionContext): void {
   };
 
   ctx.define("agent:get-models", () => buildModels());
+
+  /** Each fetchModels provider's catalog, every model marked enabled when
+   *  the provider's `models` names it (by its id or an alias). */
+  const catalogView = (): CatalogView[] => [...settingsProviders.values()]
+    .filter((p) => p.fetchModels)
+    .map((p) => {
+      const models = catalogs.get(p.id)?.models ?? [];
+      const enabled = new Set(p.models);
+      return {
+        provider: p.id,
+        fetched: catalogs.has(p.id),
+        models: models.map((m) => ({ ...m, enabled: [m.id, ...m.aliases].some((id) => enabled.has(id)) })),
+        unlisted: p.models.filter((id) => !findCatalogModel(models, id)),
+      };
+    });
+  ctx.define("agent:model-catalog", () => catalogView());
+
+  /** Enable a catalog model (add it to the provider's `models` in
+   *  settings.json) or disable it (take it out). */
+  const toggleCatalogModel = (provider: string, id: string): void => {
+    const view = catalogView().find((v) => v.provider === provider);
+    if (!view) {
+      bus.emit("ui:error", { message: `${provider} does not fetch its models (set "fetchModels": true on it in settings.json)` });
+      return;
+    }
+    const model = findCatalogModel(view.models, id);
+    const names = model ? [model.id, ...model.aliases] : [id];
+    const raw = settingsService.get().providers?.[provider];
+    const entries = raw?.models ?? (raw?.defaultModel ? [raw.defaultModel] : []);
+    const named = (e: string | { id: string }) => names.includes(typeof e === "string" ? e : e.id);
+    const enabled = entries.some(named);
+    if (!enabled && !model) {
+      bus.emit("ui:error", { message: `${provider} lists no model ${id}${view.fetched ? "" : " (its list has not been fetched yet)"}` });
+      return;
+    }
+    const next = enabled ? entries.filter((e) => !named(e)) : [...entries, id];
+    if (settingsService.update({ providers: { [provider]: { models: next } } }) === false) {
+      bus.emit("ui:error", { message: `settings.json could not be written; ${provider}/${id} stays ${enabled ? "enabled" : "disabled"}` });
+      return;
+    }
+    bus.emit("agent:providers:changed", {});
+    const modes = Object.entries(settingsService.get().agentModes ?? {})
+      .filter(([, m]) => typeof m === "object" && m !== null && m.provider === provider && !!m.model && names.includes(m.model))
+      .map(([key]) => key);
+    const pinned = enabled && modes.length > 0 ? `; ${modes.join(" ")} still name${modes.length === 1 ? "s" : ""} it and cannot switch to it while it is off` : "";
+    bus.emit("ui:info", { message: `${provider}/${id}: ${enabled ? "disabled" : "enabled"}${pinned}` });
+  };
   ctx.define("agent:resolve-endpoint", ({ provider, id }: { provider: string; id: string }) => resolveEndpoint(provider, id));
 
   // Reconfigured at core:extensions-loaded; start() gates on `resolved`.
@@ -288,6 +381,7 @@ export default function agentBackend(ctx: ExtensionContext): void {
 
   bus.on("core:extensions-loaded", ({ names }) => {
     loadedExtensionNames = names;
+    registerModelsCommand();
     resolvedProviders = computeResolvedProviders();
 
     const settings = settingsService.get();
@@ -468,6 +562,58 @@ export default function agentBackend(ctx: ExtensionContext): void {
     });
   });
 
+  const describeModel = (m: CatalogModel & { enabled: boolean }): string => {
+    const k = (n: number) => n >= 1_000_000 ? `${Math.round(n / 104_857.6) / 10}M` : `${Math.round(n / 1000)}k`;
+    return [
+      m.enabled ? "enabled" : "disabled",
+      m.contextWindow ? k(m.contextWindow) : "",
+      m.modalities?.includes("image") ? "image" : "",
+      m.reasoningLevels ? `think ${m.reasoningLevels.join("/")}` : m.reasoning ? "think" : "",
+    ].filter(Boolean).join(" · ");
+  };
+
+  const registerModelsCommand = () => {
+    bus.emit("command:unregister", { name: "/models" });
+    bus.emit("command:register", {
+      name: "/models",
+      description: "The models a fetchModels provider's API lists: <provider> <model> enables or disables one",
+      menu: (words) => {
+        const views = catalogView();
+        if (words.length === 0) {
+          return views.map((v) => ({
+            value: v.provider,
+            description: v.fetched
+              ? `${v.models.filter((m) => m.enabled).length} of ${v.models.length} enabled`
+              : "not fetched yet",
+          }));
+        }
+        const view = words.length === 1 ? views.find((v) => v.provider === words[0]) : undefined;
+        return view?.models.map((m) => ({ value: m.id, description: describeModel(m) })) ?? [];
+      },
+      handler: (args) => {
+        const [provider, id] = args.trim().split(/\s+/).filter(Boolean);
+        if (provider && id) {
+          toggleCatalogModel(provider, id);
+          return;
+        }
+        const views = catalogView().filter((v) => !provider || v.provider === provider);
+        if (views.length === 0) {
+          bus.emit("ui:info", { message: provider
+            ? `${provider} does not fetch its models (set "fetchModels": true on it in settings.json)`
+            : 'No provider fetches its models: set "fetchModels": true on one in settings.json' });
+          return;
+        }
+        const lines: string[] = [];
+        for (const v of views) {
+          lines.push(`${v.provider}${v.fetched ? "" : " (not fetched yet)"}`);
+          for (const m of v.models) lines.push(`  ${m.enabled ? "●" : "○"} ${m.id}  ${describeModel(m)}`);
+          for (const id of v.unlisted) lines.push(`  ● ${id}  enabled${v.fetched ? " · not in the list the API gave" : ""}`);
+        }
+        bus.emit("ui:info", { message: lines.join("\n") });
+      },
+    });
+  };
+
   bus.on("config:switch-provider", ({ provider: name }) => {
     const p = resolvedProviders.get(name);
     if (!p) {
@@ -504,6 +650,16 @@ export default function agentBackend(ctx: ExtensionContext): void {
     }
     return e;
   });
+}
+
+/** One fetchModels provider's catalog, as /models shows it. */
+export interface CatalogView {
+  provider: string;
+  /** Whether a list is there (cached or fetched in this run). */
+  fetched: boolean;
+  models: Array<CatalogModel & { enabled: boolean }>;
+  /** Enabled ids the catalog does not list. */
+  unlisted: string[];
 }
 
 export type { AgentBackend } from "./types.js";
