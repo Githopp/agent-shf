@@ -47,6 +47,8 @@ async function main(): Promise<void> {
 
   // Headless runs spawn no shell, so they're safe inside an agent-sh session.
   if (process.env.AGENT_SH && !headless) {
+    // --silent: refused all the same, only without a word (e.g. from config.fish).
+    if (config.silent) process.exit(1);
     console.error("agent-sh: already running inside an agent-sh session (nested sessions are not supported).");
     console.error("  Leave it with `exit`, Ctrl-D or `agent-sh exit`, then start agent-sh again");
     console.error("  (that is also how changed settings.json, e.g. new agentModes, take effect).");
@@ -162,7 +164,7 @@ async function main(): Promise<void> {
   activateCommandSuggest(extCtx);
   const backendNames = requireBackends(core, config.backend);
 
-  if (settings.startupBanner !== false) {
+  if (settings.startupBanner !== false && !config.silent) {
     const termW = process.stdout.columns || 80;
     const bannerW = Math.min(termW, 60);
 

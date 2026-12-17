@@ -31,6 +31,8 @@ Direct LLM API:
 General Options:
   --backend <name>    Agent backend to launch (e.g. ash, pi); overrides settings.defaultBackend for this session
   --shell <path>      Shell to use (default: $SHELL or /bin/bash)
+  --silent            Start without the banner; inside a running session, end
+                      quietly (exit 1) instead of saying agent-sh already runs
   -p, --print [text]  Run one prompt without the shell/TUI, print the reply, and exit.
                       Piped stdin is appended to the prompt. Use --print=<text>
                       for a prompt that starts with "-".
@@ -93,6 +95,8 @@ export interface CliConfig extends AppConfig {
   noStdin?: boolean;
   /** True when --shell was passed explicitly (not just the $SHELL default). */
   shellExplicit?: boolean;
+  /** --silent: no startup banner, and no message when a session already runs. */
+  silent?: boolean;
 }
 
 export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): CliConfig {
@@ -108,6 +112,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
   let print: string | undefined;
   let output: CliConfig["output"];
   let noStdin: boolean | undefined;
+  let silent: boolean | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -134,6 +139,8 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
       print = arg.slice("--print=".length);
     } else if (arg === "--no-stdin") {
       noStdin = true;
+    } else if (arg === "--silent") {
+      silent = true;
     } else if (arg === "--output" && argv[i + 1]) {
       const fmt = argv[++i]!;
       if (fmt !== "text" && fmt !== "json") {
@@ -150,5 +157,5 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     }
   }
 
-  return { shell, shellExplicit, model, extensions, apiKey, baseURL, provider, backend, print, output, noStdin };
+  return { shell, shellExplicit, model, extensions, apiKey, baseURL, provider, backend, print, output, noStdin, silent };
 }

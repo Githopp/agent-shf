@@ -214,6 +214,11 @@ fi
 
 The `AGENT_SH` guard prevents infinite recursion. The checks ensure it only launches for interactive terminal sessions.
 
+Use `exec agent-sh --silent` to start without the banner. `--silent` also ends a
+start inside a running session without a message (exit status 1). That does not
+replace the guard: with `exec` the inner shell would end too, and without `exec`
+each inner shell would still pay for a node start (about 0.2 s) just to be refused.
+
 ## Configuration
 
 agent-sh stores settings and query history in `~/.agent-sh/`. Configure via `~/.agent-sh/settings.json` — all fields are optional with sensible defaults.
@@ -1179,6 +1184,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `-p, --print [prompt]` | — | Run one prompt headless and exit; see [Headless mode](#headless-mode) |
 | `--output <format>` | — | With `-p`: `text` (default) or `json` |
 | `--no-stdin` | — | With `-p`: don't read stdin |
+| `--silent` | — | Start without the startup banner; inside a running agent-sh session, exit 1 without the "already running" message. Warnings and errors are still printed |
 
 **Precedence** (highest to lowest): CLI flags → environment variables → provider profile in settings.json → defaults.
 
@@ -1225,7 +1231,8 @@ On launch, agent-sh displays a structured startup banner showing:
 - **Skills** — discovered skills (global + project)
 - **Keys** — the characters that open an agent mode, the ← picker as pictograms (`← ↑↓ thinking · ←← ↑↓ model · ←←← ↑↓ rw→r→j→t · ←←←← ↑↓ history · ←←←←← settings · ⏎ mode card · Esc undo`), and the **configurable keys**: the safe keys still free for `agentModes` (see [Choosing trigger characters](#choosing-trigger-characters))
 
-Set `startupBanner: false` in settings to disable.
+Set `startupBanner: false` in settings to disable it, or start with `--silent`
+to leave it out for one start.
 
 ## Shell Context
 

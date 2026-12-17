@@ -10,6 +10,11 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- `agent-sh --silent` starts without the startup banner (the backend, the
+  keys and the hints), and inside a running session it ends with exit status
+  1 without saying that agent-sh already runs. Warnings and errors are still
+  printed.
+
 - In `normal` and `full` the usage line at the end of a turn ends with the
   time the whole turn took (`⬆ 1234  ⬇ 56  ctx: 1.2k/128k (1%) · 12s`; a
   message steered in does not restart it). A backend that reports no usage

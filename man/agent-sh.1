@@ -161,6 +161,7 @@ or send \fB/exit\fR from an agent prompt.
 What \fB/backend\fR changes is saved and applies at once. After editing
 \fI~/.agent-sh/settings.json\fR by hand, leave agent-sh and start it again.
 Starting \fBagent-sh\fR inside a running session is refused (nested sessions are not supported).
+With \fB\-\-silent\fR it is refused without a message (exit status 1).
 .SH OPTIONS
 .TP
 .BI \-\-backend " name"
@@ -174,6 +175,11 @@ Model to start with.
 .TP
 .BI \-\-shell " path"
 Shell to run (default: the shell that launched agent-sh, else \fB$SHELL\fR).
+.TP
+.B \-\-silent
+Start without the startup banner (the backend, the keys and the hints).
+Inside a running session, exit with status 1 without saying that agent-sh
+already runs. Warnings and errors are still printed.
 .TP
 .BR \-p ", " \-\-print " \fIprompt\fR"
 Answer one prompt without the shell and exit. Piped stdin is appended.

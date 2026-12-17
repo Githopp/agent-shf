@@ -104,3 +104,8 @@ test("parseArgs takes a dash-leading prompt from --print= and reads --no-stdin",
   assert.equal(cfg.print, "-ls this directory");
   assert.equal(cfg.noStdin, true);
 });
+
+test("--silent sets silent; without it silent stays unset", () => {
+  assert.equal(parseArgs(["--silent", "--backend", "pi"], EMPTY_ENV).silent, true);
+  assert.equal(parseArgs(["--backend", "pi"], EMPTY_ENV).silent, undefined);
+});
