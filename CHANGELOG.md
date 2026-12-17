@@ -39,7 +39,7 @@ Releases before this file are recorded in the git tags and GitHub releases.
   name (`red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray`
   or `grey`, `bright-red`, `bright-green`, `bright-yellow`, `bright-blue`,
   `bright-magenta`, `bright-cyan`, `orange`, `pink`, `purple`) or `#rrggbb` /
-  `#rgb`, set with `/backend <key> color` (the field's menu lists `default`,
+  `#rgb`, set with `/settings keys <key> color` (the field's menu lists `default`,
   every name with a ■ swatch in it, and `hex`). Unset, the key keeps its own
   colour (`>` the theme's accent, cyan by default; `#` magenta, `?` yellow).
   Everything that belongs to the key wears it: its sign in the prompt, the
@@ -47,15 +47,15 @@ Releases before this file are recorded in the git tags and GitHub releases.
   its tool lines and the selected row of the menus under its prompt. An
   alias wears the colour of the mode it opens. Only what is drawn after the
   change takes it: the output already in the terminal keeps the colour it
-  was printed in. The mode card has a `colour` row, `/backend` draws each
+  was printed in. The mode card has a `colour` row, `/settings keys` draws each
   key's sign in its colour and the key's line says `colour <name>` when it
   is set.
 - One command per key, `/?`, `/>`, `/#` …: every key that exists (its own
   mode or an alias, not a free key) has a command named `/` and the key, and
-  they follow `/backend` as keys are added, removed or relabelled. Alone it
+  they follow `/settings keys` as keys are added, removed or relabelled. Alone it
   switches into that key's mode, as typing the key on an empty prompt does,
   and is not kept in the input history; `/<key> ` opens the key's menu
-  (`print` first), `/<key> <field> <value>` sets that field as `/backend`
+  (`print` first), `/<key> <field> <value>` sets that field as `/settings keys`
   would, and `/<key> <backend>` (`/- claude-code`) picks its backend.
   `/<key> print` shows the key's card in full (every line of its prompt, a
   `keys` row naming its aliases) and then its entry in `settings.json`.
@@ -68,14 +68,14 @@ Releases before this file are recorded in the git tags and GitHub releases.
   the label is left out when it is only the default `agent <key>`. For
   extensions: `input-mode:shown`.
 - ← past the leftmost switch of the ← picker keeps the picks and opens the
-  mode's settings: the `/backend <key>` menu of the key you are in (also
+  mode's settings: the `/settings keys <key>` menu of the key you are in (also
   when an alias opened it). A field set there comes back to that menu, on
   the field; Esc in a field's values goes back to it, Esc on it closes it.
   The banner's hint names it (`←←←←← settings`).
-- `/backend <key>` sets the key's system prompt: a `prompt` field
+- `/settings keys <key>` sets the key's system prompt: a `prompt` field
   (`default`, a file from `~/.agent-sh/prompts` or a path, or `text` typed
   on one line) and, once the key has its own, `prompt-mode` (`append` or
-  `replace`). The key's line in `/backend` names its prompt file.
+  `replace`). The key's line in `/settings keys` names its prompt file.
 - The ← picker's first switch is the thinking level, right of the model
   (`h:on  rw  ash (strata/swift)  [think:high] ↕ ● ❯`): ↑/↓ step the levels
   the backend declares (ash by default: off, low, medium, high, xhigh; a
@@ -107,14 +107,27 @@ Releases before this file are recorded in the git tags and GitHub releases.
   explain, quote the lines that matter, name the command that would show
   what is missing, never claim to have opened or run anything. `"?": false`
   turns it off; a `"?"` entry replaces it.
-- `/backend` sets up the keys: a menu of your backend and every key (its
-  own ones, aliases, free ones) with what each asks and may do; a key's
-  fields (backend, model, access rw/r/j/t, history, label,
-  remove); a field's values, each backend marked with what it cannot enforce
-  for that key. Every level can be typed (`/backend ? backend claude-code`).
+- `/settings`: one menu for what can be set from the prompt, each row with
+  its value now: `keys`, your `backend`, the `theme`, the `output` mode,
+  the `focus` animation and the `models` a `fetchModels` provider offers.
+  Pick a section, then a value; every level can be typed too
+  (`/settings theme vibe`), and alone outside the shell's menus it prints
+  each section's line. `/backend`, `/theme`, `/output`, `/focus` and
+  `/models` stay as shortcuts; `/settings focus` sets the animation without
+  turning focus on. Extensions add sections of their own with
+  `settings:register-section`.
+- `/settings keys` sets up the keys: every key that exists (its own ones,
+  then aliases) with what each asks and may do, then `new` for the free
+  ones, each in the colour it would wear; a key's fields (backend, model,
+  access rw/r/j/t, history, label, remove); a field's values, each backend
+  marked with what it cannot enforce for that key. Every level can be typed
+  (`/settings keys ? backend claude-code`; a free key needs no `new`).
   Changes are saved to `agentModes` and the keys are registered again at
-  once, no restart. `/backend <backend>` and `/backend default <backend>`
-  switch your backend as before. The banner's free keys point at it.
+  once, no restart. A key without a backend of its own reads `pi (your
+  backend)`, and its `backend` field's `default` names yours. `/backend
+  <backend>` switches your backend as before, and its menu marks your
+  backend, also while a pinned key's query has another one active. The
+  banner's free keys point at `/settings keys`.
 - For extensions: `input-mode:unregister` takes an input mode away;
   `command:register` takes `menu(words)`, a command menu one word at a
   time (an option with `edit` leaves the words in the input to type on),
@@ -234,7 +247,7 @@ Releases before this file are recorded in the git tags and GitHub releases.
   folders read-only too.
 - Jail settings: the `jail` section (`web`, `kvm`, `nix`, `rw`, `ro`,
   `egress`) and a key's own `"jail": { … }` on top of it; a `web` field in
-  `/backend` for a jailed key; the mode card lists what the jail reaches.
+  `/settings keys` for a jailed key; the mode card lists what the jail reaches.
   For backends: `capabilities.jail`, the `sandbox:jail-status`,
   `sandbox:jail-spawn` and `sandbox:jail-instructions` handlers, and
   `agent:submit`'s `jail` (also sent with `readOnly`, for a backend that

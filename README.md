@@ -59,7 +59,7 @@ In the agent prompt, press **←**. The thinking level is highlighted, right of 
 | `rw` → `r` → `j` → `t` | what the agent may do: `●` read-write, `○` read-only, `◐` only this project (jailed, step 6), `t` no tools, the terminal alone (step 8) |
 | `h:on` ⇄ `h:off` | terminal history: on, the agent sees your recent commands; off, a fresh *folder agent* that sees none |
 
-With the model highlighted, **type** to search: `deeps` lists every model whose name or provider contains it (the matched letters in white), picks the first, and **↑/↓** step through just those; **⌫** takes a letter back. **→** moves back, **←** past the leftmost switch opens that key's `/backend` menu (its backend, model, system prompt, …), **Esc** undoes every change, and any other key keeps the picks and lets you type. What you keep here is saved to `settings.json` when the picker closes.
+With the model highlighted, **type** to search: `deeps` lists every model whose name or provider contains it (the matched letters in white), picks the first, and **↑/↓** step through just those; **⌫** takes a letter back. **→** moves back, **←** past the leftmost switch opens that key's menu in `/settings` (its backend, model, system prompt, …), **Esc** undoes every change, and any other key keeps the picks and lets you type. What you keep here is saved to `settings.json` when the picker closes.
 
 ### 4. Enter: the mode at a glance
 
@@ -89,7 +89,7 @@ Linux with bubblewrap, at its best with Nix; see [Jailed mode](docs/usage.md#jai
 
 ### 8. More keys, each in its own colour
 
-`>` is one key of several. `?` comes built in: it explains what your terminal shows, from its text alone; it cannot open files or folders or run commands, only stage one at your prompt. More keys are set up with `/backend` (step 9), here a read-only `#` that may look around and stages commands; in `settings.json` it reads:
+`>` is one key of several. `?` comes built in: it explains what your terminal shows, from its text alone; it cannot open files or folders or run commands, only stage one at your prompt. More keys are set up with `/settings` (step 9), here a read-only `#` that may look around and stages commands; in `settings.json` it reads:
 
 ```json
 "agentModes": {
@@ -111,13 +111,15 @@ So the modes are told apart in the scrollback too: a `#` turn and a `?` turn aft
 
 More in [Make it yours](#make-it-yours) and [Agent modes and presets](docs/usage.md#agent-modes-and-presets).
 
-### 9. `/backend`: set up the keys
+### 9. `/settings`: set it up from menus
 
-`> /backend` lists your backend and every key with what it asks and may do. Pick a key, then a field (backend, model, access, history, color, prompt, label, remove), then a value: it is saved to `settings.json` and works at once, no restart. A free key becomes a new key the same way. Here `@ → access → r` made `@` a read-only key, and the menu, opened again, lists it:
+`> /settings` lists what can be set from the prompt, each with its value now: `keys`, your `backend`, the `theme`, the `output` mode, the `focus` animation and the `models` a provider fetches. Pick one, then a value: it is saved to `settings.json` and works at once, no restart.
 
-![/backend after @ was set up: the saved line, then the menu with your backend, each key and the free ones](assets/tour/backend.svg)
+`keys` lists every key with what it asks and may do, then `new` for the free ones. Pick a key, then a field (backend, model, access, history, color, prompt, label, remove), then a value. Here `new → @ → access → r` made `@` a read-only key, and the menu, opened again, lists it:
 
-Every level can be typed too: `/backend ? backend claude-code`, `/backend @ model opus`. Each key also has a command of its own: `/?` switches into the `?` mode from any other, `/? access r` sets a field as `/backend ? access r` does, `/- claude-code` picks the key's backend, and `/# print` shows the key whole, its card and its `settings.json` entry. See [`/backend`](docs/usage.md#backend-set-up-the-keys).
+![/settings keys after @ was set up: the saved line, then each key and new for the free ones](assets/tour/settings.svg)
+
+Every level can be typed too: `/settings keys ? backend claude-code`, `/settings keys @ model opus`, `/settings theme vibe`. The short commands stay: `/backend`, `/theme`, `/output`, `/focus`, `/models`. Each key also has a command of its own: `/?` switches into the `?` mode from any other, `/? access r` sets a field as `/settings keys ? access r` does, `/- claude-code` picks the key's backend, and `/# print` shows the key whole, its card and its `settings.json` entry. See [`/settings`](docs/usage.md#settings-set-it-up-from-menus).
 
 ### The keys at a glance
 
@@ -137,7 +139,7 @@ The ← picker, in an agent mode with the cursor at the start of the input:
 
 ### Make it yours
 
-Add more activation characters with `/backend` or in `settings.json` (`agentModes`): a mode with `readOnly: true` that cannot modify files and stages proposed commands at your prompt instead, one with `terminalOnly: true` that answers from your terminal history alone (the built-in `?` is one), or one with its own system prompt. Each key has its own colour, and its whole turn wears it (step 8). A character can also be an alias of another mode (`"#": ">"`) or be pinned to a backend (`"-"` for claude-code). In any agent prompt, ← highlights the model it answers on, past the thinking level, and ↑/↓ switch it. List backend/model combinations in `agentPresets` (say claude-code opus, a local qwen, pi deepseek) and ↑/↓ picks which one answers. See [Agent modes and presets](docs/usage.md#agent-modes-and-presets).
+Add more activation characters with `/settings keys` or in `settings.json` (`agentModes`): a mode with `readOnly: true` that cannot modify files and stages proposed commands at your prompt instead, one with `terminalOnly: true` that answers from your terminal history alone (the built-in `?` is one), or one with its own system prompt. Each key has its own colour, and its whole turn wears it (step 8). A character can also be an alias of another mode (`"#": ">"`) or be pinned to a backend (`"-"` for claude-code). In any agent prompt, ← highlights the model it answers on, past the thinking level, and ↑/↓ switch it. List backend/model combinations in `agentPresets` (say claude-code opus, a local qwen, pi deepseek) and ↑/↓ picks which one answers. See [Agent modes and presets](docs/usage.md#agent-modes-and-presets).
 
 **The agent behind `>` is swappable — the terminal stays the same.** Out of the box it's **`ash`**, agent-sh's own lightweight agent: it works with any OpenAI-compatible API and shares its tool surface with every extension you install. Already invested in another coding agent? The same `>` and the same shell-context wiring can host **pi**, **claude-code**, or **Mistral Vibe** instead through in-the-box bridges — bring your own backend, keep the workflow. The Quick Start below walks through both.
 
@@ -173,7 +175,7 @@ A key is how a query runs: who answers (backend and model), what it may do (acce
 | `+` | VM tests | Jailed with the web off and `/dev/kvm`: `nix build .#checks.<system>.<name>` and `nixos-rebuild build-vm` work, since the nix daemon downloads what is missing from outside; the guests have no network. |
 | `?` | built in | Explains what your terminal shows, from its text alone. |
 
-The same keys can be set up without editing the file: `/backend - backend claude-code`, `/backend - access j`, `/backend - web off`, `/backend # access r`. In any key, ← steps to the access switch (three ← when the thinking level shows, `← ← ←`; two when it does not) and ↑/↓ change it, and the pick is saved to `settings.json`; Enter in the picker prints the key's card: backend, model, thinking, access, what the jail reaches, and the instructions the agent gets. More options in [Agent modes and presets](docs/usage.md#agent-modes-and-presets) and [Jailed mode](docs/usage.md#jailed-mode-the-agent-in-a-sandbox).
+The same keys can be set up without editing the file: `/settings keys - backend claude-code`, `/settings keys - access j`, `/settings keys - web off`, `/settings keys # access r`. In any key, ← steps to the access switch (three ← when the thinking level shows, `← ← ←`; two when it does not) and ↑/↓ change it, and the pick is saved to `settings.json`; Enter in the picker prints the key's card: backend, model, thinking, access, what the jail reaches, and the instructions the agent gets. More options in [Agent modes and presets](docs/usage.md#agent-modes-and-presets) and [Jailed mode](docs/usage.md#jailed-mode-the-agent-in-a-sandbox).
 
 ## Quick Start
 

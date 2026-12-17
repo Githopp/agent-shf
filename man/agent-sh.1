@@ -57,7 +57,7 @@ agent). With a jailed key, the jail's web (\fBw:on\fR/\fBw:off\fR) sits right of
 the access.
 Right moves back; past the model it returns to the input. Left past the
 leftmost switch keeps the picks and opens the mode's settings, the
-\fB/backend\fR menu of that key (backend, model, prompt, ...).
+\fB/settings keys\fR menu of that key (backend, model, prompt, ...).
 With the model highlighted, typing searches the models: the ones whose name
 or provider contain the text are listed under the prompt, the first is
 picked, and Up/Down step through just those; Backspace takes a letter back.
@@ -74,7 +74,7 @@ Going between \fBt\fR and the other levels starts a new conversation.
   \(<- \(<- \(<-     h:on  [rw]  ash (strata/swift)  Up/Down: rw/r/j/t
             in j, w comes first:  h:on  j  [w:on]  ash ...  Up/Down: web on/off
   \(<- \(<- \(<- \(<-   [h:on]  rw  ash (strata/swift)  Up/Down: history
-  \(<- \(<- \(<- \(<- \(<- the mode's settings: /backend <key>
+  \(<- \(<- \(<- \(<- \(<- the mode's settings: /settings keys <key>
 .fi
 .TP
 .B Ctrl-P / Ctrl-N
@@ -115,8 +115,10 @@ Show or hide the thinking text.
 .BI / command
 Run a slash command, e.g. \fB/help\fR, \fB/model\fR, \fB/models\fR (the models a
 provider with \fBfetchModels\fR gets from its API: picking one enables or
-disables it in the provider's \fBmodels\fR setting), \fB/backend\fR (set up the
-keys, see \fBMODES AND PRESETS\fR), \fB/output\fR (how much of a turn is drawn:
+disables it in the provider's \fBmodels\fR setting), \fB/settings\fR (menus for
+the keys, your backend, the theme, the output mode, the focus animation and
+the fetched models, see \fBMODES AND PRESETS\fR), \fB/backend\fR (switch your
+backend, as \fB/settings backend\fR does), \fB/output\fR (how much of a turn is drawn:
 \fBclean\fR, \fBnormal\fR, \fBfull\fR or \fBfocus\fR; alone it says which, with a
 mode it sets and saves it), \fB/focus\fR (alone it turns \fBfocus\fR on and off;
 with \fBlight\fR, \fBpulse\fR or \fBoff\fR it picks how the frame of the
@@ -130,7 +132,7 @@ Every key that exists has a command of its own, \fB/\fR and the key
 (\fB/?\fR, \fB/>\fR, \fB/#\fR, ...). Alone, it switches into that key's mode,
 as typing the key on an empty prompt does, and is not kept in the input
 history. Then \fB/? print\fR shows the key whole (its card and its
-\fBsettings.json\fR entry), \fB/? access r\fR sets a field as \fB/backend\fR
+\fBsettings.json\fR entry), \fB/? access r\fR sets a field as \fB/settings keys\fR
 does, and \fB/- claude-code\fR picks the key's backend (see
 \fBMODES AND PRESETS\fR).
 .TP
@@ -158,7 +160,7 @@ tool's own prompt draws, and a turn that was not asked from a mode has none.
 Type \fBexit\fR or press \fBCtrl-D\fR at the shell prompt, run \fBagent-sh exit\fR,
 or send \fB/exit\fR from an agent prompt.
 .PP
-What \fB/backend\fR changes is saved and applies at once. After editing
+What \fB/settings\fR changes is saved and applies at once. After editing
 \fI~/.agent-sh/settings.json\fR by hand, leave agent-sh and start it again.
 Starting \fBagent-sh\fR inside a running session is refused (nested sessions are not supported).
 With \fB\-\-silent\fR it is refused without a message (exit status 1).
@@ -209,24 +211,30 @@ It sees the commands' output whole, up to \fBshellTerminalOnlyLines\fR
 (1000) lines, newest command first; a longer output is cut in the middle,
 with a note to suggest a narrower command.
 .PP
-\fB/backend\fR sets the keys up from the agent prompt: a menu of your backend
-and every key, then a key's fields (\fBbackend\fR, \fBmodel\fR, \fBaccess\fR
+\fB/settings\fR sets agent-sh up from the agent prompt: a menu of its sections
+(\fBkeys\fR, \fBbackend\fR, \fBtheme\fR, \fBoutput\fR, \fBfocus\fR,
+\fBmodels\fR), each with its value now, then the section's values.
+\fB/settings keys\fR lists every key that exists, then \fBnew\fR for the free
+ones; then a key's fields (\fBbackend\fR, \fBmodel\fR, \fBaccess\fR
 rw/r/j/t, \fBweb\fR for a jailed key, \fBhistory\fR, \fBcolor\fR,
 \fBprompt\fR, \fBprompt-mode\fR once
 the key has its own prompt, \fBlabel\fR, \fBremove\fR), then a field's values.
 \fBprompt\fR is \fBdefault\fR, a file from ~/.agent-sh/prompts (or a path), or
 \fBtext\fR followed by the instructions on one line; \fBprompt-mode\fR is
-\fBappend\fR or \fBreplace\fR. Each level can be typed: \fB/backend ? backend claude-code\fR,
-\fB/backend @ access r\fR. A change is saved to \fBagentModes\fR and the keys are
-registered again at once. \fB/backend\fR \fIname\fR or \fB/backend default\fR \fIname\fR
-switches your backend, the one keys without their own ask.
+\fBappend\fR or \fBreplace\fR. Each level can be typed: \fB/settings keys ? backend claude-code\fR,
+\fB/settings keys @ access r\fR (a free key needs no \fBnew\fR when typed). A
+change is saved to \fBagentModes\fR and the keys are registered again at once.
+\fB/settings backend\fR \fIname\fR or \fB/backend\fR \fIname\fR switches your
+backend, the one keys without their own ask, and saves it as
+\fBdefaultBackend\fR. \fB/theme\fR, \fB/output\fR, \fB/focus\fR and
+\fB/models\fR stay as shortcuts for their sections.
 .PP
 Every key that exists (its own mode or an alias, not a free key) has a
 command of its own too, \fB/\fR and the key: \fB/?\fR alone switches into the
 \fB?\fR mode, \fB/? print\fR prints the key's card in full (backend, model,
 thinking, access, the jail's rows, history, colour, its aliases, every line
 of its prompt) and then its entry in settings.json, \fB/? access r\fR sets a
-field as \fB/backend ? access r\fR does, and \fB/- claude-code\fR picks what
+field as \fB/settings keys ? access r\fR does, and \fB/- claude-code\fR picks what
 \fB-\fR asks, a backend right after the key. The commands follow the keys: a
 key added, removed or relabelled gets, loses or updates its command at once.
 .PP
@@ -295,7 +303,7 @@ name (\fBred\fR, \fBgreen\fR, \fByellow\fR, \fBblue\fR, \fBmagenta\fR,
 \fBpurple\fR) or \fB#rrggbb\fR (or \fB#rgb\fR). Unset: the key's own colour
 (\fB>\fR the theme's accent, cyan by default; \fB#\fR magenta, \fB?\fR
 yellow, ...), and an alias wears the colour of the mode it opens. Set with
-\fB/backend\fR \fIkey\fR \fBcolor\fR \fIvalue\fR, whose menu lists the names
+\fB/settings keys\fR \fIkey\fR \fBcolor\fR \fIvalue\fR, whose menu lists the names
 with a swatch in each; an unknown value is ignored with a warning at start.
 Output already drawn in the terminal keeps the colour it was printed in.
 .TP

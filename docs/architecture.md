@@ -28,7 +28,7 @@ index.ts — interactive terminal frontend:
   ├── Built-in extensions (loaded via declarative manifest, individually disableable):
   │     shell-context     — PTY exchange tracking, cwd advisor, <cwd>/<shell_events> producer
   │     tui-renderer      — markdown rendering, inline diffs, thinking display, spinner
-  │     slash-commands    — /help, /model, /thinking, /backend, /reload (the ash backend adds /compact, /context)
+  │     slash-commands    — /help, /model, /thinking, /backend, /settings, /reload (the ash backend adds /compact, /context)
   │     theme             — the theme setting and /theme
   │     file-autocomplete — @ file path completion
   │

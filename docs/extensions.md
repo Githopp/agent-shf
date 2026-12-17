@@ -168,6 +168,41 @@ Users configure in `~/.agent-sh/settings.json`:
 }
 ```
 
+### Settings sections
+
+An extension can add a section to `/settings`, so its setting can be picked
+from a menu next to the built-in ones (`keys`, `backend`, `theme`, `output`,
+`focus`, `models`). Emit `settings:register-section` with:
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string` | The word after `/settings`: lowercase, no spaces |
+| `description` | `() => string` | Its row in `/settings`: the value now, and what it sets |
+| `menu` | `(words: string[]) => CommandOption[]` | The choices for the next word, given the words after the section's name (`[]` for the first). Empty when nothing more is chosen: the command then runs |
+| `handler` | `(args: string) => void \| Promise<void>` | Runs with the words after the section's name; with none it should say what is set now |
+| `order` | `number?` | Where its row goes, lowest first (default 100; the built-ins use 10–60) |
+
+```typescript
+export default function activate(ctx) {
+  let volume = ctx.getExtensionSettings("my-extension", { volume: "loud" }).volume;
+  ctx.bus.emit("settings:register-section", {
+    name: "volume",
+    description: () => `${volume} — how loud it is`,
+    menu: (words) => words.length > 0 ? [] : ["quiet", "loud"].map((v) => ({ value: v, active: v === volume })),
+    handler: (args) => {
+      if (!args) return ctx.bus.emit("ui:info", { message: `Volume: ${volume}` });
+      volume = args;
+      // save it here, e.g. with updateSettings
+    },
+  });
+}
+```
+
+A section registered again by name replaces the old one;
+`settings:unregister-section` (`{ name }`) takes it away. In the shell each
+level of `menu` opens as a menu and completes as you type; in frontends with
+a `ui:select` handler each level is a pick.
+
 ## Event Bus
 
 The bus has three patterns. The key difference: **`on`/`emit` is fire-and-forget** (listeners can't change anything), while **`onPipe`/`emitPipe` is a transform chain** (each listener modifies the payload for the next).
@@ -354,10 +389,10 @@ The `agent:tool-batch` event lets the TUI prepare group headers before tools exe
 
 ### Switching backends at runtime
 
-Multiple backends can be registered at the same time. Use the `/backend` command to list and switch between them:
+Multiple backends can be registered at the same time. Use the `/backend` command (or `/settings backend`) to list and switch between them:
 
 ```
-/backend              # list all registered backends (active one marked)
+/backend              # a menu of the registered backends (yours marked)
 /backend claude-code  # switch to the claude-code backend
 /backend ash          # switch back to the built-in backend
 ```

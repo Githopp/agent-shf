@@ -7,7 +7,7 @@
 //
 //   nix develop -c node scripts/tour-pictures.mjs [scene…]
 //
-// Scenes: start ask vibe picker card jail keys colours backend
+// Scenes: start ask vibe picker card jail keys colours settings
 // (default: all).
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -416,13 +416,16 @@ const scenes = {
     await s.close();
   },
 
-  /** /backend sets up a free key, and the menu shows it at once. */
-  async backend(model) {
+  /** /settings keys sets up a free key, and the menu shows it at once. */
+  async settings(model) {
     const s = await opened(model, { settings: { agentModes: { "#": ">", "-": { label: "claude", backend: "claude-code" } } } });
     await clear(s);
     await s.type(">");
     await s.settle(400);
-    await s.type("/backend");
+    await s.type("/settings");
+    await s.key("\r", 600);
+    await s.key("\r", 600);         // keys
+    await s.type("new");
     await s.key("\r", 600);
     await s.type("@");
     await s.key("\r", 600);
@@ -431,16 +434,16 @@ const scenes = {
     await s.key(DOWN);
     await s.key("\r", 900);
     await s.settle(600);
-    await s.type("/backend");
+    await s.type("/settings keys");
     await s.key("\r", 600);
     await s.settle(600);
-    shot("backend", s);
+    shot("settings", s);
     await s.key(ESC);
     await s.close();
   },
 };
 
-/** One more key, as /backend # (or settings.json) might add it; ? is built in. */
+/** One more key, as /settings keys # (or settings.json) might add it; ? is built in. */
 const MORE_KEYS = {
   "#": { label: "look", readOnly: true },
 };
