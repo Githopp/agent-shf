@@ -10,6 +10,12 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- In `normal` and `full` the usage line at the end of a turn ends with the
+  time the whole turn took (`⬆ 1234  ⬇ 56  ctx: 1.2k/128k (1%) · 12s`; a
+  message steered in does not restart it). A backend that reports no usage
+  (the claude-code, pi and ACP bridges) gets the time on a line of its own.
+  Under a second, no time is drawn; `clean` draws neither.
+
 - A provider in `settings.json` can fetch its model list from its API:
   `"fetchModels": true` asks `GET <baseURL>/models` at every start, in the
   background, and keeps the answer in `~/.agent-sh/cache/models/<provider>.json`

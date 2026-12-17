@@ -240,6 +240,49 @@ test("clean still draws a staged command at your prompt", () => {
   startIn("normal");
 });
 
+/** A turn of `ms` with one steered message in the middle; `usage` as ash
+ *  reports it, or none, as a bridge. The text drawn, without its colours. */
+function timedTurn(t: import("node:test").TestContext, ms: number, usage: boolean): string {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const h = harness();
+  h.bus.emit("agent:query", { query: "what changed" });
+  t.mock.timers.tick(ms / 2);
+  h.bus.emit("agent:query", { query: "and why" });
+  t.mock.timers.tick(ms / 2);
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "the answer\n" }] });
+  if (usage) h.bus.emit("agent:usage", { prompt_tokens: 1234, completion_tokens: 56 });
+  h.bus.emit("agent:response-done", { response: "the answer" });
+  h.bus.emit("agent:processing-done", {});
+  h.kill();
+  return h.written.join("").replace(/\x1b\[[\d;?]*[A-Za-z]/g, "");
+}
+
+test("normal and full end the usage line with the time the whole turn took", (t) => {
+  for (const mode of ["normal", "full"] as const) {
+    startIn(mode);
+    const drawn = timedTurn(t, 12_400, true);
+    assert.match(drawn, /ctx: [^\n]* · 12s\n/, `${mode}: the time after the usage:\n${drawn}`);
+    t.mock.timers.reset();
+  }
+  startIn("normal");
+});
+
+test("a turn with no usage (a bridge) still ends with its time, on a line of its own", (t) => {
+  startIn("normal");
+  const drawn = timedTurn(t, 75_000, false);
+  assert.match(drawn, /\n *1m 15s\n/, `the time alone:\n${drawn}`);
+  assert.doesNotMatch(drawn, /⬆|ctx:/);
+});
+
+test("clean draws no time, and a turn under a second draws none either", (t) => {
+  startIn("clean");
+  assert.doesNotMatch(timedTurn(t, 12_400, true), /12s/, "clean has no time");
+  t.mock.timers.reset();
+  startIn("normal");
+  const quick = timedTurn(t, 400, true);
+  assert.match(quick, /ctx: [^\n]*%\)\n/, `the usage line ends as before:\n${quick}`);
+});
+
 test("focus with no footer to show the question in draws like clean", () => {
   const h = harness();
   h.bus.emit("output:mode", { mode: "focus" });

@@ -691,7 +691,7 @@ session, an overlay — has no footer and draws as before.
 
 | Mode | What is drawn |
 |---|---|
-| `normal` | the default, as before: the query box, the thinking, the tool lines and their output, the answer, the usage line. Its caps stay: tool output cut to `maxCommandOutputLines` lines, read output to `readOutputMaxLines`, diffs to `diffMaxLines`, and five members of a read or search batch |
+| `normal` | the default, as before: the query box, the thinking, the tool lines and their output, the answer, the usage line (tokens, context, and the time the turn took: `⬆ 1234  ⬇ 56  ctx: 1.2k/128k (1%) · 12s`; a backend that reports no usage, such as a bridge, gets the time alone). Its caps stay: tool output cut to `maxCommandOutputLines` lines, read output to `readOutputMaxLines`, diffs to `diffMaxLines`, and five members of a read or search batch |
 | `clean` | the question and the answer only: no thinking, no tool lines or tool output, no usage line; a staged command still shows |
 | `full` | everything, nothing cut: the thinking text, each tool call's exact arguments under its line (pretty-printed JSON; a lone command as `$ <command>`), every line of the tool's output (no `… more lines`), whole diffs and every member of a read or search batch; long lines wrap instead of being cut |
 | `focus` | while the agent works, nothing of the turn: your question in a box, framed in the colour of the key you asked with, and under it the prompt line you type in. When the turn ends it is drawn in one piece, as `clean` is: the question's box (with the time the turn took), the final answer, the commands it staged (`→ at your prompt: …`), errors and `(cancelled)` |

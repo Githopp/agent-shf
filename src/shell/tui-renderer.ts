@@ -120,6 +120,9 @@ interface RenderState {
   dockInterval: ReturnType<typeof setInterval> | null;
   /** When the footer's turn began — the timer it shows. */
   dockStart: number;
+  /** When the turn's first query came (0 between turns): the time the usage
+   *  line ends with. A message steered in does not restart it. */
+  turnStart: number;
   /** Frames spun while docked. */
   dockFrame: number;
 
@@ -172,6 +175,7 @@ function createRenderState(): RenderState {
     dock: null,
     dockInterval: null,
     dockStart: 0,
+    turnStart: 0,
     dockFrame: 0,
     focusTurn: false,
     focusQueries: [],
@@ -362,6 +366,7 @@ export default function activate(ctx: ExtensionContext): void {
       announcedMode = undefined;
     }
     if (!shouldRender()) return;
+    if (!s.turnStart) s.turnStart = Date.now();
     s.spinnerStartTime = 0;
     s.swallowedSuggestCalls.clear();
     s.suggestedCommands.clear();
@@ -470,14 +475,22 @@ export default function activate(ctx: ExtensionContext): void {
       return;
     }
     s.isThinking = false;
-    if (pendingUsage && s.renderer && !hidesWork()) {
+    // The usage line ends with the time the turn took (`· 12s`); a backend
+    // that reports no usage (the bridges) gets the time on a line of its own.
+    const took = s.turnStart ? formatElapsed(Date.now() - s.turnStart) : "";
+    if ((pendingUsage || took) && s.renderer && !hidesWork()) {
       // Flush any buffered partial line first — otherwise responses that
       // don't end with a newline emit the usage line before their final text.
       s.renderer.flush();
-      const { prompt_tokens, completion_tokens } = pendingUsage;
-      const maxTokens = backendInfo?.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
+      const parts: string[] = [];
+      if (pendingUsage) {
+        const { prompt_tokens, completion_tokens } = pendingUsage;
+        const maxTokens = backendInfo?.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
+        parts.push(ctx.call("tui:render-usage", prompt_tokens, completion_tokens, maxTokens));
+      }
+      if (took) parts.push(`${p.dim}${took}${p.reset}`);
       s.renderer.writeLine("");
-      s.renderer.writeLine(ctx.call("tui:render-usage", prompt_tokens, completion_tokens, maxTokens));
+      s.renderer.writeLine(parts.join(`${p.dim} · ${p.reset}`));
       drain();
     }
     pendingUsage = null;
@@ -693,7 +706,7 @@ export default function activate(ctx: ExtensionContext): void {
   // it. Before the turn's mode is forgotten, so the order stays as it was.
   // The focus state ends here whatever `tui:should-render-agent` says: a turn
   // hidden from the output still ends, or the next query would be swallowed.
-  bus.on("agent:processing-done", () => { closeDock(); resetFocus(); });
+  bus.on("agent:processing-done", () => { closeDock(); resetFocus(); s.turnStart = 0; });
   // Forgotten only now, after the rule under the answer was drawn in its colour.
   bus.on("agent:processing-done", () => { turnMode = undefined; announcedMode = undefined; });
 
