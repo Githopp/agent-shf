@@ -85,9 +85,15 @@ Accept a completion (slash commands, \fB@\fRfile).
 .TP
 .B Esc
 One step back each time: clear the input; on an empty prompt, list the
-earlier prompts of the conversation (newest first; Enter goes back to just
-before the one picked and puts its text in the input, the answers after it
-are forgotten); in that list, leave the agent prompt.
+conversation. On \fBash\fR it is a tree: \fBmain\fR, its prompts, and each
+sidequest under the prompt it started from (Enter on a prompt offers
+\fBsidequest from here\fR or \fBgo back and edit this prompt\fR; on
+\fBmain\fR from a side, \fBback to main with a summary\fR or \fBback to
+main, leave main alone\fR; Enter on another sidequest switches into it; a
+dim \fBside\fR marks the prompt line while one is active). Where a backend
+lists them, the earlier prompts (newest first; Enter goes back to just before
+the one picked and puts its text in the input, the answers after it are
+forgotten); in that list, leave the agent prompt.
 .TP
 .B Backspace
 On the empty input, leave the mode: back at the shell prompt.

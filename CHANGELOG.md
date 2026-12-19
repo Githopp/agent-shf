@@ -92,10 +92,28 @@ Releases before this file are recorded in the git tags and GitHub releases.
 - Esc in an agent prompt goes back to an earlier prompt, as Esc Esc does in
   pi: on an empty prompt it lists your prompts of this conversation (newest
   first); Enter goes back to just before the one picked and puts its text in
-  the input to change and send again. Works on ash, pi (its session tree)
-  and claude-code (a fork of the session at that point). Esc steps back one
-  level each time: clear the text, the list, then out of the mode. For
-  backends: `agent:get-prompts` (pipe) and `agent:rewind`.
+  the input to change and send again. Works on pi (its session tree) and
+  claude-code (a fork of the session at that point); on ash the list is the
+  tree below. Esc steps back one level each time: clear the text, the list,
+  then out of the mode. For backends: `agent:get-prompts` (pipe) and
+  `agent:rewind`.
+- On ash, Esc on an empty agent prompt shows the conversation as a tree
+  instead of the flat list: `main`, its prompts, and each sidequest under
+  the prompt it started from — a line of conversation of its own, started
+  after a prompt's answer, with main left as it was. Sidequests off your
+  path are one gray row (first prompt, `N prompts`); `● here` marks where
+  you are, and the prompt line shows a dim `side` while you are in a
+  sidequest. Enter on a prompt offers `sidequest from here` and, on the
+  prompts of the quest you are in, `go back and edit this prompt (forgets
+  what came after)`; on main from a side, `back to main with a summary`
+  (the side's model writes a few lines, printed for you to read and sent in
+  front of main's next prompt) or `back to main, leave main alone`; on
+  another sidequest, a switch into it to continue it. Going back in a quest
+  forgets the sidequests started in the forgotten part; the tree lives only
+  while agent-sh runs, and a new conversation is a new main. The other
+  backends keep the flat list. For backends: `agent:get-quests` (pipe),
+  `agent:quest-start`, `agent:quest-switch`, `agent:quest-summary`,
+  `agent:quest-switched`.
 - The model picker (← in an agent prompt) searches as you type: `deeps`
   lists every model whose name or provider contains it, matched letters in
   white, picks the first, and ↑/↓ step through just those, across

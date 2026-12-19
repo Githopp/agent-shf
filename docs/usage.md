@@ -780,25 +780,78 @@ before). A turn with no footer, not asked from a mode, draws `focus` like
 In an agent prompt, Esc steps back one level each time you press it:
 
 1. With text typed: the text is cleared.
-2. On an empty prompt: your earlier prompts in this conversation are listed,
-   newest first. ↑/↓ choose one, Enter goes back to just before it: that
-   prompt and every answer after it are forgotten, and its text is put in the
-   input to change and send again. Typing closes the list.
+2. On an empty prompt: the conversation is listed. On ash it is a tree —
+   main, its prompts, and each sidequest under the prompt it started from
+   ([Sidequests](#sidequests-ash)); on the other backends, your earlier
+   prompts, newest first (where the backend lists them). ↑/↓ choose a row,
+   and typing closes the list. On the flat list, Enter goes back to just
+   before the one picked: that prompt and every answer after it are
+   forgotten, and its text is put in the input to change and send again. On
+   the ash tree, Enter opens the row's menu, where going back is one of the
+   items.
 3. In that list (or with nothing to go back to): you are back at the shell.
 
 Backspace on the empty input leaves the mode as well, and so does Ctrl-C; with
 a picker, a menu or that list open, Ctrl-C backs out of it first, as Esc does.
 While the agent works, Ctrl-C cancels the turn and the mode stays open.
 
-It works on ash, pi (pi's own session tree, as Esc Esc in pi) and
+The flat list works on pi (pi's own session tree, as Esc Esc in pi) and
 claude-code (the next query resumes a fork of the session at that point, so
-the old transcript stays as it was). The list holds the prompts of the backend
-this key asks; prompts that compaction folded away are not in it.
+the old transcript stays as it was); ash shows the tree instead. The list
+holds the prompts of the backend this key asks; prompts that compaction
+folded away are not in it.
 
 At the shell prompt a lone Esc does nothing to agent-sh's keys in fish. In
 bash and zsh, Esc makes the next key an Alt key (Esc . is Alt-.), which goes
 to the shell; a key that can fill the line (Alt-., Alt-<, a completion) keeps
 the agent keys off until you press Enter, Ctrl-C or Ctrl-U.
+
+#### Sidequests (ash)
+
+On ash, the list Esc opens is the conversation as a tree: `main`, its
+prompts, and each sidequest under the prompt it started from. A sidequest
+is a line of conversation of its own, started after the answer of a prompt
+you pick; main stays as it was, and what the side asks and finds does not
+land in it. Oldest at the top, the selection starts on the row you are on
+(`● here`):
+
+```
+main
+├─ fix the failing build
+├─ add a test for the parser
+│  └─ ◇ why is the bus synchronous?      2 prompts
+└─ refactor the parser                   ● here
+⏎ choose · Esc leave
+```
+
+The path from main to the quest you are in is expanded, its prompts listed;
+every other sidequest is one gray row, its first prompt and `N prompts`.
+Enter on a row:
+
+- a prompt: a menu with `sidequest from here` (a new sidequest after that
+  prompt's answer) and, on the prompts of the quest you are in, `go back and
+  edit this prompt (forgets what came after)` — the go back of the flat
+  list;
+- main while you are in a sidequest, or the sidequest a nested one came
+  from: `back to main with a summary` and `back to main, leave main alone`
+  (named after the quest you return to);
+- another sidequest: switch into it and continue it;
+- the quest you are in: close the tree.
+
+With a summary, the sidequest's model first writes a few short lines (no
+tools). They are printed in full for you to read, under a dim `summary for
+main` heading, and go in front of main's next prompt: main gets what the
+side found without the details. The prompt line shows a dim `side` while you
+are in a sidequest. Esc in a menu goes back to the tree, Esc in the tree
+leaves the mode, and typing closes the list.
+
+Going back in a quest forgets the sidequests started in the forgotten part.
+The tree lives only while agent-sh runs, like the conversation itself
+([Which folder the agent works in](#which-folder-the-agent-works-in)): a new
+conversation is a new main with no sidequests, and `exit` drops the tree.
+claude-code and pi keep the flat list of earlier prompts; an ACP agent such
+as Vibe answers no list, as before. On a fresh conversation, with nothing
+asked yet, there is nothing to show and Esc leaves at once.
 
 #### Presets: ↑/↓ picks the backend and model
 
@@ -944,7 +997,8 @@ What starts a new conversation:
 | `exit` and start agent-sh again             | A new one, in every folder                              |
 
 A new conversation still gets your recent commands when history is on, and
-the settings of `~/.agent-sh/settings.json` stay as they are.
+the settings of `~/.agent-sh/settings.json` stay as they are. On ash it is a
+new tree too: main alone, no sidequests ([Sidequests](#sidequests-ash)).
 
 The agent sees its folder as `<cwd>`. When your shell is somewhere else — a
 subfolder, or after `!cd` — it also sees `<shell_cwd>`, the folder your shell

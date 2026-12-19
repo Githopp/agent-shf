@@ -38,7 +38,7 @@ When the answer is a command, the agent does not run it: it waits in the prompt 
 
 ![git push fails; asked why, the agent explains and stages git remote add at the prompt](assets/tour/ask.svg)
 
-**Esc** steps back one level at a time: it clears what you typed, then lists your earlier prompts (**Enter** goes back to the one you pick, with its text in the input to change and send again; the answers after it are forgotten), then leaves the agent prompt. **Ctrl-C** stops an answer, and `exit` leaves agent-sh.
+**Esc** steps back one level at a time: it clears what you typed, then lists the conversation, then leaves the agent prompt. On the flat list, **Enter** goes back to the prompt you pick, with its text in the input to change and send again (the answers after it are forgotten). On `ash` the list is a tree — main, its prompts, each sidequest under the prompt it started from — and Enter opens a row's menu; [Sidequests](docs/usage.md#sidequests-ash) has it. **Ctrl-C** stops an answer, and `exit` leaves agent-sh.
 
 `>` and the other keys stay open after each answer, empty, until you leave: **Backspace** on the empty input, or **Ctrl-C** (while the agent works, Ctrl-C cancels the turn and the mode stays open). `?` is the other way round: it answers and closes, and you are back at your shell (step 8).
 
