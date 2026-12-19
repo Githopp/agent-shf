@@ -377,10 +377,20 @@ to write `agentModes` by hand.
       "systemPrompt": "The user wants a command. Stage exactly one with suggest_command, then explain each flag in one short line."
     },
     "#": { "label": "terminal", "terminalOnly": true },
-    "\"": { "label": "tutor", "systemPromptFile": "~/.agent-sh/prompts/tutor.md", "systemPromptMode": "replace" }
+    "\"": { "label": "tutor", "systemPromptFile": "~/.agent-sh/prompts/tutor.md", "systemPromptMode": "replace" },
+    "+": { "label": "orchestrator", "backend": "claude-code", "agent": "orchestrator" }
   }
 }
 ```
+
+A key can also name a Claude Code agent, as `+` above: its queries run like
+`claude --agent orchestrator` — Claude Code uses the prompt, tools and model of
+the agent file it finds (`~/.claude/agents/orchestrator.md`, the project's
+`.claude/agents/`, plugins, built-ins; agent-sh does not read the file). Only
+claude-code runs an agent, and only with access `rw` or `j`: on another backend,
+or in `r` and `t`, the query is refused, and ash never answers in its place.
+The model and the instructions are the agent's own, and each agent keeps its
+own conversation, so `-` (plain Claude) and `+` do not mix.
 
 What `/settings` changes is saved to `settings.json` and applies at once. A
 change you make to `settings.json` by hand is read at the next start: leave
@@ -565,19 +575,23 @@ what is drawn after the change takes it, the output already in the terminal
 stays as it was printed. Press **←** on the empty input (or
 with the cursor at the start of your text) and the picker opens on the
 thinking level, right of the model (on the model, when the backend that
-answers the key has no levels), with the mode's switches on its left. The
-next **←** highlights the model; every further **←** moves one switch to the
-left, **↑/↓** change what is highlighted:
+answers the key has no levels), with the mode's switches on its left. On a
+backend that runs agents (claude-code) with access `rw` or `j`, an `agent`
+switch sits left of the model, so the switches left of it take one **←** more.
+The next **←** highlights the model; every further **←** moves one switch to
+the left, **↑/↓** change what is highlighted:
 
 ```
 The ← picker, in an agent mode with the cursor at the start of the input:
   ←         h:on  rw  ash (strata/swift)  [think:high] ↕ ● ❯   ↑↓  thinking level (when the backend has one)
   ← ←       h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
+            on claude-code (rw or j) the picker opens on the model (no levels there), so ← ← reaches the
+            agent segment left of it:  h:on  rw  [agent:orchestrator]  claude-code (opus) ↕ ● ❯   ↑↓  none → the agents
   ← ← ←     h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j → t   read-only, jailed, terminal only
             in j, w comes first:  h:on  j  [w:on]  ash … ◐ ❯   ↑↓  the jail's web on ⇄ off
   ← ← ← ←   [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
   ← ← ← ← ← the mode's settings: /settings keys <key> (backend, model, prompt, …)
-  type  with the model highlighted: search the models (deeps → every deepseek)
+  type  with the model or the agent highlighted: search (deeps → every deepseek, orch → orchestrator)
   →  back to the right (past the model: back to typing)
   ⏎  show the mode card · Esc  undo every change · changes are saved to settings.json
 ```
@@ -586,7 +600,7 @@ The ← picker, in an agent mode with the cursor at the start of the input:
 |---|---|
 | ← / → | move to the switch on the left / right; → past the model goes back to the input, ← past the leftmost switch keeps the picks and opens the mode's settings (the key's menu in [`/settings keys`](#keys-set-up-the-keys): backend, model, system prompt, …) |
 | ↑ / ↓ | change the highlighted switch, or step to the previous / next model |
-| letters | with the model highlighted: search. The models whose name or provider contains the text are listed under the prompt (the matched letters in white), the first is picked, ↑/↓ step through just those; ⌫ takes a letter back |
+| letters | with the model or the agent highlighted: search. The models whose name or provider contains the text, or the agents whose name does, are listed under the prompt (the matched letters in white), the first is picked, ↑/↓ step through just those; ⌫ takes a letter back |
 | Enter | print the mode card (below) and go back to the input; nothing is sent |
 | Esc, Ctrl-C | undo every change made since ← |
 | any other key | keep the picks and type as usual |
@@ -598,6 +612,7 @@ The switches:
 | `think` | the backend's own levels (ash by default: `off`, `low`, `medium`, `high`, `xhigh`; a model's `reasoningLevels` or pi's own list may differ) | the thinking level of this key's queries (as the `thinking` option). Shown only when the backend that answers this key has levels (ash, pi) and the key's queries go to the active backend; otherwise the first ← is the model, as before. On ash the level applies to that key's queries only: the global `thinkingLevel` (`/thinking`) is not changed, and the keys without a level of their own keep it. On pi the key's level is set on pi's session when its query is sent. |
 | `rw` | `rw` → `r` → `j` → `t` | read-write, read-only (as the `readOnly` option), jailed (as the `jail` option: files change only in the project, see [Jailed mode](#jailed-mode-the-agent-in-a-sandbox)) or terminal only (as the `terminalOnly` option: no tools, the answer from the terminal's text; the key closes after it). The indicator follows: `●` read-write, `○` read-only, `◐` jailed. Going between `t` and the other levels starts a new conversation. Where no jail can be built (no bubblewrap) pi and ACP agents cannot hold `r`, so ash answers instead and the prompt names it; the switch shows `r!` / `j!` only when no backend here can, and then queries are refused, never run unrestricted. |
 | `w` | `w:on` ⇄ `w:off` | only with `j`, right of it: the jail's web (as the `jail` option's `web`). On: the internet, nothing on your machine. Off: loopback only; nix still downloads through its daemon, and a whole agent still reaches its own API. |
+| `agent` | `agent:none` → the agents the backend lists → any agent a key names | the Claude Code agent this key runs as (as the `agent` option). Shown only where an agent can take effect: access `rw` or `j` on a backend with the `agent` capability (claude-code); when a key has an agent set it always shows, drawn dim with `!` where the agent cannot take effect, so it can be set back to `none`. ↑/↓ step `none`, then the agents claude-code lists, then any agent a key names; typing filters them, as for models. The list is the bridge setting `"claude-code": { "agents": ["orchestrator"] }` when set, else the names Claude Code reported on its last start in this agent-sh — everything it loaded: yours, the project's, plugins', and built-ins such as `general-purpose`, `Explore`, `Plan`. Before the first claude-code query, without the setting, only `none` and the agents keys name are offered. |
 | `h` | `h:on` ⇄ `h:off` | terminal history (as the `history` option). On: your recent commands and their output reach the agent, a terminal helper. Off: a **folder agent**, a fresh coding agent in the agent's folder that sees none of your commands. Turning it over starts a new conversation. |
 
 Enter prints the mode at a glance above the prompt:
@@ -618,13 +633,21 @@ With `j` the card adds what the jail reaches: `web`, `api` (a whole agent
 with the web off), and the `writable` and `readable` folders of your
 settings.
 
-The switches, the thinking level and the model are saved to `agentModes` in
+On a claude-code key the card has an `agent` row too: the name, `none — Claude
+Code's own main agent`, or the name with why the agent cannot take effect
+(`— needs rw or j access, queries are refused`, `— <backend> cannot run
+agents, queries are refused`). With an agent set, the `model` row says
+`the agent's own (<name>)` and the `prompt` row too: the agent file's model
+and instructions apply, not the backend's.
+
+The switches, the thinking level, the agent and the model are saved to `agentModes` in
 `settings.json`, on the key you opened (an alias saves the key it opens), when
 the picker closes keeping them (Enter, →, or any other key); a preset picked
-there is saved as that key's `preset`, the thinking level as its `thinking`.
+there is saved as that key's `preset`, the thinking level as its `thinking`,
+the agent as its `agent` (`none` removes it).
 Esc undoes every change instead. `/settings keys <key>` sets the access and history
-from a menu, and the mode options `readOnly`, `jail`, `terminalOnly`, `history`
-and `thinking` set them by hand.
+from a menu, and the mode options `readOnly`, `jail`, `terminalOnly`, `history`,
+`thinking` and `agent` set them by hand.
 
 #### `!command`: run a command from the agent prompt
 
@@ -964,6 +987,7 @@ answering with the previous model.
 | `systemPromptMode` | `"append"` (default): added to the backend's system prompt. `"replace"`: only your text (plus the read-only/terminal-only rules, if set). |
 | `history` | `true` (default): your recent commands and their output reach the agent. `false`: a folder agent that sees none of them (`<cwd>` still comes). Switch it with the last ← in the prompt. |
 | `thinking` | The thinking level of this key's queries, one of the backend's own (ash by default: `off`, `low`, `medium`, `high`, `xhigh`; a model's `reasoningLevels` or pi's own list may differ); unset: the backend's own level. Set with the first ← in the prompt, where the backend that answers this key has levels (ash, pi). On ash it applies to this key's queries only and leaves the global `thinkingLevel` (`/thinking`) as it is; on pi it is set on pi's session when the query is sent. |
+| `agent` | The Claude Code agent this key runs as: `"+": { "backend": "claude-code", "agent": "orchestrator" }` runs its queries like `claude --agent orchestrator`, with the prompt, tools and model of the agent file Claude Code loads (`~/.claude/agents/<name>.md`, the project's `.claude/agents/`, plugins, built-ins; agent-sh does not read it). Only a backend with the `agent` capability runs it (claude-code), and only with access `rw` or `j`: in `r` and `t` the query is refused (`agent <name> needs rw or j access` — a restricted run loads no settings, so no agent could load), and on another backend too, ash never answering in its place. The model is the agent file's `model:` (the bridge leaves `--model` out of agent runs, so the file wins), the instructions the agent's own — no terminal helper; the key's own `systemPrompt` is still added, or replaces with `systemPromptMode: "replace"`. One conversation per agent: keys with the same agent, or both without one, share one, and Esc's earlier prompts and going back work per agent; a new folder, or turning history or terminal-only over, starts every one afresh. Set with the ← picker's `agent` segment. |
 | `color` | The colour of everything that belongs to this key: its sign in the prompt, the box its question is drawn in, the spinner, the rules around the answer, its tool lines and the selected row of the menus under its prompt. A colour name (`red`, `orange`, `bright-cyan` …; the whole list is under [`/settings keys`](#keys-set-up-the-keys)) or `#rrggbb` / `#rgb`; unset: the key's own colour (`>` the theme's accent, cyan by default; `#` magenta, `?` yellow …), and an alias wears the colour of the mode it opens. Set with `/settings keys <key> color <value>`, whose menu lists the names with a ■ swatch; an unknown value is ignored with a warning at start. |
 | `followUp` | Deprecated and ignored: the agent no longer comes back after a command from this mode ran in your terminal. A value left in `settings.json` is dropped when `/settings keys` or the ← picker saves the key. |
 | `preset` | Pin the mode to one `agentPresets` label; ↑/↓ then browse history in it. |

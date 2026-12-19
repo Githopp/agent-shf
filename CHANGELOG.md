@@ -10,6 +10,29 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- A key in `agentModes` can run as a Claude Code agent: `"+": { "label":
+  "orchestrator", "backend": "claude-code", "agent": "orchestrator" }` runs its
+  queries like `claude --agent orchestrator`, with the prompt, tools and model
+  of the agent file Claude Code loads (`~/.claude/agents/<name>.md`, the
+  project's `.claude/agents/`, plugins, built-ins; agent-sh does not read it).
+  Only a backend with the `agent` capability runs it (claude-code), and only
+  with access rw or j: in r and t the query is refused (`agent <name> needs rw
+  or j access`), and on another backend too — ash never answers in its place.
+  The model is the agent file's `model:` (the bridge leaves `--model` out of
+  agent runs), the instructions the agent's own (no terminal helper; the key's
+  own `systemPrompt` is still added). One Claude Code conversation per agent:
+  keys with the same agent, or both without one, share one, and Esc's earlier
+  prompts and going back work per agent. The ← picker has an `agent` segment
+  left of the model (`h:on  rw  agent:orchestrator  claude-code (opus)`): ↑/↓
+  step `none`, the agents claude-code lists and any agent a key names, typing
+  filters them; it shows where an agent can run (rw or j on a backend with the
+  capability) and, dim with `!`, wherever a key has one that cannot take
+  effect, so it can be set back to none. Saved per key as `agent` (`none`
+  removes it); the mode card has an `agent` row. The list claude-code gives:
+  the bridge setting `"claude-code": { "agents": ["orchestrator"] }` when set,
+  else the names Claude Code reported on its last start (yours, the project's,
+  plugins', built-ins such as `general-purpose`, `Explore`, `Plan`).
+
 - `agent-sh --silent` starts without the startup banner (the backend, the
   keys and the hints), and inside a running session it ends with exit status
   1 without saying that agent-sh already runs. Warnings and errors are still
@@ -489,6 +512,13 @@ Releases before this file are recorded in the git tags and GitHub releases.
   protected files.
 
 ### Fixed
+
+- claude-code: the bridge waits for its background subagents. Claude Code runs
+  the subagents it starts in the background; the main turn ends while they
+  work, and their results start a new turn. The bridge used to stop `claude`
+  10 s after the main turn, killing a subagent still at work; now it waits
+  until no background subagent runs and the turns their results start are
+  done. Ctrl-C still stops it all.
 
 - `?` sees a long command output whole (it got 10 lines from the top and the
   bottom and a note to use read_file, which it does not have, so it said the

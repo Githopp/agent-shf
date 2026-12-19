@@ -39,6 +39,7 @@ Use it as the default backend, or switch at runtime with `/backend claude-code`:
   "claude-code": {
     "model": "opus",
     "models": ["opus", "sonnet", "haiku"],
+    "agents": ["orchestrator"],
     "executable": "/run/current-system/sw/bin/claude"
   }
 }
@@ -48,6 +49,7 @@ All `claude-code` keys are optional:
 
 - `model`: the model to start with (default: Claude Code's own default). `/model <id>` switches for the session; aliases (`opus`, `sonnet`, `haiku`) and full model ids both work.
 - `models`: what `/model` completes (default: `opus`, `sonnet`, `haiku`).
+- `agents`: the agents the ← picker's agent switch offers (default: the names Claude Code reported on its last start — yours, the project's, plugins', and built-ins such as `general-purpose`, `Explore`, `Plan`).
 - `executable`: the Claude Code program to run. Default: `claude` on PATH.
 
 Authentication is Claude Code's own: `claude login`, or `ANTHROPIC_API_KEY` in the environment.
@@ -71,6 +73,7 @@ The bridge enforces every agent-mode restriction (see [Agent modes and presets](
 - **terminalOnly**: no built-in tools; Claude answers from `<shell_events>` and the conversation.
 - **systemPrompt**: appended to Claude Code's system prompt (`--append-system-prompt`), or replacing it (`--system-prompt`, with `systemPromptMode: "replace"`).
 - **jail**: each query's Claude Code process starts in agent-sh's jail around the project, so its tools, hooks and MCP servers run there too. `~/.claude` is shared (sessions, credentials, history), but its settings, `CLAUDE.md`, plugins, skills and the scripts your hooks and status line run are read-only, and `~/.claude.json` is a fresh copy at each start whose writes do not come back. In the jail Claude Code asks no permission (the jail is the boundary); with the web off it reaches only Anthropic's API, through agent-sh's proxy, and `WebSearch`/`WebFetch` are off. See [A whole agent in the jail](../../../docs/usage.md#a-whole-agent-in-the-jail).
+- **agent**: the query runs as that Claude Code agent (`--agent <name>`): Claude Code uses the prompt, tools and model of the agent file it loads (`~/.claude/agents/<name>.md`, the project's `.claude/agents/`, plugins, built-ins); the bridge does not read the file. The bridge leaves `--model` out of agent runs, so the file's `model:` applies, and keeps one session per agent — keys with the same agent, or both without one, share a conversation, and going back (Esc) works per agent. Only with access rw or j: in r and t agent-sh refuses the query (`agent <name> needs rw or j access`), since a restricted run loads no settings and no agent could load; in j the jail reads `~/.claude/agents` read-only, so agents load. An agent key gets no terminal helper prompt; its own `systemPrompt` is still appended (or replaces). Tools: an rw run lets Claude Code use Read, Edit, Write, Bash, Glob, Grep, `suggest_command` and subagents (the `Agent` tool) without asking; other tools an agent lists (WebSearch, WebFetch) are refused in rw, since no one can be asked. In j Claude Code asks nothing (WebSearch and WebFetch only with the web on). An agent whose `tools:` list leaves out `mcp__agent-sh__suggest_command` cannot stage commands at your prompt.
 
 Restricted runs load no user/project settings, plugins or MCP servers (`--setting-sources=`, `--strict-mcp-config`), so nothing can hand the model a tool outside that list. In every run Claude has `suggest_command` to stage a command at your shell prompt: `suggest-command-mcp.js` is a small MCP server `claude` starts (`--mcp-config`), and agent-sh sees the call in Claude Code's output.
 
@@ -83,6 +86,8 @@ Claude Code runs in the agent's folder: the git root of the folder your shell wa
 The session survives backend switches: switching to another backend and back resumes the same Claude Code conversation (`--resume`). Going back to an earlier prompt (Esc) resumes a fork of the session just before it (`--resume-session-at`, `--fork-session`).
 
 Cancelling (Ctrl-C) sends `claude` an interrupt: it ends the turn, keeping what was said so far.
+
+Background subagents keep working: Claude Code runs the subagents it starts in the background, the main turn ends while they work, and their results start a new turn. The bridge waits until no background subagent runs and the turns their results start are done — it used to stop `claude` 10 s after the main turn, killing a subagent still at work. Ctrl-C still stops it all.
 
 ## What this bridge is
 

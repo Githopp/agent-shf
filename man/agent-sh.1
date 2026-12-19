@@ -51,26 +51,31 @@ level, right of the model, when the backend that answers this key has levels
 (ash, pi, and only while the key's queries go to the active backend), else on
 the model (or preset). Up/Down step whatever is highlighted; Left moves to the
 switch on its left, in this order: the thinking level, the model (or preset),
-the access (\fBrw\fR/\fBr\fR/\fBj\fR/\fBt\fR: read-write, read-only, jailed,
+on a backend that runs agents (claude-code) with access rw or j the agent
+(\fBagent:none\fR, then the agents it lists), the access
+(\fBrw\fR/\fBr\fR/\fBj\fR/\fBt\fR: read-write, read-only, jailed,
 terminal only) and the history (\fBh:on\fR/\fBh:off\fR; off makes a folder
 agent). With a jailed key, the jail's web (\fBw:on\fR/\fBw:off\fR) sits right of
 the access.
 Right moves back; past the model it returns to the input. Left past the
 leftmost switch keeps the picks and opens the mode's settings, the
 \fB/settings keys\fR menu of that key (backend, model, prompt, ...).
-With the model highlighted, typing searches the models: the ones whose name
-or provider contain the text are listed under the prompt, the first is
-picked, and Up/Down step through just those; Backspace takes a letter back.
-Enter prints the mode card (backend, model, thinking, access, history,
+With the model or the agent highlighted, typing searches them: the ones whose
+name (or provider, for models) contain the text are listed under the prompt,
+the first is picked, and Up/Down step through just those; Backspace takes a
+letter back.
+Enter prints the mode card (backend, model, agent, thinking, access, history,
 instructions); Esc undoes every change made since Left.
 A pick kept when the picker closes (Enter, Right, typing) is saved to
 \fBagentModes\fR in settings.json, on the key you opened (an alias: its target
-key), a preset as that key's \fBpreset\fR, a thinking level as its \fBthinking\fR.
+key), a preset as that key's \fBpreset\fR, a thinking level as its \fBthinking\fR,
+an agent as its \fBagent\fR (none removes it).
 Going between \fBt\fR and the other levels starts a new conversation.
 .nf
 .sp
   \(<-         h:on  rw  ash (strata/swift)  [think:high]  Up/Down: thinking level
   \(<- \(<-       h:on  rw  [ash (strata/swift)]  Up/Down: model (or preset)
+            on claude-code (rw or j), agent sits left of the model:  h:on  rw  [agent:none]  claude-code (opus)  Up/Down: none/agents
   \(<- \(<- \(<-     h:on  [rw]  ash (strata/swift)  Up/Down: rw/r/j/t
             in j, w comes first:  h:on  j  [w:on]  ash ...  Up/Down: web on/off
   \(<- \(<- \(<- \(<-   [h:on]  rw  ash (strata/swift)  Up/Down: history
@@ -312,6 +317,23 @@ level. Set with the first Left in the prompt. On ash it applies to this key's
 queries only and leaves \fBthinkingLevel\fR (\fB/thinking\fR) as it is; on pi
 it is set on pi's session when the query is sent.
 .TP
+.B agent
+The Claude Code agent this key runs as: the query runs like
+\fBclaude --agent\fR \fIname\fR, with the prompt, tools and model of the agent
+file Claude Code loads (the project's .claude/agents/ folder, your
+~/.claude/agents/\fIname\fR.md, plugins, built-ins; agent-sh does not read it).
+Only a backend with the \fBagent\fR capability runs it (claude-code), and only
+with access \fBrw\fR or \fBj\fR: in \fBr\fR and \fBt\fR the query is refused
+(\fBagent\fR \fIname\fR \fBneeds rw or j access\fR; a restricted run loads no
+settings, so no agent could load), and on another backend too, ash never
+answering in its place. The model is the agent file's \fBmodel:\fR (the bridge
+leaves \fB--model\fR out of agent runs, so the file wins), the instructions the
+agent's own (no terminal helper; the key's own \fBsystemPrompt\fR is still
+added, or replaces with \fBsystemPromptMode\fR \fBreplace\fR). One conversation
+per agent: keys with the same agent, or both without one, share one, and Esc's
+earlier prompts and going back work per agent. Set with the Left picker's
+agent switch.
+.TP
 .B color
 The colour of everything that belongs to this key: its sign in the prompt,
 the box its question is drawn in, the spinner, the rules around the answer,
@@ -337,6 +359,8 @@ runs on a backend that enforces it (ash and claude-code enforce all four; pi
 \fBreadOnly\fR and \fBjail\fR, both only where a jail can be built).
 On any other backend ash answers the query instead; the prompt names ash and
 says why. Only without ash is the query refused, never run unrestricted.
+A mode with an \fBagent\fR is different: the query is refused on any backend
+that cannot run it, and ash never answers in its place.
 .PP
 With history on and no system prompt of its own, a mode sends a short
 built-in \fIterminal helper\fR prompt where the backend takes one: stage the

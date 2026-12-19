@@ -82,10 +82,11 @@ Inside the shell:
 The ← picker, in an agent mode with the cursor at the start of the input:
   ←         h:on  rw  ash (strata/swift)  [think:high] ↕ ● ❯   ↑↓  thinking level (when the backend has one)
   ← ←       h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
+            on claude-code (rw or j), agent sits left of the model:  h:on  rw  [agent:none]  claude-code (opus) ↕ ● ❯   ↑↓  none → the agents
   ← ← ←     h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j → t   read-only, jailed, terminal only
             in j, w comes first:  h:on  j  [w:on]  ash … ◐ ❯   ↑↓  the jail's web on ⇄ off
   ← ← ← ←   [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
-  type  with the model highlighted: search the models (deeps → every deepseek)
+  type  with the model or the agent highlighted: search (deeps → every deepseek)
   →  back to the right (past the model: back to typing)
   ⏎  show the mode card · Esc  undo every change · changes are saved to settings.json
 
