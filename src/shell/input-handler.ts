@@ -7,6 +7,7 @@ import type { QuestInfo } from "../agent/quests.js";
 import type { InputModeConfig, ModePicker } from "./host-types.js";
 import { TuiInputView, promptPrefix } from "./tui-input-view.js";
 import { buildQuestRows, shortPromptText, type QuestRow } from "./quest-tree.js";
+import type { SidePanelHandle } from "./side-panels.js";
 import { charWidth, stripAnsi } from "../utils/ansi.js";
 import { palette as p } from "../utils/palette.js";
 import { modeColour, modePromptIcon, triggerColour } from "./mode-style.js";
@@ -279,6 +280,23 @@ export class InputHandler {
 
     // The line the pinned footer draws under a running turn (see turnPrompt).
     this.handlers.define("input:turn-prompt", (columns: number) => this.turnPrompt(columns));
+
+    // The quests of the mode the user sees — the open one, or the running
+    // turn's — for /side: a backend without quests refuses the side instead
+    // of starting one in the wrong conversation. With no mode behind the
+    // prompt, the bus is asked directly.
+    this.handlers.define("input:side-quests", (): QuestInfo[] | undefined => {
+      const mode = this.activeMode ?? (this.turnMode ? this.modesById.get(this.turnMode.id) : undefined);
+      if (mode) {
+        if (!mode.quests) return undefined;
+        try {
+          return mode.quests();
+        } catch { /* a backend that cannot list them has none */ }
+        return undefined;
+      }
+      const { quests } = this.bus.emitPipe("agent:get-quests", { quests: [] });
+      return Array.isArray(quests) && quests.length > 0 ? quests : undefined;
+    });
 
     this.bus.on("config:changed", () => {
       if (this.activeMode) this.drawPrompt();
@@ -627,7 +645,11 @@ export class InputHandler {
     }
     if (key === "\r" || key === "\n") {
       const text = this.steerEditor.text.trim();
-      if (text) this.sendSteer(text);
+      if (text) {
+        const side = this.parseSideCommand(text);
+        if (side) { this.runSideCommand(side); return; }
+        this.sendSteer(text);
+      }
       return;
     }
     if (key === "\x1b") {
@@ -652,7 +674,9 @@ export class InputHandler {
         // Enter reached the editor itself (a chunk holding it): as above.
         const text = this.steerEditor.text.trim();
         if (text) {
-          this.sendSteer(text);
+          const side = this.parseSideCommand(text);
+          if (side) this.runSideCommand(side);
+          else this.sendSteer(text);
           changed = false;
         }
       } else if (act.action === "cancel") {
@@ -684,6 +708,25 @@ export class InputHandler {
 
   private emitSteerDraft(): void {
     this.bus.emit("input:steer-draft", { text: this.steerEditor.text, queued: this.queuedQueries.length });
+  }
+
+  /** `/side …` typed while a turn runs is a command, not a steer — it must
+   *  not reach main. The command and its args when `text` is exactly that
+   *  one-line command, else null. */
+  private parseSideCommand(text: string): { name: string; args: string } | null {
+    if (text.includes("\n")) return null;
+    if (text === "/side") return { name: "/side", args: "" };
+    if (text.startsWith("/side ")) return { name: "/side", args: text.slice("/side ".length).trim() };
+    return null;
+  }
+
+  /** Run a `/side` command typed during a turn: the draft goes and the
+   *  command runs (it refuses itself on a backend without quests); nothing
+   *  is steered into main or queued here. */
+  private runSideCommand(cmd: { name: string; args: string }): void {
+    this.steerEditor.clear();
+    this.emitSteerDraft();
+    this.bus.emit("command:execute", cmd);
   }
 
   /** Drop the draft (sent, cancelled, or with the turn) and say so. */
@@ -1181,6 +1224,18 @@ export class InputHandler {
         return;
       }
       if (!row.ancestor) {
+        // A side with a panel of its own: while main answers or the side
+        // still runs, its panel opens again with its content; when both are
+        // idle, switch into it and drop the panel.
+        const panel = this.handlers.call("side:panel-for", row.questId) as SidePanelHandle | undefined;
+        if (panel) {
+          if (this.ctx.isAgentActive() || panel.isRunning()) {
+            this.dismissAutocomplete();
+            panel.show();
+            return;
+          }
+          panel.drop();
+        }
         // Any other sidequest: switch into it and continue it.
         this.switchQuest(row.questId, false, `(sidequest: ${row.shortName ?? row.name})`);
         return;

@@ -27,9 +27,17 @@ interface Harness {
   call: (name: string, ...args: unknown[]) => unknown;
 }
 
-function makeHarness(opts: { aliases?: string[]; mode?: Partial<InputModeConfig>; agentActive?: () => boolean; escapeIsPrefix?: boolean } = {}): Harness {
+function makeHarness(opts: {
+  aliases?: string[];
+  mode?: Partial<InputModeConfig>;
+  agentActive?: () => boolean;
+  escapeIsPrefix?: boolean;
+  /** Handlers defined before the InputHandler is constructed (e.g. side:panel-for). */
+  define?: Record<string, (...a: unknown[]) => unknown>;
+} = {}): Harness {
   const bus = new EventBus();
   const handlerMap = new Map<string, (...a: unknown[]) => unknown>();
+  for (const [name, fn] of Object.entries(opts.define ?? {})) handlerMap.set(name, fn);
   const ptyWrites: string[] = [];
   const screen: string[] = [];
   const surface = {
@@ -2187,4 +2195,129 @@ test("the prompt line shows a dim `side` only while the active quest is not main
   const picked = picking.screen.join("");
   assert.ok(picked.includes("\x1b[7mash (m1)\x1b[27m"), "the model is still the focused choice");
   assert.ok(picked.includes("\x1b[2mside\x1b[0m"), "the marker stays a plain dim note, not a segment");
+});
+
+// ── /side: the command, also typed while a turn runs ──────────────
+
+test("/side in a mode goes through command dispatch, not to the agent", () => {
+  const h = makeHarness();
+  h.handler.handleInput(">");
+  type(h, "/side a question");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [{ name: "/side", args: "a question" }]);
+  assert.deepEqual(h.submitted, [], "the question is not submitted to main");
+});
+
+test("/side typed during a turn runs the command — nothing is steered or queued into main", () => {
+  const { h, drafts } = askAndRun();
+  const steers: string[] = [];
+  h.bus.on("agent:steer", (e) => steers.push(e.text));
+  type(h, "/side why is the bus synchronous?");
+  h.handler.handleInput("\r");
+  assert.deepEqual(steers, [], "nothing is steered into main");
+  assert.deepEqual(h.commands, [{ name: "/side", args: "why is the bus synchronous?" }]);
+  assert.deepEqual(drafts.at(-1), { text: "", queued: 0 }, "the draft is gone and nothing waits for the turn's end");
+});
+
+test("a bare /side during a turn runs the command with no args", () => {
+  const { h, drafts } = askAndRun();
+  type(h, "/side");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands, [{ name: "/side", args: "" }]);
+  assert.deepEqual(drafts.at(-1), { text: "", queued: 0 });
+});
+
+test("a draft that only starts with /side is still a steer, as is a multi-line one", () => {
+  const { h } = askAndRun();
+  const steers: string[] = [];
+  h.bus.on("agent:steer", (e) => steers.push(e.text));
+  type(h, "/sideways is a word");
+  h.handler.handleInput("\r");
+  assert.deepEqual(steers, ["/sideways is a word"]);
+  assert.deepEqual(h.commands, [], "not the /side command");
+});
+
+test("input:side-quests answers with the mode's quests — the open mode's, the running turn's, or the bus's", () => {
+  const quests = [qi({ id: "main", active: true, prompts: [{ id: "p1", text: "q" }] })];
+  const open = makeHarness({ mode: { quests: () => quests } });
+  open.handler.handleInput(">");
+  assert.deepEqual(open.call("input:side-quests"), quests, "the open mode's quests");
+
+  // The mode is closed while its turn runs: the turn's mode answers.
+  const turn = { active: false };
+  const running = makeHarness({ agentActive: () => turn.active, mode: { quests: () => quests } });
+  running.handler.handleInput(">");
+  type(running, "question");
+  running.handler.handleInput("\r");
+  turn.active = true;
+  assert.deepEqual(running.call("input:side-quests"), quests, "the running turn's mode's quests");
+
+  // No mode behind the prompt: the bus is asked directly.
+  const plain = makeHarness();
+  plain.bus.onPipe("agent:get-quests", (acc) => ({ ...acc, quests }));
+  assert.deepEqual(plain.call("input:side-quests"), quests);
+
+  // A mode whose backend has no quests: undefined, and no bus fallback.
+  const none = makeHarness({ mode: { quests: () => undefined } });
+  none.handler.handleInput(">");
+  none.bus.onPipe("agent:get-quests", (acc) => ({ ...acc, quests }));
+  assert.equal(none.call("input:side-quests"), undefined);
+});
+
+test("Enter on a side with a panel reopens the panel while it runs, and switches into it when done", async () => {
+  const switches: string[] = [];
+  const panelCalls: string[] = [];
+  let running = true;
+  const handle = {
+    questId: "s1",
+    isRunning: () => running,
+    show: () => { panelCalls.push("show"); },
+    drop: () => { panelCalls.push("drop"); },
+  };
+  const h = makeHarness({
+    escapeIsPrefix: false,
+    define: { "side:panel-for": (id: string) => (id === "s1" ? handle : undefined) },
+    mode: {
+      quests: () => [
+        qi({ id: "main", active: true, prompts: [{ id: "m1", text: "first" }] }),
+        qi({ id: "s1", parentId: "main", forkPromptId: "m1", prompts: [{ id: "a1", text: "side one" }] }),
+      ],
+      questSwitch: (id: string) => { switches.push(id); return true; },
+    },
+  });
+  h.handler.handleInput(">");
+  await esc(h);
+  // Rows: main(0), first(1, here), ◇ side one(2). Down onto the side's row.
+  h.handler.handleInput("\x1b[B");
+  h.handler.handleInput("\r");
+  assert.deepEqual(panelCalls, ["show"], "a running side reopens its panel");
+  assert.deepEqual(switches, [], "no switch while the side runs");
+
+  // Done and idle: Enter switches into the side and drops its panel.
+  running = false;
+  await esc(h);
+  h.handler.handleInput("\x1b[B");
+  h.handler.handleInput("\r");
+  assert.deepEqual(panelCalls, ["show", "drop"], "the panel is dropped on the switch");
+  assert.deepEqual(switches, ["s1"]);
+});
+
+test("Enter on a sidequest without a panel keeps the plain switch path", async () => {
+  const switches: string[] = [];
+  const h = makeHarness({
+    escapeIsPrefix: false,
+    define: { "side:panel-for": () => undefined },
+    mode: {
+      quests: () => [
+        qi({ id: "main", active: true, prompts: [{ id: "m1", text: "first" }] }),
+        qi({ id: "s1", parentId: "main", forkPromptId: "m1", prompts: [{ id: "a1", text: "side one" }] }),
+      ],
+      questSwitch: (id: string) => { switches.push(id); return true; },
+    },
+  });
+  h.handler.handleInput(">");
+  await esc(h);
+  h.handler.handleInput("\x1b[B");
+  h.handler.handleInput("\r");
+  assert.deepEqual(switches, ["s1"], "no panel, the switch happens as before");
 });
