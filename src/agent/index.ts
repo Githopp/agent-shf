@@ -482,6 +482,9 @@ export default function agentBackend(ctx: ExtensionContext): void {
           initialModel,
           compositor: ctx.shell?.compositor,
           instanceId: ctx.instanceId,
+          // The CLI's main loop saves the conversation tree for resume;
+          // child hosts (ashEngine) leave it off.
+          saveConversations: true,
         });
         agentLoop.wire();
         // Back from another backend: carry on where the last conversation stopped.

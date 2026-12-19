@@ -8,8 +8,9 @@ import type { AgentRunInput, AgentRunOptions, AgentRunResult, AgentSnapshot, Age
 export type { AgentRunInput, AgentRunOptions, AgentRunResult, AgentSnapshot, AgentRunMessage, AgentRunUsage, AgentToolDispatchInput, AgentToolDispatcher } from "./run-contract.js";
 import type { EventBus, BusEvents } from "../core/event-bus.js";
 import type { Model, ModelEndpoint } from "./host-types.js";
-import { llmErrorStatus, type LlmClient } from "./llm-client.js";
-import { QuestTree, promptIdOf, type QuestInfo } from "./quests.js";
+import { llmErrorStatus, type AgentShMessage, type LlmClient } from "./llm-client.js";
+import { QuestTree, promptIdOf, promptsIn, type QuestInfo } from "./quests.js";
+import { listConversations, loadConversation, saveConversation, type ConversationInfo, type SavedConversation } from "./conversation-store.js";
 import type { SideHost } from "./side-quest.js";
 import type { HandlerFunctions } from "../utils/handler-registry.js";
 import { setMaxListeners } from "node:events";
@@ -41,8 +42,10 @@ import { splitContent } from "./content-parts.js";
 type PendingToolCall = ProtocolPendingToolCall;
 
 /** Run options plus what the bus asks for beyond the contract: a thinking
- *  level for this run only (agent:submit `thinking`). */
-type RunOptions = AgentRunOptions & { thinking?: string };
+ *  level for this run only (agent:submit `thinking`), and the agent mode's
+ *  key (agent:submit `key`) — remembered when it is the conversation's first
+ *  query. */
+type RunOptions = AgentRunOptions & { thinking?: string; key?: string };
 
 /** Reject on abort; orphaned `p` keeps running but its result is dropped. */
 function raceAbort<T>(start: () => Promise<T> | T, signal: AbortSignal): Promise<T> {
@@ -74,6 +77,18 @@ function summarizeDescription(desc: string): string {
   return candidate.length > 140 ? candidate.slice(0, 137) + "..." : candidate;
 }
 
+/** The text of the last assistant message, when it has any — the final
+ *  answer a resumed conversation stands at. */
+function lastAnswerText(messages: AgentShMessage[]): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (message.role !== "assistant") continue;
+    const text = splitContent(message.content).text;
+    return text.length > 0 ? text : undefined;
+  }
+  return undefined;
+}
+
 export interface AgentLoopConfig {
   bus: EventBus;
   llmClient: LlmClient;
@@ -84,6 +99,11 @@ export interface AgentLoopConfig {
   instanceId?: string;
   /** Discover global/project instructions and skills. Enabled by default. */
   ambientContext?: boolean;
+  /** Save the conversation tree to disk after turns, quest starts and
+   *  switches, and side answers — the CLI's main loop. Child hosts (panel
+   *  sides, subagents) leave it off: their conversations are quests of
+   *  main's tree, which main's loop saves. Off by default. */
+  saveConversations?: boolean;
 }
 
 /** Re-sends of a request whose reply had neither text nor tool calls. */
@@ -150,6 +170,19 @@ export class AgentLoop implements AgentBackend {
   private summaryRun: Promise<unknown> | null = null;
   /** Panel sides, by quest id: each runs on its own child host, read-only. */
   private sides = new Map<string, SideRun>();
+  /** Save the tree to disk after turns and switches (AgentLoopConfig
+   *  saveConversations); child hosts leave it off. */
+  private saveConversations = false;
+  /** The saved conversation this tree belongs to: a new id for every fresh
+   *  tree, kept on resume. */
+  private conversationId: string = randomUUID();
+  /** Fixed by the conversation's first prompt: the agent mode's key, the
+   *  folder (the cwd then) and the creation time its saved file keeps. */
+  private conversationKey: string | undefined;
+  private conversationFolder: string | undefined;
+  private conversationCreatedAt: number | undefined;
+  /** A save error was already shown for this conversation (at most one). */
+  private saveErrorShown = false;
   /** The access main's current or last run had — a panel side inherits it:
    *  read-only always, and as confined as this is. */
   private mainAccess: {
@@ -220,6 +253,7 @@ export class AgentLoop implements AgentBackend {
 
   constructor(config: AgentLoopConfig) {
     this.ambientContext = config.ambientContext ?? true;
+    this.saveConversations = config.saveConversations === true;
     this.bus = config.bus;
     this.llmClient = config.llmClient;
     this.handlers = config.handlers;
@@ -314,7 +348,7 @@ export class AgentLoop implements AgentBackend {
     });
 
 
-    on("agent:submit", ({ query, images, readOnly, terminalOnly, jail, systemPrompt, thinking }) => {
+    on("agent:submit", ({ query, images, readOnly, terminalOnly, jail, systemPrompt, thinking, key }) => {
       // Read-only and terminal-only are stricter than a jail and win.
       let jailed: JailRun | undefined;
       if (jail && !readOnly && !terminalOnly) {
@@ -337,6 +371,8 @@ export class AgentLoop implements AgentBackend {
         terminalOnly,
         // The run's own level; an unknown one is ignored, not an error.
         ...(thinking && (REASONING_LEVELS as readonly string[]).includes(thinking) ? { thinking } : {}),
+        // The mode's key, remembered when this is the conversation's first query.
+        key,
         ...(jailed ? { jail: jailed } : {}),
         ...(systemPrompt?.mode === "replace" ? { systemPrompt: systemPrompt.text } : {}),
         ...(systemPrompt?.mode === "append" ? { appendSystemPrompt: systemPrompt.text } : {}),
@@ -474,6 +510,8 @@ export class AgentLoop implements AgentBackend {
       this.quests = new QuestTree();
       this.dropSidesOutside(before);
       this.lastProjectSkillNames.clear();
+      // A fresh tree is a new saved conversation.
+      this.freshConversation();
     });
     // Esc on an empty agent prompt: the prompts still in the conversation
     // (compaction may have folded older ones away), and going back to one.
@@ -505,6 +543,13 @@ export class AgentLoop implements AgentBackend {
     // The quest tree (Esc shows it): main and its sidequests. Answered while
     // busy too; a backend that does not answer keeps the caller's flat list.
     onPipe("agent:get-quests", (acc) => ({ ...acc, quests: this.questInfos() }));
+    // The saved conversations of a folder (Esc lists them to resume one):
+    // newest first, at most 30, without the one open here.
+    onPipe("agent:get-conversations", (acc) => ({
+      ...acc,
+      conversations: this.conversationInfos(acc.folder, acc.key),
+    }));
+    on("agent:resume-conversation", ({ id }) => this.resumeConversation(id));
     on("agent:quest-start", ({ fromPromptId }) => {
       if (this.busy()) {
         this.bus.emit("ui:error", { message: "Cannot start a sidequest while the agent is answering." });
@@ -517,6 +562,7 @@ export class AgentLoop implements AgentBackend {
       }
       if (this.activateQuest(started.quest.id)) {
         this.bus.emit("agent:quest-switched", { id: started.quest.id });
+        this.persistConversation();
       }
     });
     on("agent:quest-switch", ({ id, summary }) => {
@@ -835,7 +881,7 @@ export class AgentLoop implements AgentBackend {
   private async submitLegacy(
     query: string,
     images?: ImageContent[],
-    modeOptions: Pick<RunOptions, "readOnly" | "terminalOnly" | "jail" | "systemPrompt" | "appendSystemPrompt" | "thinking"> = {},
+    modeOptions: Pick<RunOptions, "readOnly" | "terminalOnly" | "jail" | "systemPrompt" | "appendSystemPrompt" | "thinking" | "key"> = {},
   ): Promise<void> {
     const submission = ++this.legacySubmission;
     const previous = this.activeRun;
@@ -877,6 +923,7 @@ export class AgentLoop implements AgentBackend {
     this.dropSidesOutside(before);
     this.fileReadCache.clear();
     this.lastProjectSkillNames.clear();
+    this.freshConversation();
   }
 
   /** Store the LiveView's messages in their quest and load the target's,
@@ -929,6 +976,7 @@ export class AgentLoop implements AgentBackend {
     }
     if (this.activateQuest(id)) {
       this.bus.emit("agent:quest-switched", { id });
+      this.persistConversation();
     }
   }
 
@@ -1120,6 +1168,8 @@ export class AgentLoop implements AgentBackend {
       } catch { /* the host is already gone */ }
       side.running = false;
       side.controller = null;
+      // The side's answer ended — finished, failed or cancelled: save the tree.
+      this.persistConversation();
       this.bus.emit("agent:side-done", { id, ...(error ? { error } : {}) });
     }
   }
@@ -1140,6 +1190,127 @@ export class AgentLoop implements AgentBackend {
     for (const id of before) {
       if (!this.quests.get(id)) this.retireSide(id);
     }
+  }
+
+  // ── Saved conversations (resume) ──────────────────────────
+
+  /** A fresh tree starts a new saved conversation: a new id, and no key,
+   *  folder or creation time until its first prompt. */
+  private freshConversation(): void {
+    this.conversationId = randomUUID();
+    this.conversationKey = undefined;
+    this.conversationFolder = undefined;
+    this.conversationCreatedAt = undefined;
+    this.saveErrorShown = false;
+  }
+
+  /** The listing metadata of the current tree, or null when it has no prompt
+   *  yet: prompts over all quests, the sidequest count, and the first
+   *  prompt's text. */
+  private conversationMeta(): { firstPrompt: string; prompts: number; sidequests: number } | null {
+    const infos = this.quests.infos(this.conversation.get());
+    const prompts = infos.reduce((n, q) => n + q.prompts.length, 0);
+    if (prompts === 0) return null;
+    return {
+      firstPrompt: infos.find((q) => q.prompts.length > 0)?.prompts[0]?.text ?? "",
+      prompts,
+      sidequests: infos.filter((q) => q.id !== "main").length,
+    };
+  }
+
+  /** Save the conversation tree to disk, once it has at least one prompt.
+   *  Called after a turn of main ends (finished, failed or cancelled), after
+   *  a quest start or switch, and after a side's answer ends. Errors never
+   *  break a turn: one ui:error per conversation, then silence. */
+  private persistConversation(): void {
+    if (!this.saveConversations || this.conversationFolder === undefined) return;
+    try {
+      const meta = this.conversationMeta();
+      if (!meta) return; // no prompt yet: nothing to save
+      saveConversation({
+        version: 1,
+        id: this.conversationId,
+        folder: this.conversationFolder,
+        ...(this.conversationKey !== undefined ? { key: this.conversationKey } : {}),
+        createdAt: this.conversationCreatedAt ?? Date.now(),
+        updatedAt: Date.now(),
+        ...meta,
+        tree: this.quests.toJSON(this.conversation.get()),
+      });
+    } catch (e) {
+      if (this.saveErrorShown) return;
+      this.saveErrorShown = true;
+      this.bus.emit("ui:error", {
+        message: `Could not save the conversation: ${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
+  }
+
+  /** The agent:get-conversations answer: the saved conversations of `folder`
+   *  (default: the loop's cwd), newest first, at most 30, without the one
+   *  open here. A broken store answers an empty list, never an error. */
+  private conversationInfos(folder: string | undefined, key: string | undefined): ConversationInfo[] {
+    const dir = folder ?? ((this.handlers.call("cwd") as string | undefined) || process.cwd());
+    try {
+      return listConversations(dir, {
+        ...(key !== undefined ? { key } : {}),
+        exclude: this.conversationId,
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  /** Resume a saved conversation of the current folder. The current
+   *  conversation is saved before it is replaced, and its running sides are
+   *  cancelled and retired, as a reset does; then the saved tree is loaded
+   *  and its active quest shown. Refused while ash is busy. A file that
+   *  cannot be loaded changes nothing — it is read and validated first. */
+  private resumeConversation(id: string): void {
+    if (this.busy()) {
+      this.bus.emit("ui:error", { message: "Cannot resume a conversation while the agent is answering." });
+      return;
+    }
+    const folder = (this.handlers.call("cwd") as string | undefined) || process.cwd();
+    let record: SavedConversation;
+    let tree: QuestTree;
+    try {
+      record = loadConversation(folder, id);
+      tree = QuestTree.fromJSON(record.tree);
+    } catch (e) {
+      this.bus.emit("ui:error", {
+        message: `Cannot resume that conversation: ${e instanceof Error ? e.message : String(e)}`,
+      });
+      return;
+    }
+    // The current conversation is saved before it is replaced; its running
+    // sides are cancelled and retired, as a reset does.
+    this.persistConversation();
+    const before = new Set(this.quests.all().map((q) => q.id));
+    this.quests = tree;
+    this.dropSidesOutside(before);
+    this.conversation = new LiveView(this.handlers, this.instanceId);
+    this.conversation.replaceMessages(structuredClone(tree.active.messages));
+    this.fileReadCache.clear();
+    this.lastProjectSkillNames.clear();
+    // Later saves update the same file.
+    this.conversationId = record.id;
+    this.conversationKey = record.key;
+    this.conversationFolder = record.folder;
+    this.conversationCreatedAt = record.createdAt;
+    this.saveErrorShown = false;
+    // Where the resumed conversation stands, so the shell can show it.
+    const messages = this.conversation.get();
+    const lastPrompt = promptsIn(messages).at(-1)?.text;
+    const lastAnswer = lastAnswerText(messages);
+    this.bus.emit("agent:conversation-resumed", {
+      id: record.id,
+      firstPrompt: record.firstPrompt,
+      prompts: record.prompts,
+      sidequests: record.sidequests,
+      ...(lastPrompt !== undefined ? { lastPrompt } : {}),
+      ...(lastAnswer !== undefined ? { lastAnswer } : {}),
+    });
   }
 
   async dispose(): Promise<void> {
@@ -1783,6 +1954,14 @@ export class AgentLoop implements AgentBackend {
         const promptId = randomUUID();
         added.meta = { ...added.meta, promptId, prompt: query };
         this.runningPromptId = promptId;
+        // The conversation's first prompt fixes what its saved file keeps:
+        // the agent mode's key (agent:submit `key`), the folder (the cwd
+        // now) and the creation time.
+        if (this.conversationFolder === undefined) {
+          this.conversationFolder = (this.handlers.call("cwd") as string | undefined) || process.cwd();
+          this.conversationCreatedAt = Date.now();
+          this.conversationKey = options.key;
+        }
       }
       options.onMessage?.({ role: "user", content: query });
       this.bus.emit("conversation:message-appended", { role: "user", content: query });
@@ -1804,6 +1983,8 @@ export class AgentLoop implements AgentBackend {
       responseText = result.text;
       this.runState = null;
       this.runningPromptId = null;
+      // A turn of main ended — finished, failed or cancelled: save the tree.
+      this.persistConversation();
       if (this.steerQueue.length > 0) {
         const texts = this.steerQueue.map((m) => m.text);
         const ids = this.steerQueue.map((m) => m.id);

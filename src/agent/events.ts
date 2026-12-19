@@ -1,5 +1,6 @@
 /** Agent-protocol events. Speak this to be a backend; consume it to be a frontend. */
 import type { ContentBlock, EventBus } from "../core/event-bus.js";
+import type { ConversationInfo } from "./conversation-store.js";
 import type { Model, ProviderRegistration } from "./host-types.js";
 import type { QuestInfo } from "./quests.js";
 import type { ImageContent, ToolDefinition, ToolResultDisplay } from "./types.js";
@@ -54,6 +55,10 @@ declare module "../core/event-bus.js" {
       /** Thinking level for this run only; the preference is untouched and
        *  applies again to the next run. An unknown level is ignored. */
       thinking?: string;
+      /** The agent mode's key (e.g. ">" or "#") the query was typed in.
+       *  Remembered as the key of the conversation's first query: the saved
+       *  conversation keeps it, and agent:get-conversations filters by it. */
+      key?: string;
     };
     "agent:cancel-request": { silent?: boolean };
     /** Pipe: the prompts of the active backend's conversation, oldest first,
@@ -100,6 +105,29 @@ declare module "../core/event-bus.js" {
     /** Emitted when a side's answer ends — finished, failed or cancelled.
      *  `error` is set when the answer failed or was cancelled. */
     "agent:side-done": { id: string; error?: string };
+    /** Pipe: the saved conversations of `folder` (default: the loop's cwd),
+     *  newest updatedAt first, at most 30 — answered by ash only. With `key`,
+     *  only the conversations that key's first query started. The conversation
+     *  open in the loop is left out. */
+    "agent:get-conversations": { folder?: string; key?: string; conversations: ConversationInfo[] };
+    /** Resume a saved conversation (`id` from agent:get-conversations): the
+     *  current conversation is saved first and its running sides cancelled
+     *  and retired, then the saved tree is loaded and its active quest shown.
+     *  Refused with ui:error while ash is busy; a file that cannot be loaded
+     *  changes nothing. */
+    "agent:resume-conversation": { id: string };
+    /** Emitted after a resume: `firstPrompt`, `prompts` (over all quests) and
+     *  `sidequests` are the saved file's; `lastPrompt` and `lastAnswer` are
+     *  the active quest's last prompt text and its final answer's text, when
+     *  it has them — where the shell can show you stand. */
+    "agent:conversation-resumed": {
+      id: string;
+      firstPrompt: string;
+      prompts: number;
+      sidequests: number;
+      lastPrompt?: string;
+      lastAnswer?: string;
+    };
     "agent:append-user-message": { text: string };
     // Optional id: re-steer with a pending id edits it; cancel by id removes it.
     "agent:steer": { text: string; images?: ImageContent[]; id?: string };
