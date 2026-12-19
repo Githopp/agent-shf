@@ -710,7 +710,9 @@ shows there as its own query box, and the spinner counts what waits
 (`1 queued`) until then. claude-code, pi and ACP agents cannot take it
 mid-turn; they ask it as the next query of the same key when the turn ends.
 
-Esc clears the text, and Ctrl-C cancels the turn. A message cancelled before
+Esc clears the text, and Ctrl-C cancels the turn. On the empty line, Esc
+opens the last `/side` panel again, when there is one
+([`/side`](#side-ask-on-the-side-in-a-panel-ash)). A message cancelled before
 the agent took it is said out loud, so it does not vanish:
 `not sent (cancelled): also fix the deploy script`. Text still in the line
 when the turn ends goes back into the mode's input. Ctrl-T and Ctrl-O work
@@ -852,6 +854,40 @@ conversation is a new main with no sidequests, and `exit` drops the tree.
 claude-code and pi keep the flat list of earlier prompts; an ACP agent such
 as Vibe answers no list, as before. On a fresh conversation, with nothing
 asked yet, there is nothing to show and Esc leaves at once.
+
+#### /side: ask on the side in a panel (ash)
+
+`/side <question>` asks on the side while main keeps working, and shows the
+side's answer in a panel over the terminal. It is ash only and needs the
+terminal shell's panel; otherwise it refuses with an error. Typed while main
+is answering, it is a command, not a steer: nothing is queued into main.
+
+The side starts from the last finished answer of the quest you are in — main,
+or the sidequest you are in; a turn still running is not part of it — and runs
+beside it on a child host of its own, with the key's model. It is read-only
+and as confined as the key: a jailed key keeps it inside the same jail, a
+terminal-only key gives it no tools at all, and it never stages a command at
+your prompt.
+
+The panel is titled with the question, which is also its first line. While a
+panel is open it owns the screen: main keeps working behind it, and main's
+output waits and is shown when the panel closes. In the panel:
+
+- Enter asks a follow-up — not while the side is still answering; the panel
+  says so instead;
+- Ctrl-C stops the side's answer;
+- Esc hides the panel: the side keeps running, and what it answered is kept.
+
+Bare `/side` opens an empty panel to type the question in; Enter there starts
+the side. A side that cannot start says so in its panel.
+
+While main answers, Esc on the empty line opens the last side panel again.
+The side is a sidequest in the Esc tree ([Sidequests](#sidequests-ash)),
+marked `running` while it answers. Enter on its row opens the panel again
+while main or the side is busy; once both are done, it switches into the side
+instead — from then on the side continues in the main view, with the key's
+normal access. Back to main works as for any sidequest: with a summary, or
+leave main alone.
 
 #### Presets: ↑/↓ picks the backend and model
 
@@ -1356,6 +1392,7 @@ This means you can run a failing command, then type `> fix this` and the agent k
 | `/thinking [level]` | Pick a reasoning effort from a menu, or set one directly (off, low, medium, high) |
 | `/output [clean\|normal\|full\|focus]` | How much of a turn is drawn; alone, the mode that is on. With a mode it is set and saved as `outputMode`; Ctrl-O cycles them |
 | `/focus [light\|pulse\|off]` | Hide the agent's work while it runs: only your question, in a framed box, and the prompt line under it. Alone it turns `focus` on and off (off goes back to the mode that was on before); with an animation it sets and saves `focusAnimation` and turns focus on |
+| `/side [question]` | On ash, ask on the side in a panel over the terminal while main keeps working: the side runs read-only from the last finished answer, Enter in the panel asks a follow-up, Ctrl-C stops the side, Esc hides the panel; alone, an empty panel to type the question in. See [/side](#side-ask-on-the-side-in-a-panel-ash) |
 | `/compact` | Fire the compaction handler (a no-op stock — no strategy installed; active only with an installed `conversation:compact` advisor) |
 | `/context` | Show context budget usage (active tokens vs. budget) |
 | `/history [on\|off\|status]` | Only with an active `rolling-history` strategy: pause/resume cross-session history writes for this session (no cache invalidation). Stock, the command isn't registered |

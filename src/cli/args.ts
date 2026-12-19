@@ -65,6 +65,7 @@ Inside the shell:
   ? <question>        Explain what the terminal shows (it sees only its text)
   > /settings         Set up the keys, your backend, the theme, the output …
   > /help             Show available slash commands
+  > /side <question>  Ask on the side in a panel while main keeps working (ash)
   > !<command>        Run the command in your shell
   ↑ / ↓               In an agent mode: pick a model preset (settings agentPresets);
                       without presets, browse query history

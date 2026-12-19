@@ -114,6 +114,24 @@ Releases before this file are recorded in the git tags and GitHub releases.
   backends keep the flat list. For backends: `agent:get-quests` (pipe),
   `agent:quest-start`, `agent:quest-switch`, `agent:quest-summary`,
   `agent:quest-switched`.
+- `/side <question>` (ash) asks on the side in a panel over the terminal
+  while main keeps working — also typed while main answers, then not queued
+  into main; the other backends refuse it with an error. The side starts from
+  the last finished answer of the quest you are in and runs beside it on a
+  child host of its own, read-only and as confined as the key (a jailed key
+  keeps it in the jail, a terminal-only key gives it no tools), and never
+  stages a command at your prompt. Its answer shows in the panel, titled with
+  the question; main's output waits behind the panel and is shown when it
+  closes. In the panel: Enter asks a follow-up (not while the side still
+  answers), Ctrl-C stops the side's answer, Esc hides the panel (the side
+  keeps running); bare `/side` opens an empty panel to type the question in.
+  While main answers, Esc on the empty line opens the last side panel again.
+  The side is a sidequest in the Esc tree, marked `running` while it answers;
+  Enter on its row opens the panel again while main or the side is busy, and
+  once both are done switches into it — from then on it continues in the main
+  view with the key's normal access. For backends: `agent:side-start`,
+  `agent:side-started`, `agent:side-ask`, `agent:side-cancel`,
+  `agent:side-done`, `agent:side-start-failed`.
 - The model picker (← in an agent prompt) searches as you type: `deeps`
   lists every model whose name or provider contains it, matched letters in
   white, picks the first, and ↑/↓ step through just those, across

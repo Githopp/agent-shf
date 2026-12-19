@@ -129,7 +129,10 @@ backend, as \fB/settings backend\fR does), \fB/output\fR (how much of a turn is 
 mode it sets and saves it), \fB/focus\fR (alone it turns \fBfocus\fR on and off;
 with \fBlight\fR, \fBpulse\fR or \fBoff\fR it picks how the frame of the
 question's box moves, saved as the \fBfocusAnimation\fR setting, and turns focus
-on), \fB/exit\fR,
+on), \fB/side\fR \fIquestion\fR (on \fBash\fR: ask on the side in a panel over
+the terminal while main keeps working; the side runs read-only from the last
+finished answer, Enter in the panel asks a follow-up, Ctrl-C stops the side,
+Esc hides it; alone, an empty panel to type the question in), \fB/exit\fR,
 or \fB/theme\fR (the colour theme: alone it toggles between \fBdefault\fR and
 \fBvibe\fR, with a name it picks one; saved as the \fBtheme\fR setting).
 .TP
@@ -157,7 +160,8 @@ Ctrl-B/Ctrl-F, Delete, Ctrl-U/Ctrl-K/Ctrl-W, Alt-B/Alt-F/Alt-D,
 Alt-Backspace; Shift-Enter breaks the line). ash takes it into the running
 turn at its next step (the spinner counts what waits, \fB1 queued\fR);
 claude-code, pi and ACP agents ask it as the next query of the same key when
-the turn ends. Esc clears it, Ctrl-C cancels the turn and says what was never
+the turn ends. Esc clears it (on the empty line, it opens the last \fB/side\fR
+panel again), Ctrl-C cancels the turn and says what was never
 taken (\fBnot sent (cancelled):\fR \fItext\fR).
 Text left unsent goes back into the mode's input when the turn ends.
 The footer steps aside while a command the agent runs in your shell or a
