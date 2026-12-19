@@ -6,6 +6,10 @@
   tests, its docs), not one big commit at the end. Each commit should build
   and pass the tests it touches.
 - Message style: `agent: <what changed, in plain words>`, as in `git log`.
+- The repository is colocated with jj, so Git's HEAD is always detached and
+  `main` does not follow new commits. After committing, move it to the
+  newest commit: `jj bookmark set main -r <commit>` (check with `jj log`).
+  That is local only; the owner then pushes with `jj git push`.
 - Never push. The owner reviews and pushes.
 
 ## Testing
