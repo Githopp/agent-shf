@@ -30,7 +30,7 @@ import { renderBoxFrame } from "../utils/box-frame.js";
 import type { DiffResult } from "../utils/diff.js";
 import { getSettings } from "../core/settings.js";
 import type { ExtensionContext } from "./host-types.js";
-import type { ContentBlock } from "../core/event-bus.js";
+import type { BusEvents, ContentBlock } from "../core/event-bus.js";
 import type { ToolResultDisplay, ToolResultBody } from "../agent/types.js";
 import type { RenderSurface } from "../utils/compositor.js";
 import type { OutputMode } from "../extensions/output-mode.js";
@@ -61,6 +61,16 @@ function encodeImageForTerminal(data: Buffer): string | null {
 // ── Render state ─────────────────────────────────────────────────
 // All mutable TUI state in one place for clarity and future
 // migration to a frame-based rendering model.
+
+/** An event a focus stretch drew nowhere, with the time it came. Leaving
+ *  focus mid-turn runs the stretch's events through the drawing code again,
+ *  each at its own time; they are never re-emitted on the bus — other
+ *  extensions listen to these events. */
+interface FocusRecordedEvent {
+  name: string;
+  payload: unknown;
+  time: number;
+}
 
 interface RenderState {
   // ── Response rendering ──
@@ -124,16 +134,23 @@ interface RenderState {
   /** When the turn's first query came (0 between turns): the time the usage
    *  line ends with. A message steered in does not restart it. */
   turnStart: number;
+  /** The running turn's newest query ("" between turns): the question the
+   *  footer's box shows when focus is switched on mid-turn. */
+  turnQuery: string;
   /** Frames spun while docked. */
   dockFrame: number;
 
   // ── Focus ─────────────────────────────────────────────────────
   /** This turn is drawn in `focus`: nothing of it reaches the output while it
    *  runs — the question waits in the footer and the turn is drawn in one
-   *  piece when it ends. Decided once, when the turn's dock opens. */
+   *  piece when it ends. Set when the turn's dock opens in focus, and
+   *  switched mid-turn by `output:mode` (see setOutputMode). */
   focusTurn: boolean;
   /** Every query of the focus turn, oldest first: a steered message is one more. */
   focusQueries: string[];
+  /** How many leading focusQueries were drawn above already (the turn began
+   *  outside focus): drawFocusTurn skips them, so no box is drawn twice. */
+  focusQueriesDrawn: number;
   /** The answer as it stands: text and code blocks, dropped when a tool runs. */
   focusAnswer: ContentBlock[];
   /** Commands the turn staged at the prompt, in the order they were asked for. */
@@ -142,6 +159,9 @@ interface RenderState {
   focusErrors: string[];
   /** The turn was cancelled: say so when it is drawn. */
   focusCancelled: boolean;
+  /** The events the current focus stretch held back, each with the time it
+   *  came: leaving focus mid-turn replays them (see leaveFocusStretch). */
+  focusRecording: FocusRecordedEvent[];
 }
 
 function createRenderState(): RenderState {
@@ -177,13 +197,16 @@ function createRenderState(): RenderState {
     dockInterval: null,
     dockStart: 0,
     turnStart: 0,
+    turnQuery: "",
     dockFrame: 0,
     focusTurn: false,
     focusQueries: [],
+    focusQueriesDrawn: 0,
     focusAnswer: [],
     focusStaged: [],
     focusErrors: [],
     focusCancelled: false,
+    focusRecording: [],
   };
 }
 
@@ -202,9 +225,21 @@ export default function activate(ctx: ExtensionContext): void {
   if (outputMode === "full") s.showThinkingText = true;
   bus.on("output:mode", ({ mode }) => setOutputMode(mode));
 
+  /** The time the drawing code sees: Date.now(), except while a focus
+   *  stretch's recorded events are replayed — then the time the event being
+   *  replayed really came, so what it draws (a tool's ✓ duration, the usage
+   *  line's time) carries the times it had live, not the replay's. */
+  let nowOverride: number | null = null;
+  function now(): number { return nowOverride ?? Date.now(); }
+  /** True while recorded events are replayed: the fenced transform must not
+   *  be flushed then — it holds the live stream's pending text, and flushing
+   *  would emit it on the bus ahead of its time. */
+  let replaying = false;
+
   function setOutputMode(mode: OutputMode): void {
     if (mode === outputMode) return;
     const wasFull = outputMode === "full";
+    const wasFocus = outputMode === "focus";
     outputMode = mode;
     if (mode === "full") {
       thinkingBeforeFull = s.showThinkingText;
@@ -212,6 +247,10 @@ export default function activate(ctx: ExtensionContext): void {
     } else if (wasFull) {
       s.showThinkingText = thinkingBeforeFull;
     }
+    // Focus takes effect at once, mid-turn too — but only with a footer to
+    // show the question in; without one it keeps drawing like clean, as today.
+    if (mode === "focus" && !wasFocus) enterFocusStretch();
+    else if (wasFocus) leaveFocusStretch();
   }
 
   /** `full` hides nothing: each cut below is skipped, and what does not fit
@@ -361,13 +400,16 @@ export default function activate(ctx: ExtensionContext): void {
 
   // ── Event subscriptions ─────────────────────────────────────
 
-  bus.on("agent:query", (e) => {
+  /** The turn's query, and a message steered into the running turn (which
+   *  comes through here too): the box, the response, the footer. */
+  function onAgentQuery(e: BusEvents["agent:query"]): void {
     if (announcedMode !== undefined) {
       turnMode = announcedMode;
       announcedMode = undefined;
     }
     if (!shouldRender()) return;
-    if (!s.turnStart) s.turnStart = Date.now();
+    if (!s.turnStart) s.turnStart = now();
+    s.turnQuery = e.query;
     s.spinnerStartTime = 0;
     s.swallowedSuggestCalls.clear();
     s.suggestedCommands.clear();
@@ -375,18 +417,21 @@ export default function activate(ctx: ExtensionContext): void {
     // A message steered into the running turn: focus shows the newest one in
     // the footer's box, and the turn is drawn when it ends.
     if (s.focusTurn) {
+      recordFocusEvent("agent:query", e);
       s.focusQueries.push(e.query);
       redrawSpinnerLine();
       return;
     }
-    // Focus, decided once for the turn: with a footer to show the question in,
-    // nothing of the turn reaches the output while it runs. Without one there
-    // is nowhere to wait, so it draws like clean does. The flag is set before
-    // the footer's first frame, so it opens on the box, not on a spinner line.
+    // Focus with a footer to show the question in: nothing of the turn
+    // reaches the output while it runs. Without one there is nowhere to wait,
+    // so it draws like clean does. The flag is set before the footer's first
+    // frame, so it opens on the box, not on a spinner line. Switching into or
+    // out of focus mid-turn is setOutputMode's work, not decided here.
     if (outputMode === "focus" && !s.docked) {
       s.focusTurn = true;
       if (openDock()) {
         s.focusQueries.push(e.query);
+        recordFocusEvent("agent:query", e);
         startThinkingSpinner();
         redrawSpinnerLine();
         return;
@@ -397,12 +442,16 @@ export default function activate(ctx: ExtensionContext): void {
     startAgentResponse();
     openDock();
     startThinkingSpinner();
-  });
+  }
+  bus.on("agent:query", onAgentQuery);
 
-  bus.on("agent:thinking-chunk", (e) => {
+  function onThinkingChunk(e: BusEvents["agent:thinking-chunk"]): void {
     if (!shouldRender()) return;
     // A focus turn shows nothing of its work: the answer comes in one piece.
-    if (s.focusTurn) return;
+    if (s.focusTurn) {
+      recordFocusEvent("agent:thinking-chunk", e);
+      return;
+    }
     // clean draws no thinking at all: neither the text nor the spinner's
     // "thought" line (the spinner started with the query keeps running).
     if (hidesWork()) return;
@@ -422,14 +471,16 @@ export default function activate(ctx: ExtensionContext): void {
         drain();
       }
     }
-  });
+  }
+  bus.on("agent:thinking-chunk", onThinkingChunk);
 
-  bus.on("agent:response-chunk", (e) => {
+  function onResponseChunk(e: BusEvents["agent:response-chunk"]): void {
     if (!shouldRender()) return;
     const { blocks } = e;
     // A focus turn keeps its answer for the end: the text and the code, and
     // nothing about the steps in between.
     if (s.focusTurn) {
+      recordFocusEvent("agent:response-chunk", e);
       for (const block of blocks) {
         if (block.type === "text") s.focusAnswer.push({ type: "text", text: block.text });
         else if (block.type === "code-block") s.focusAnswer.push({ type: "code-block", language: block.language, code: block.code });
@@ -461,24 +512,31 @@ export default function activate(ctx: ExtensionContext): void {
           break;
       }
     }
-  });
-  let pendingUsage: { prompt_tokens: number; completion_tokens: number } | null = null;
-  bus.on("agent:usage", (e) => {
-    if (s.focusTurn) return;
-    pendingUsage = e;
-  });
+  }
+  bus.on("agent:response-chunk", onResponseChunk);
 
-  bus.on("agent:response-done", () => {
+  let pendingUsage: { prompt_tokens: number; completion_tokens: number } | null = null;
+  function onUsage(e: BusEvents["agent:usage"]): void {
+    if (s.focusTurn) {
+      recordFocusEvent("agent:usage", e);
+      return;
+    }
+    pendingUsage = e;
+  }
+  bus.on("agent:usage", onUsage);
+
+  function onResponseDone(e: BusEvents["agent:response-done"]): void {
     if (!shouldRender()) return;
     // A focus turn's usage is not drawn: the turn ends as clean, without one.
     if (s.focusTurn) {
+      recordFocusEvent("agent:response-done", e);
       pendingUsage = null;
       return;
     }
     s.isThinking = false;
     // The usage line ends with the time the turn took (`· 12s`); a backend
     // that reports no usage (the bridges) gets the time on a line of its own.
-    const took = s.turnStart ? formatElapsed(Date.now() - s.turnStart) : "";
+    const took = s.turnStart ? formatElapsed(now() - s.turnStart) : "";
     if ((pendingUsage || took) && s.renderer && !hidesWork()) {
       // Flush any buffered partial line first — otherwise responses that
       // don't end with a newline emit the usage line before their final text.
@@ -496,7 +554,8 @@ export default function activate(ctx: ExtensionContext): void {
     }
     pendingUsage = null;
     endAgentResponse();
-  });
+  }
+  bus.on("agent:response-done", onResponseDone);
 
   // ── Tool batch grouping ──────────────────────────────────────────
   const GROUPABLE_KINDS = new Set(["read", "search"]);
@@ -523,11 +582,14 @@ export default function activate(ctx: ExtensionContext): void {
     return batchSize > 1 && GROUPABLE_KINDS.has(kind) && batchGroups.has(kind);
   }
 
-  bus.on("agent:tool-batch", (e) => {
+  function onToolBatch(e: BusEvents["agent:tool-batch"]): void {
     if (!shouldRender()) return;
-    if (s.focusTurn) return;              // a focus turn draws no batch groups
+    if (s.focusTurn) {                    // a focus turn draws no batch groups
+      recordFocusEvent("agent:tool-batch", e);
+      return;
+    }
     if (hidesWork()) return;                  // no batch groups are drawn in clean
-    fencedTransform.flush();
+    if (!replaying) fencedTransform.flush();
     finalizeAllGroups();
     closeToolLine();
     batchGroups = new Map();
@@ -536,14 +598,16 @@ export default function activate(ctx: ExtensionContext): void {
       batchSize += group.tools.length;
       batchGroups.set(group.kind, { total: group.tools.length, completed: 0, finalized: false, order: [], members: new Map() });
     }
-  });
+  }
+  bus.on("agent:tool-batch", onToolBatch);
 
-  bus.on("agent:tool-started", (e) => {
+  function onToolStarted(e: BusEvents["agent:tool-started"]): void {
     if (!shouldRender()) return;
     // A focus turn keeps only what it staged at the prompt: the steps in
     // between stay out of the output, and text before a tool call was the
     // agent narrating those steps, not the answer.
     if (s.focusTurn) {
+      recordFocusEvent("agent:tool-started", e);
       const name = e.name ?? e.title;
       if (name === "suggest_command" || name.endsWith("__suggest_command")) {
         const command = stagedCommand(e.rawInput);
@@ -553,9 +617,9 @@ export default function activate(ctx: ExtensionContext): void {
       }
       return;
     }
-    fencedTransform.flush();
+    if (!replaying) fencedTransform.flush();
     s.currentToolKind = e.kind;
-    s.toolStartTime = Date.now();
+    s.toolStartTime = now();
 
     // A staged command is not a tool run: it is one line saying the command
     // awaits you at the shell prompt, and the call draws nothing else — no ✓,
@@ -609,12 +673,16 @@ export default function activate(ctx: ExtensionContext): void {
     // Eager: a single-tool turn, or a sequential mutating/streaming tool.
     stopCurrentSpinner();
     showToolCall(e.title, "", { ...e });
-  });
+  }
+  bus.on("agent:tool-started", onToolStarted);
 
-  bus.on("agent:tool-completed", (e) => {
+  function onToolCompleted(e: BusEvents["agent:tool-completed"]): void {
     if (!shouldRender()) return;
     // A focus turn draws none of it: only the answer, at the end.
-    if (s.focusTurn) return;
+    if (s.focusTurn) {
+      recordFocusEvent("agent:tool-completed", e);
+      return;
+    }
     s.toolExitCode = e.exitCode;
     // A staged command completed: nothing ran, and its line already showed it.
     if (e.toolCallId && s.swallowedSuggestCalls.delete(e.toolCallId)) {
@@ -658,29 +726,47 @@ export default function activate(ctx: ExtensionContext): void {
       s.spinnerStartTime = 0;
       startThinkingSpinner();
     }
-  });
+  }
+  bus.on("agent:tool-completed", onToolCompleted);
 
-  bus.on("agent:tool-batch-complete", () => {
+  function onToolBatchComplete(e: BusEvents["agent:tool-batch-complete"]): void {
     if (!shouldRender()) return;
-    if (s.focusTurn) return;
+    if (s.focusTurn) {
+      recordFocusEvent("agent:tool-batch-complete", e);
+      return;
+    }
     // Backstop for a group whose members didn't all complete (e.g. errored).
     finalizeAllGroups();
-  });
-  bus.on("agent:tool-output-chunk", (e) => {
+  }
+  bus.on("agent:tool-batch-complete", onToolBatchComplete);
+
+  function onToolOutputChunk(e: BusEvents["agent:tool-output-chunk"]): void {
     if (!shouldRender()) return;
-    if (s.focusTurn) return;
+    if (s.focusTurn) {
+      recordFocusEvent("agent:tool-output-chunk", e);
+      return;
+    }
     if (hidesWork()) return;
     if (e.toolCallId && s.swallowedSuggestCalls.has(e.toolCallId)) return;
     writeCommandOutput(e.chunk);
-  });
-  bus.on("agent:tool-output", () => {
-    if (!shouldRender() || s.focusTurn || hidesWork()) return;
-    flushCommandOutput();
-  });
+  }
+  bus.on("agent:tool-output-chunk", onToolOutputChunk);
 
-  bus.on("agent:cancelled", () => {
+  function onToolOutput(e: BusEvents["agent:tool-output"]): void {
     if (!shouldRender()) return;
     if (s.focusTurn) {
+      recordFocusEvent("agent:tool-output", e);
+      return;
+    }
+    if (hidesWork()) return;
+    flushCommandOutput();
+  }
+  bus.on("agent:tool-output", onToolOutput);
+
+  function onCancelled(e: BusEvents["agent:cancelled"]): void {
+    if (!shouldRender()) return;
+    if (s.focusTurn) {
+      recordFocusEvent("agent:cancelled", e);
       s.focusCancelled = true;
       return;
     }
@@ -688,7 +774,8 @@ export default function activate(ctx: ExtensionContext): void {
     stopCurrentSpinner();
     showInfo("(cancelled)");
     endAgentResponse();
-  });
+  }
+  bus.on("agent:cancelled", onCancelled);
 
   bus.on("agent:processing-done", () => {
     if (!shouldRender()) return;
@@ -707,19 +794,21 @@ export default function activate(ctx: ExtensionContext): void {
   // it. Before the turn's mode is forgotten, so the order stays as it was.
   // The focus state ends here whatever `tui:should-render-agent` says: a turn
   // hidden from the output still ends, or the next query would be swallowed.
-  bus.on("agent:processing-done", () => { closeDock(); resetFocus(); s.turnStart = 0; });
+  bus.on("agent:processing-done", () => { closeDock(); resetFocus(); s.turnStart = 0; s.turnQuery = ""; });
   // Forgotten only now, after the rule under the answer was drawn in its colour.
   bus.on("agent:processing-done", () => { turnMode = undefined; announcedMode = undefined; });
 
-  bus.on("agent:error", (e) => {
+  function onError(e: BusEvents["agent:error"]): void {
     if (!shouldRender()) return;
     // A focus turn says what went wrong when it ends, under the answer.
     if (s.focusTurn) {
+      recordFocusEvent("agent:error", e);
       s.focusErrors.push(e.message);
       return;
     }
     writeErrorLine(e.message);
-  });
+  }
+  bus.on("agent:error", onError);
 
   bus.on("input:keypress", (e) => {
     if (e.key === "\x14") toggleThinkingDisplay(); // Ctrl+T
@@ -1029,9 +1118,14 @@ export default function activate(ctx: ExtensionContext): void {
   /** Display a diff inline above the agent response (e.g. for pre-execute
    *  preview from a gating advisor). Formats via `tui:render-diff` so
    *  advisors can theme it. */
-  define("tui:show-diff", (filePath: string, diff: DiffResult): void => {
+  define("tui:show-diff", (filePath: string, diff: DiffResult): void => showDiff(filePath, diff));
+
+  function showDiff(filePath: string, diff: DiffResult): void {
     if (!shouldRender()) return;
-    if (s.focusTurn) return;              // no diffs in a focus turn
+    if (s.focusTurn) {              // no diffs in a focus turn
+      recordFocusEvent("tui:show-diff", { filePath, diff });
+      return;
+    }
     if (hidesWork()) return;                  // no diffs in clean
     stopCurrentSpinner();
     showCollapsedThinking();
@@ -1042,7 +1136,7 @@ export default function activate(ctx: ExtensionContext): void {
     for (const line of lines) s.renderer!.writeLine(line);
     drain();
     s.lastContentKind = "tool";
-  });
+  }
 
   /** Render a diff as framed box lines (pure — no TUI state side effects). */
   function renderDiffBody(diff: DiffResult, filePath: string, width: number): string[] {
@@ -1198,7 +1292,7 @@ export default function activate(ctx: ExtensionContext): void {
   ): void {
     if (!s.renderer) return;
     stopCurrentSpinner();
-    const elapsed = s.toolStartTime ? formatElapsed(Date.now() - s.toolStartTime) : "";
+    const elapsed = s.toolStartTime ? formatElapsed(now() - s.toolStartTime) : "";
     const mark: string = ctx.call("tui:render-tool-complete", exitCode, elapsed, resultDisplay?.summary);
 
     if (!labelTitle && s.openTool && s.commandOutputLineCount === 0) {
@@ -1270,11 +1364,11 @@ export default function activate(ctx: ExtensionContext): void {
     }
     if (!s.spinner) return;
     const frame = SPINNER_FRAMES[s.spinner.frame % SPINNER_FRAMES.length]!;
-    drawSpinnerLine(frame, formatElapsed(Date.now() - s.spinner.startTime));
+    drawSpinnerLine(frame, formatElapsed(now() - s.spinner.startTime));
   }
 
   function startThinkingSpinner(): void {
-    if (!s.spinnerStartTime) s.spinnerStartTime = Date.now();
+    if (!s.spinnerStartTime) s.spinnerStartTime = now();
     stopCurrentSpinner();
     const thinking = hasThinkingMode();
     s.spinnerLabel = thinking ? "Thinking" : "Working";
@@ -1287,7 +1381,7 @@ export default function activate(ctx: ExtensionContext): void {
       if (s.spinner) {
         const frame = SPINNER_FRAMES[s.spinner.frame % SPINNER_FRAMES.length]!;
         s.spinner.frame++;
-        drawSpinnerLine(frame, formatElapsed(Date.now() - s.spinner.startTime));
+        drawSpinnerLine(frame, formatElapsed(now() - s.spinner.startTime));
       }
     }, 80);
   }
@@ -1328,7 +1422,7 @@ export default function activate(ctx: ExtensionContext): void {
 
     s.docked = true;
     s.dock = dock;
-    s.dockStart = Date.now();
+    s.dockStart = now();
     s.dockFrame = 0;
     dock.open(renderFooter);
     s.dockInterval = setInterval(() => {
@@ -1355,7 +1449,7 @@ export default function activate(ctx: ExtensionContext): void {
       "tui:render-spinner",
       "Thinking",
       SPINNER_FRAMES[s.dockFrame % SPINNER_FRAMES.length]!,
-      formatElapsed(Date.now() - s.dockStart),
+      formatElapsed(now() - s.dockStart),
       waiting > 0 ? `${waiting} queued` : undefined,
     );
     const line = `  ${status}`;
@@ -1377,7 +1471,7 @@ export default function activate(ctx: ExtensionContext): void {
       lines = [...lines.slice(0, 2), `${p.dim}… ${lines.length - 2} more lines${p.reset}`];
     }
     const waiting = s.steers + s.queued;
-    const footerRight = [formatElapsed(Date.now() - s.dockStart), waiting > 0 ? `${waiting} queued` : ""]
+    const footerRight = [formatElapsed(now() - s.dockStart), waiting > 0 ? `${waiting} queued` : ""]
       .filter(Boolean)
       .join(" · ");
     return renderFocusBox({
@@ -1398,20 +1492,116 @@ export default function activate(ctx: ExtensionContext): void {
   function resetFocus(): void {
     s.focusTurn = false;
     s.focusQueries = [];
+    s.focusQueriesDrawn = 0;
     s.focusAnswer = [];
     s.focusStaged = [];
     s.focusErrors = [];
     s.focusCancelled = false;
+    s.focusRecording = [];
   }
 
-  /** Draw a focus turn that has ended: the questions it asked, then the answer
-   *  in one piece, as a clean turn would have drawn it live. The footer goes
-   *  first, so what is drawn lands at the end of the output. The last
-   *  question's box keeps the time the turn took in its bottom border, where
-   *  the live box counted it. */
+  /** Hold an event a focus stretch draws nowhere, with the time it came:
+   *  leaving focus mid-turn replays it (see leaveFocusStretch). Recorded
+   *  next to the focus state the turn keeps for its end — a turn that never
+   *  leaves focus is drawn from that state, as today, and the recording is
+   *  dropped with it. */
+  function recordFocusEvent(name: string, payload: unknown): void {
+    s.focusRecording.push({ name, payload, time: Date.now() });
+  }
+
+  /** Switch into focus while a turn runs: what is drawn so far ends cleanly
+   *  where it is — no half line, no open tool line, no spinner line left
+   *  behind — and from then on nothing of the turn is drawn; the footer shows
+   *  the question's box. Only with a footer: without one focus keeps drawing
+   *  like clean, as today. */
+  function enterFocusStretch(): void {
+    if (!s.docked || s.focusTurn) return;
+    finalizeAllGroups();
+    closeToolLine();
+    stopCurrentSpinner();
+    if (s.renderer) {
+      s.renderer.flush();
+      drain();
+    }
+    s.focusTurn = true;
+    // The questions asked so far were drawn above; the footer's box shows the
+    // newest, and only questions steered in from now on are drawn at the end.
+    s.focusQueries = s.turnQuery ? [s.turnQuery] : [];
+    s.focusQueriesDrawn = s.focusQueries.length;
+    s.focusAnswer = [];
+    s.focusStaged = [];
+    s.focusErrors = [];
+    s.focusCancelled = false;
+    s.focusRecording = [];
+    redrawSpinnerLine();     // docked: the footer redraws as the box at once
+  }
+
+  /** Switch out of focus while a turn runs: the footer goes back to the
+   *  spinner, and everything the turn did while in focus is drawn now, in
+   *  order, as the new mode would have drawn it live. The focus state was
+   *  collected for a turn that ends in focus; this one draws live from now
+   *  on, so it goes — nothing is drawn twice. */
+  function leaveFocusStretch(): void {
+    if (!s.focusTurn) return;
+    s.focusTurn = false;
+    const recording = s.focusRecording;
+    s.focusRecording = [];
+    s.focusQueries = [];
+    s.focusQueriesDrawn = 0;
+    s.focusAnswer = [];
+    s.focusStaged = [];
+    s.focusErrors = [];
+    s.focusCancelled = false;
+    replayFocusEvents(recording);
+    redrawSpinnerLine();     // docked: the footer redraws as the spinner at once
+  }
+
+  /** Run a focus stretch's recorded events through the drawing code, each at
+   *  the time it really came. The handlers are called directly — nothing is
+   *  re-emitted on the bus, and the fenced transform is not flushed: it holds
+   *  the live stream's pending text. */
+  function replayFocusEvents(recording: FocusRecordedEvent[]): void {
+    const savedNow = nowOverride;
+    replaying = true;
+    try {
+      for (const event of recording) {
+        nowOverride = event.time;
+        switch (event.name) {
+          case "agent:query": onAgentQuery(event.payload as BusEvents["agent:query"]); break;
+          case "agent:thinking-chunk": onThinkingChunk(event.payload as BusEvents["agent:thinking-chunk"]); break;
+          case "agent:response-chunk": onResponseChunk(event.payload as BusEvents["agent:response-chunk"]); break;
+          case "agent:usage": onUsage(event.payload as BusEvents["agent:usage"]); break;
+          case "agent:response-done": onResponseDone(event.payload as BusEvents["agent:response-done"]); break;
+          case "agent:tool-batch": onToolBatch(event.payload as BusEvents["agent:tool-batch"]); break;
+          case "agent:tool-started": onToolStarted(event.payload as BusEvents["agent:tool-started"]); break;
+          case "agent:tool-completed": onToolCompleted(event.payload as BusEvents["agent:tool-completed"]); break;
+          case "agent:tool-batch-complete": onToolBatchComplete(event.payload as BusEvents["agent:tool-batch-complete"]); break;
+          case "agent:tool-output-chunk": onToolOutputChunk(event.payload as BusEvents["agent:tool-output-chunk"]); break;
+          case "agent:tool-output": onToolOutput(event.payload as BusEvents["agent:tool-output"]); break;
+          case "agent:error": onError(event.payload as BusEvents["agent:error"]); break;
+          case "agent:cancelled": onCancelled(event.payload as BusEvents["agent:cancelled"]); break;
+          case "tui:show-diff": {
+            const { filePath, diff } = event.payload as { filePath: string; diff: DiffResult };
+            showDiff(filePath, diff);
+            break;
+          }
+        }
+      }
+    } finally {
+      nowOverride = savedNow;
+      replaying = false;
+    }
+  }
+
+  /** Draw a focus turn that has ended: the questions it asked that were not
+   *  drawn above already (a turn that began outside focus drew them live),
+   *  then the answer in one piece, as a clean turn would have drawn it live.
+   *  The footer goes first, so what is drawn lands at the end of the output.
+   *  The last drawn question's box keeps the time the turn took in its bottom
+   *  border, where the live box counted it. */
   function drawFocusTurn(): void {
-    const took = formatElapsed(Date.now() - s.dockStart);
-    const queries = s.focusQueries;
+    const took = formatElapsed(now() - s.dockStart);
+    const queries = s.focusQueries.slice(s.focusQueriesDrawn);
     const answer = s.focusAnswer;
     const staged = s.focusStaged;
     const errors = s.focusErrors;

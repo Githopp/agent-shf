@@ -408,27 +408,223 @@ test("an error in a focus turn is drawn with the turn when it ends", async () =>
   h.kill();
 });
 
-test("a tool started after the output mode changed mid-turn is still drawn nowhere: the turn stays a focus turn", async () => {
+test("switching out of focus mid-turn draws what the stretch held back, once each, before what comes later", async () => {
   const h = harness();
   h.bus.emit("output:mode", { mode: "focus" });
-  modeTurn(h, "stay quiet");
-  h.bus.emit("output:mode", { mode: "normal" });
+  modeTurn(h, "what is it");
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "earlier text\n" }] });
   h.bus.emit("agent:tool-started", {
     title: "bash", name: "bash", toolCallId: "call-1", kind: "execute", rawInput: { command: "echo hi" },
   });
-  h.bus.emit("agent:tool-output-chunk", { toolCallId: "call-1", chunk: "hello from the command\n" });
+  h.bus.emit("agent:tool-output-chunk", { toolCallId: "call-1", chunk: "tool output line\n" });
   h.bus.emit("agent:tool-output", { toolCallId: "call-1" });
   h.bus.emit("agent:tool-completed", { toolCallId: "call-1", exitCode: 0 });
   await h.flush();
 
-  const shown = h.screen();
-  assert.ok(shown.some((line) => line.includes("stay quiet")), `the footer's box is still the whole turn:\n${shown.join("\n")}`);
-  assert.equal(shows(h, "bash"), false, "no tool line");
-  assert.equal(shows(h, "hello from the command"), false, "no tool output");
-  assert.equal(shows(h, "✓"), false, "no ✓");
+  // While the stretch runs none of it is drawn; the footer shows the box.
+  assert.equal(shows(h, "earlier text"), false, "the stretch draws nothing yet");
+  assert.ok(footerRows(h)[0]!.includes("╰"), `the footer shows the box:\n${h.screen().join("\n")}`);
+
+  h.bus.emit("output:mode", { mode: "normal" });
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "later text\n" }] });
+  await h.flush();
+
+  // The footer is the spinner again, not the box.
+  assert.match(footerRows(h)[0]!, /Thinking\.\.\./, `the footer is the spinner again:\n${h.screen().join("\n")}`);
+  assert.equal(footerRows(h)[1], "> typed");
+
+  // The question box, the earlier text, the tool line and its output are
+  // drawn once each, in order, before the output that came after the switch.
+  const rows = everything(h);
+  const drawn = rows.join("\n");
+  const held = ["what is it", "earlier text", "bash", "tool output line", "later text"];
+  for (const text of held) {
+    assert.equal(rows.filter((line) => line.includes(text)).length, 1, `${text} is drawn once:\n${drawn}`);
+  }
+  const order = held.map((text) => drawn.indexOf(text));
+  assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!)), `in the order they came:\n${drawn}`);
+
+  // The turn ends without drawing any of it a second time.
+  h.bus.emit("agent:processing-done", {});
+  await h.flush();
+  const after = everything(h);
+  for (const text of held) {
+    assert.equal(after.filter((line) => line.includes(text)).length, 1, `${text} is still drawn once:\n${after.join("\n")}`);
+  }
+  h.kill();
+});
+
+test("switching from focus to clean mid-turn draws the held-back text, but no tool lines or tool output", async () => {
+  const h = harness();
+  h.bus.emit("output:mode", { mode: "focus" });
+  modeTurn(h, "clean switch");
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "hidden text\n" }] });
+  h.bus.emit("agent:tool-started", {
+    title: "bash", name: "bash", toolCallId: "call-1", kind: "execute", rawInput: { command: "echo hi" },
+  });
+  h.bus.emit("agent:tool-output-chunk", { toolCallId: "call-1", chunk: "secret output\n" });
+  h.bus.emit("agent:tool-output", { toolCallId: "call-1" });
+  h.bus.emit("agent:tool-completed", { toolCallId: "call-1", exitCode: 0 });
+  await h.flush();
+  assert.equal(shows(h, "hidden text"), false, "nothing is drawn while the stretch runs");
+
+  h.bus.emit("output:mode", { mode: "clean" });
+  await h.flush();
+
+  const drawn = everything(h).join("\n");
+  assert.ok(shows(h, "hidden text"), `the text the stretch held back is drawn:\n${drawn}`);
+  assert.ok(shows(h, "clean switch"), `the question box, as clean draws it:\n${drawn}`);
+  assert.equal(shows(h, "bash"), false, `no tool line in clean:\n${drawn}`);
+  assert.equal(shows(h, "secret output"), false, `no tool output in clean:\n${drawn}`);
+  assert.equal(shows(h, "✓"), false, `no ✓ in clean:\n${drawn}`);
+  assert.match(footerRows(h)[0]!, /Thinking\.\.\./, "the footer is the spinner again");
 
   h.bus.emit("agent:processing-done", {});
   await h.flush();
+  h.kill();
+});
+
+test("a replayed ✓ shows the time the tool really took, and a tool still running keeps its real start", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const h = harness();
+  h.bus.emit("output:mode", { mode: "focus" });
+  modeTurn(h, "timed");
+  t.mock.timers.tick(5_000);
+  h.bus.emit("agent:tool-started", {
+    title: "bash", name: "bash", toolCallId: "call-1", kind: "execute", rawInput: { command: "echo one" },
+  });
+  t.mock.timers.tick(7_000);
+  h.bus.emit("agent:tool-completed", { toolCallId: "call-1", exitCode: 0 });
+  t.mock.timers.tick(3_000);
+  h.bus.emit("agent:tool-started", {
+    title: "bash", name: "bash", toolCallId: "call-2", kind: "execute", rawInput: { command: "echo two" },
+  });
+  // The switch comes later than the events: the replay must draw with the
+  // events' own times, not the switch's.
+  t.mock.timers.tick(5_000);
+  h.bus.emit("output:mode", { mode: "normal" });
+  // call-2 is still running after the replay: its ✓ counts from its real
+  // start, not from the replay.
+  t.mock.timers.tick(10_000);
+  h.bus.emit("agent:tool-completed", { toolCallId: "call-2", exitCode: 0 });
+  await h.flush();
+
+  const checks = everything(h).filter((line) => line.includes("✓"));
+  assert.equal(checks.length, 2, `both ✓s are drawn:\n${everything(h).join("\n")}`);
+  // call-1 ran 5s→12s: 7s, though the switch came at 20s. call-2 started at
+  // 15s and completed at 30s: 15s, though the replay ran at 20s.
+  assert.ok(checks.some((line) => line.includes("7s")), `the replayed ✓ keeps the recorded duration:\n${checks.join("\n")}`);
+  assert.ok(checks.some((line) => line.includes("15s")), `the still-running tool keeps its real start:\n${checks.join("\n")}`);
+  assert.equal(checks.some((line) => line.includes("10s") || line.includes("20s") || line.includes("25s")), false,
+    `no replay-time durations:\n${checks.join("\n")}`);
+
+  h.bus.emit("agent:processing-done", {});
+  await h.flush();
+  h.kill();
+});
+
+test("switching into focus mid-turn ends the output cleanly, draws nothing more, and draws the answer at the end", async () => {
+  const h = harness();
+  modeTurn(h, "stay quiet");
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "earlier text\n" }] });
+  await h.flush();
+  assert.ok(shows(h, "earlier text"), "drawn live before the switch");
+
+  h.bus.emit("output:mode", { mode: "focus" });
+  await h.flush();
+  // What was drawn stays; the footer shows the box with the turn's question.
+  assert.ok(shows(h, "earlier text"), "the earlier output stays");
+  assert.ok(footerRows(h)[0]!.includes("╰"), `the footer shows the box:\n${h.screen().join("\n")}`);
+  assert.equal(footerRows(h)[1], "> typed");
+
+  h.bus.emit("agent:tool-started", {
+    title: "bash", name: "bash", toolCallId: "call-1", kind: "execute", rawInput: { command: "echo hi" },
+  });
+  h.bus.emit("agent:tool-output-chunk", { toolCallId: "call-1", chunk: "secret-output\n" });
+  h.bus.emit("agent:tool-output", { toolCallId: "call-1" });
+  h.bus.emit("agent:tool-completed", { toolCallId: "call-1", exitCode: 0 });
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "the final answer\n" }] });
+  await h.flush();
+
+  const during = everything(h).join("\n");
+  assert.equal(shows(h, "secret-output"), false, `the tool output is nowhere while the turn runs:\n${during}`);
+  assert.equal(shows(h, "bash"), false, `no tool line either:\n${during}`);
+  assert.equal(shows(h, "the final answer"), false, `the answer waits for the end:\n${during}`);
+
+  h.bus.emit("agent:processing-done", {});
+  await h.flush();
+
+  const after = everything(h);
+  assert.ok(after.some((line) => line.includes("the final answer")), `the answer is drawn at the end:\n${after.join("\n")}`);
+  assert.equal(after.filter((line) => line.includes("stay quiet")).length, 1,
+    `the question box is drawn once in total:\n${after.join("\n")}`);
+  assert.equal(shows(h, "secret-output"), false, "the tool output stays out");
+  h.kill();
+});
+
+test("normal → focus → full in one turn: the focus stretch is replayed as full draws it", async () => {
+  const h = harness();
+  modeTurn(h, "cycle");
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "before focus\n" }] });
+  h.bus.emit("output:mode", { mode: "focus" });
+  h.bus.emit("agent:thinking-chunk", { text: "pondering it all" });
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "during focus\n" }] });
+  h.bus.emit("agent:tool-started", {
+    title: "bash", name: "bash", toolCallId: "call-1", kind: "execute", rawInput: { command: "echo hi" },
+  });
+  h.bus.emit("agent:tool-completed", { toolCallId: "call-1", exitCode: 0 });
+  await h.flush();
+  assert.equal(shows(h, "during focus"), false, "the stretch draws nothing");
+  assert.equal(shows(h, "pondering it all"), false, "neither does the thinking");
+
+  h.bus.emit("output:mode", { mode: "full" });
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "after full\n" }] });
+  await h.flush();
+
+  const rows = everything(h);
+  const drawn = rows.join("\n");
+  // full shows the thinking text the stretch held back, and the tool line.
+  assert.ok(shows(h, "pondering it all"), `full draws the held-back thinking:\n${drawn}`);
+  assert.ok(shows(h, "bash"), `the tool line is replayed:\n${drawn}`);
+  const held = ["cycle", "before focus", "pondering it all", "during focus", "bash", "after full"];
+  for (const text of held) {
+    assert.equal(rows.filter((line) => line.includes(text)).length, 1, `${text} is drawn once:\n${drawn}`);
+  }
+  const order = held.map((text) => drawn.indexOf(text));
+  assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!)), `in the order they came:\n${drawn}`);
+
+  h.bus.emit("agent:processing-done", {});
+  await h.flush();
+  const after = everything(h);
+  for (const text of held) {
+    assert.equal(after.filter((line) => line.includes(text)).length, 1, `${text} is still drawn once:\n${after.join("\n")}`);
+  }
+  h.kill();
+});
+
+test("a question steered in during a mid-turn focus stretch is drawn when the turn ends", async () => {
+  const h = harness();
+  modeTurn(h, "first question");
+  h.bus.emit("output:mode", { mode: "focus" });
+  await h.flush();
+  assert.ok(footerRows(h)[0]!.includes("╰"), `the footer shows the box:\n${h.screen().join("\n")}`);
+
+  h.bus.emit("agent:query", { query: "second question" });
+  await h.flush();
+  // The footer's box shows the newest question; the output has only the
+  // first question's box, drawn live before the switch.
+  assert.ok(shows(h, "second question"), `the box shows the newest:\n${h.screen().join("\n")}`);
+
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "the answer\n" }] });
+  h.bus.emit("agent:processing-done", {});
+  await h.flush();
+
+  const after = everything(h);
+  assert.equal(after.filter((line) => line.includes("first question")).length, 1,
+    `the first question's box was drawn live, once:\n${after.join("\n")}`);
+  assert.equal(after.filter((line) => line.includes("second question")).length, 1,
+    `the steered question is drawn at the end, once:\n${after.join("\n")}`);
+  assert.ok(after.some((line) => line.includes("the answer")), `with the answer:\n${after.join("\n")}`);
   h.kill();
 });
 
