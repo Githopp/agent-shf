@@ -927,6 +927,75 @@ test("a segment with after: true is drawn right of the model; the model is focus
   assert.ok(back.indexOf("ash (strata/swift)") < back.indexOf("think:high"), "and the level stays right of it");
 });
 
+test("segments: ← reaches a segment left of the model, and typing on it searches instead of typing", async () => {
+  // A picker like the agent modes': an agent segment left of the model that
+  // ↑/↓ steps and typing searches.
+  const names = ["agent:none", "agent:orchestrator", "agent:reviewer"];
+  let focus = 3;                               // 0: h, 1: rw, 2: agent, 3: the model
+  let pick = 0;
+  let shown = [0, 1, 2];
+  const queries: string[] = [];
+  const h = makeHarness({
+    escapeIsPrefix: false,
+    mode: {
+      promptInfo: () => "claude-code (opus)",
+      picker: () => ({
+        cycle(delta: -1 | 1) {
+          if (focus !== 2) return false;
+          const at = shown.indexOf(pick);
+          pick = shown[(at + delta + shown.length) % shown.length]!;
+          return true;
+        },
+        cancel() { pick = 0; shown = [0, 1, 2]; },
+        segments: () => [
+          { text: "h:on", focused: focus === 0 },
+          { text: "rw", focused: focus === 1 },
+          { text: names[pick]!, focused: focus === 2 },
+        ],
+        focus(delta: -1 | 1) {
+          const next = focus + delta;
+          if (next < 0 || next > 3) return false;
+          focus = next;
+          return true;
+        },
+        search(q: string) {
+          if (focus !== 2) return false;
+          queries.push(q);
+          shown = names.flatMap((n, i) => (n.includes(q) ? [i] : []));
+          if (shown.length > 0 && !shown.includes(pick)) pick = shown[0]!;
+          return true;
+        },
+        choices: () => shown.map((i) => ({ name: names[i]!, selected: i === pick })),
+      }),
+    },
+  });
+  h.handler.handleInput(">");
+  h.handler.handleInput("\x1b[D");                 // open: the model is focused
+  h.screen.length = 0;
+  h.handler.handleInput("\x1b[D");                 // ← the agent segment, left of the model
+  const drawn = h.screen.join("");
+  assert.ok(drawn.includes("\x1b[7magent:none\x1b[27m"), "the agent segment is highlighted");
+  assert.ok(drawn.indexOf("agent:none") < drawn.indexOf("claude-code (opus)"), "drawn left of the model");
+
+  h.screen.length = 0;
+  type(h, "review");
+  assert.deepEqual(queries, ["r", "re", "rev", "revi", "revie", "review"], "typing searches, nothing is typed");
+  assert.deepEqual(h.submitted, []);
+  const searched = h.screen.join("").replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[78]/g, "");
+  assert.ok(searched.includes("agent:reviewer"), "the first match is picked");
+  assert.match(searched, /⌕ review/, "the search is shown");
+  h.handler.handleInput("\x1b[B");                 // ↓ through the matches only
+  assert.equal(names[pick], "agent:reviewer", "one match: ↓ cannot step off it");
+  h.handler.handleInput("\x7f");                   // ⌫ takes a letter back
+  assert.equal(queries.at(-1), "revie");
+
+  await esc(h);                                    // Esc restores the pick from before ←
+  assert.equal(names[pick], "agent:none");
+  type(h, "q");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["q"], "typing after the picker types into the input again");
+});
+
 test("the picker saves what it keeps — Enter, → past the model, a key typed, ⌫ — and nothing on Esc", async () => {
   const enter = segmentHarness();
   enter.handler.handleInput(">");

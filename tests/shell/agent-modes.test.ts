@@ -143,6 +143,8 @@ function withBackends(opts: {
   /** What config:get-thinking answers; without it, nobody answers (no
    *  thinking level to show), like a backend whose model has none. */
   thinking?: { level: string; levels: string[]; supported?: boolean };
+  /** What each backend lists through backend:agents. */
+  agents?: Record<string, string[]>;
   /** The folder the queries work in (call("cwd")); the tests move it between
    *  queries to see a new conversation. */
   cwd?: string;
@@ -187,6 +189,7 @@ function withBackends(opts: {
       return Promise.resolve(true);
     }
     if (name === "backend:models") return opts.models?.[args[0] as string] ?? [];
+    if (name === "backend:agents") return opts.agents?.[args[0] as string] ?? [];
     if (name === "backend:capabilities") return caps[args[0] as string] ?? null;
     if (name === "shell:skip-history-once") history.push("skip");
     if (name === "sandbox:jail-status") return opts.jailStatus ?? null;
@@ -1712,4 +1715,188 @@ test("rewindPoints and rewind carry the mode's agent; a key without one sends no
   assert.equal(plain.rewind!("p1"), true);
   assert.deepEqual(asked, ["orchestrator", undefined]);
   assert.deepEqual(rewound, [{ id: "p1", agent: "orchestrator" }, { id: "p1" }]);
+});
+
+// ── ← agent: the Claude Code agent left of the model ─────────────────
+
+const AGENT_LISTS = { "claude-code": ["orchestrator", "reviewer"] };
+
+test("the agent segment shows where an agent can take effect (rw, j) and hides in r, t and on a backend without the capability", () => {
+  const h = withBackends({
+    active: "claude-code",
+    caps: { "claude-code": { ...AGENT_FULL, jail: true }, ash: FULL, pi: {} },
+    agents: AGENT_LISTS,
+  });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: {
+      "-": { backend: "claude-code", jail: true },
+      ",": { backend: "claude-code", readOnly: true },
+      "+": { backend: "pi" },
+    },
+  }), { presets: [], call: h.call });
+  const segs = (trigger: string): string[] =>
+    segmentTexts(modes.find((m) => m.trigger === trigger)!.picker!()!);
+  assert.deepEqual(segs(">"), ["h:on", "rw", "agent:none"], "rw on a backend with the capability: shows, left of the model");
+  assert.deepEqual(segs("-"), ["h:on", "j", "w:on", "agent:none"], "jailed (j): shows too");
+  assert.deepEqual(segs(","), ["h:on", "r"], "read-only: an agent needs rw or j, so it hides");
+  assert.deepEqual(segs("?"), ["h:on", "t"], "terminal-only: hides");
+  assert.deepEqual(segs("+"), ["h:on", "rw"], "pi has no agent capability: hides");
+  const segments = modes.find((m) => m.trigger === ">")!.picker!()!.segments!();
+  assert.ok(segments.every((s) => !s.after), "drawn left of the model, not after it like the thinking level");
+});
+
+test("with an agent set the segment shows muted where the agent cannot take effect, and can be set back to none", () => {
+  const h = withBackends({
+    active: "claude-code",
+    caps: { "claude-code": AGENT_FULL, ash: FULL, pi: {} },
+    agents: AGENT_LISTS,
+  });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: {
+      "+": { backend: "claude-code", agent: "orchestrator" },
+      "-": { backend: "claude-code", agent: "orchestrator", readOnly: true },
+      ",": { backend: "pi", agent: "orchestrator" },
+    },
+  }), { presets: [], call: h.call });
+  const segs = (trigger: string): string[] =>
+    segmentTexts(modes.find((m) => m.trigger === trigger)!.picker!()!);
+  assert.deepEqual(segs("+"), ["h:on", "rw", "agent:orchestrator"], "rw on a backend that runs agents: not muted");
+  assert.deepEqual(segs("-"), ["h:on", "r", "agent:orchestrator!"], "read-only: muted, the access refuses the agent");
+  assert.deepEqual(segs(","), ["h:on", "rw", "agent:orchestrator!"], "pi cannot run agents: muted");
+
+  // A muted agent can still be set back to none, and that is saved.
+  const picker = modes.find((m) => m.trigger === "-")!.picker!()!;
+  picker.focus!(-1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "r", "[agent:orchestrator]!"]);
+  picker.cycle(-1);                                  // orchestrator → none
+  picker.commit!();
+  assert.deepEqual(h.saves, [{ key: "-", agent: "" }], "none is saved as \"\"");
+  assert.deepEqual(segs("-"), ["h:on", "r"], "with none set and the access r, a fresh picker hides the segment");
+});
+
+test("↑/↓ on the agent segment steps none → the backend's agents → the agents keys name, and wraps", () => {
+  const h = withBackends({
+    active: "claude-code",
+    caps: { "claude-code": AGENT_FULL },
+    agents: AGENT_LISTS,
+  });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "+": { backend: "claude-code", agent: "designer" }, ",": { agent: "reviewer" } },
+  }), { presets: [], call: h.call });
+  const picker = modes.find((m) => m.trigger === ">")!.picker!()!;
+  assert.equal(picker.focus!(-1), true, "← from the model reaches the agent segment");
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[agent:none]"]);
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[agent:orchestrator]"], "none → the backend's first agent");
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[agent:reviewer]"]);
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[agent:designer]"],
+    "then an agent only a key of the registration names (reviewer, already listed, is not repeated)");
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[agent:none]"], "wraps back to none");
+  picker.cycle(-1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[agent:designer]"], "↑ goes the other way");
+  assert.equal(picker.focus!(1), true, "→ back to the model");
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "agent:designer"]);
+  assert.equal(picker.focus!(1), false, "→ past the model closes the picker, as before");
+});
+
+test("typing on the agent segment filters the list the way the model search does", () => {
+  const h = withBackends({
+    active: "claude-code",
+    caps: { "claude-code": AGENT_FULL },
+    agents: AGENT_LISTS,
+  });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "+": { backend: "claude-code", agent: "designer" } },
+  }), { presets: [], call: h.call });
+  const picker = modes.find((m) => m.trigger === ">")!.picker!()!;
+  picker.focus!(-1);                                 // ← from the model to the agent segment
+
+  assert.equal(picker.search!("des"), true, "typing on the agent segment searches it");
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[agent:designer]"], "the first match is picked");
+  assert.deepEqual(picker.choices!().map((c) => [c.name, c.selected, c.match]), [["designer", true, [0, 3]]],
+    "choices lists the match, with where the name matched");
+  assert.equal(picker.cycle(1), false, "one match: ↑/↓ cannot step off it");
+
+  assert.equal(picker.search!(""), true, "an empty search lists all again");
+  assert.deepEqual(picker.choices!().map((c) => c.name), ["none", "orchestrator", "reviewer", "designer"]);
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[agent:none]"], "↓ from the last wraps to none");
+  picker.cycle(1);
+  assert.deepEqual(segmentTexts(picker), ["h:on", "rw", "[agent:orchestrator]"]);
+
+  picker.search!("rev");
+  assert.deepEqual(picker.choices!().map((c) => [c.name, c.selected]), [["reviewer", true]], "the matches only");
+  assert.equal(picker.cycle(-1), false, "↑ cannot step off the one match");
+
+  picker.focus!(-1);                                 // ← to rw
+  assert.equal(picker.search!("x"), false, "a switch other than the model or agent is not searched");
+  assert.deepEqual(picker.choices!(), []);
+});
+
+test("commit saves the agent picked and \"\" going back to none; Esc restores it", () => {
+  const h = withBackends({
+    active: "claude-code",
+    caps: { "claude-code": AGENT_FULL },
+    agents: AGENT_LISTS,
+  });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  const agent = modes.find((m) => m.trigger === ">")!;
+
+  const picker = agent.picker!()!;
+  picker.focus!(-1);
+  picker.cycle(1);                                   // none → orchestrator
+  picker.commit!();
+  assert.deepEqual(h.saves, [{ key: ">", agent: "orchestrator" }]);
+
+  const back = agent.picker!()!;
+  back.focus!(-1);
+  assert.deepEqual(segmentTexts(back), ["h:on", "rw", "[agent:orchestrator]"], "the kept pick is the mode's now");
+  back.cycle(-1);                                    // orchestrator → none
+  back.commit!();
+  assert.deepEqual(h.saves.at(-1), { key: ">", agent: "" }, "none is saved as \"\"");
+
+  const esc = agent.picker!()!;
+  esc.focus!(-1);
+  esc.cycle(1);                                      // none → orchestrator
+  esc.cancel();
+  assert.equal(h.saves.length, 2, "Esc writes nothing");
+  assert.deepEqual(segmentTexts(agent.picker!()!), ["h:on", "rw", "agent:none"], "Esc restores the agent from before ←");
+});
+
+test("the mode card names the agent, the agent's own model and prompt, and why an agent cannot take effect", () => {
+  const h = withBackends({
+    active: "claude-code",
+    caps: { "claude-code": AGENT_FULL, ash: FULL, pi: {} },
+    agents: AGENT_LISTS,
+  });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: {
+      "+": { backend: "claude-code", agent: "orchestrator" },
+      "-": { backend: "claude-code", agent: "orchestrator", readOnly: true },
+      ",": { backend: "pi", agent: "orchestrator" },
+    },
+  }), { presets: [], call: h.call });
+  const card = (trigger: string): string =>
+    modes.find((m) => m.trigger === trigger)!.picker!()!.card!(80).map(strip).join("\n");
+
+  const ok = card("+");
+  assert.match(ok, /agent\s+orchestrator/);
+  assert.match(ok, /model\s+the agent's own \(orchestrator\)/, "the agent file's model applies, not the backend's");
+  assert.match(ok, /prompt\s+the agent's own \(orchestrator\)/, "no terminal helper for an agent key");
+
+  const plain = card(">");
+  assert.match(plain, /agent\s+none — Claude Code's own main agent/);
+  assert.match(plain, /model\s+the backend's current model/);
+  assert.match(plain, /prompt\s+terminal helper, added to the backend's own/);
+
+  const refused = card("-");
+  assert.match(refused, /agent\s+orchestrator — needs rw or j access, queries are refused/);
+  assert.ok(refused.indexOf("the agent's own (orchestrator)") < refused.indexOf("orchestrator — needs rw or j access"),
+    "the agent row comes after the model row");
+
+  const noCaps = card(",");
+  assert.match(noCaps, /agent\s+orchestrator — pi cannot run agents, queries are refused/);
 });

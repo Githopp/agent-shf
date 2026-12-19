@@ -356,6 +356,18 @@ test("a thinking level picked in the prompt is saved to the key and kept by late
   assert.deepEqual(s.errors, []);
 });
 
+test("an agent picked in the prompt is saved to the key, and \"\" removes it", async () => {
+  const s = await setup({ ">": { backend: "claude-code", agent: "orchestrator" } });
+  s.core.bus.emit("agent-modes:save", { key: ">", agent: "reviewer" });
+  assert.deepEqual(s.keys()[">"], { backend: "claude-code", agent: "reviewer" });
+  assert.deepEqual(s.reloads, [], "the live mode has it already: a reload would close it");
+  s.core.bus.emit("agent-modes:save", { key: ">", agent: "" });
+  assert.deepEqual(s.keys()[">"], { backend: "claude-code" }, "none removes the agent, keeps the rest");
+  s.core.bus.emit("agent-modes:save", { key: ">", history: false });
+  assert.deepEqual(s.keys()[">"], { backend: "claude-code", history: false }, "later saves keep it removed");
+  assert.deepEqual(s.errors, []);
+});
+
 test("a model picked in the prompt is saved with its backend, provider, and no preset", async () => {
   const s = await setup({ ">": { preset: "claude opus" } });
   s.core.bus.emit("agent-modes:save", { key: ">", model: { backend: "pi", id: "large", provider: "mistral" } });

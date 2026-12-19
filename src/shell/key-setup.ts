@@ -686,6 +686,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     if (e.access) Object.assign(cfg, withAccess(before, e.access, true));
     if (e.history !== undefined) cfg.history = e.history ? undefined : false;
     if (e.thinking !== undefined) cfg.thinking = e.thinking;
+    if (e.agent !== undefined) cfg.agent = e.agent === "" ? undefined : e.agent;
     if (e.web !== undefined) {
       const own: JailSettings = typeof cfg.jail === "object" && cfg.jail !== null ? { ...(cfg.jail as JailSettings) } : {};
       own.web = e.web;

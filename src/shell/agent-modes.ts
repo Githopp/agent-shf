@@ -19,8 +19,8 @@ export interface ModelRef {
   provider: string;
 }
 
-/** The parts of the ← picker, left to right: history, access, model, thinking. */
-type Segment = "h" | "rw" | "w" | "model" | "think";
+/** The parts of the ← picker, left to right: history, access, agent, model, thinking. */
+type Segment = "h" | "rw" | "w" | "agent" | "model" | "think";
 
 /** Lines of a mode's own instructions the card shows before "… more lines". */
 const CARD_INSTRUCTION_LINES = 5;
@@ -791,11 +791,47 @@ export function registerAgentModes(
     const accessLevel = (s: typeof state): "rw" | "r" | "j" | "t" =>
       s.terminalOnly ? "t" : s.readOnly ? "r" : s.jail ? "j" : "rw";
 
+    /** A set agent can take effect: the backend this mode's queries go to
+     *  can run agents (the `agent` capability), and the access is rw or j
+     *  (r and t refuse an agent run, as submit does). */
+    const agentTakesEffect = (): boolean => {
+      const access = accessLevel(state);
+      if (access !== "rw" && access !== "j") return false;
+      const backend = route().backend;
+      if (!backend || !call) return false;
+      const caps = call("backend:capabilities", backend) as BackendCapabilities | null | undefined;
+      return caps?.agent === true;
+    };
+    /** The agent segment shows while an agent can take effect, and whenever
+     *  one is set, so a key can always be set back to none. */
+    const agentShows = (): boolean => state.agent !== undefined || agentTakesEffect();
+    /** A set agent that cannot take effect (the backend cannot run agents,
+     *  or the access is r or t): the segment is drawn muted. */
+    const agentMuted = (): boolean => state.agent !== undefined && !agentTakesEffect();
+    /** The agents the segment steps through: none, then the backend's own
+     *  list (backend:agents), then any agent a key of this registration
+     *  names that the list lacks, without duplicates. */
+    const agentChoices = (): (string | undefined)[] => {
+      const out: (string | undefined)[] = [undefined];
+      const backend = route().backend;
+      const listed = backend ? call?.("backend:agents", backend) : undefined;
+      if (Array.isArray(listed)) {
+        for (const name of listed) {
+          if (typeof name === "string" && name && !out.includes(name)) out.push(name);
+        }
+      }
+      for (const m of modes) {
+        if (m.agent && !out.includes(m.agent)) out.push(m.agent);
+      }
+      return out;
+    };
+
     const segmentText = (segment: Segment): string => {
       switch (segment) {
         case "h": return state.history ? "h:on" : "h:off";
         case "rw": return accessLevel(state);
         case "w": return state.web ? "w:on" : "w:off";
+        case "agent": return `agent:${state.agent ?? "none"}`;
         case "think": return `think:${state.thinking ?? thinkingNow()?.level ?? "off"}`;
         default: return "";
       }
@@ -854,9 +890,26 @@ export function registerAgentModes(
         ? `${backend} — ${r.from} cannot enforce ${needList(r.missing)}`
         : `${backend ?? "none yet"}${chosen?.label ? ` (preset ${chosen.label})` : ""}`;
       const think = thinkingNow();
+      /** The agent row's value: the name, or none; when a set agent cannot
+       *  take effect, why after the name (the access refusal first, as at
+       *  submit). */
+      const agentRow = (): string => {
+        if (!state.agent) return "none — Claude Code's own main agent";
+        const level = accessLevel(state);
+        if (level === "r" || level === "t") {
+          return `${state.agent} — needs rw or j access, queries are refused`;
+        }
+        if (!agentTakesEffect()) {
+          return `${state.agent} — ${backend ?? "this backend"} cannot run agents, queries are refused`;
+        }
+        return state.agent;
+      };
       const rows: Array<[string, string]> = [
         ["backend", shownBackend],
-        ["model", model ?? "the backend's current model"],
+        // The bridge leaves --model out of agent runs, so the agent file's
+        // model applies, not the backend's.
+        ["model", state.agent ? `the agent's own (${state.agent})` : model ?? "the backend's current model"],
+        ...(agentShows() ? [["agent", agentRow()] as [string, string]] : []),
         ...(think
           ? [["thinking", state.thinking ?? `${think.level} (the backend's)`] as [string, string]]
           : []),
@@ -892,7 +945,9 @@ export function registerAgentModes(
           ? [`${own.mode === "replace" ? "replaces" : "adds to"} the backend's own:`, ...own.text.trim().split("\n")]
           : builtin
             ? [`${builtin.name}, added to the backend's own:`, ...builtin.text.split("\n")]
-            : ["the backend's own (CLAUDE.md, AGENTS.md, skills)"];
+            : state.agent
+              ? [`the agent's own (${state.agent})`]
+              : ["the backend's own (CLAUDE.md, AGENTS.md, skills)"];
       } catch (err) {
         instructions = [`cannot read systemPromptFile: ${err instanceof Error ? err.message : String(err)}`];
       }
@@ -922,9 +977,9 @@ export function registerAgentModes(
     }
 
     /** ← in the prompt: the thinking level right of the model (or preset),
-     *  h and rw left of it; ←/→ pick one, ↑/↓ change it, Esc restores them
-     *  all, Enter prints the card. Closing with the picks kept saves the
-     *  ones that changed. */
+     *  the agent and h and rw left of it; ←/→ pick one, ↑/↓ change it, Esc
+     *  restores them all, Enter prints the card. Closing with the picks
+     *  kept saves the ones that changed. */
     const segmentPicker = (key?: string): ModePicker => {
       const main = !pinned && presets.length > 0 ? selector.picker() : modelPicker();
       const before = { ...state };
@@ -942,16 +997,42 @@ export function registerAgentModes(
        *  the backend this mode asks has any: the first ← focuses it. */
       const withThink = thinkingNow() !== null;
       let focus: Segment = withThink ? "think" : "model";
-      // w (the jail's web) sits right of rw while that shows j; the thinking
-      // level right of the model.
+      /** The agents the agent segment steps through, as the picker opened
+       *  (like the model list: a backend switched mid-pick lists again the
+       *  next time). */
+      const agents = agentChoices();
+      /** The search typed on the agent segment, and the indexes of the
+       *  agents it left (all of them while it is empty). */
+      let agentQuery = "";
+      let agentShown = agents.map((_, i) => i);
+      // w (the jail's web) sits right of rw while that shows j; the agent
+      // left of the model; the thinking level right of it. The agent segment
+      // stays while it is focused, so setting a muted agent back to none
+      // does not pull the switch out from under the focus.
       const order = (): Segment[] => [
-        "h", "rw", ...(jailedNow() ? ["w" as const] : []), "model",
+        "h", "rw", ...(jailedNow() ? ["w" as const] : []),
+        ...(agentShows() || focus === "agent" ? ["agent" as const] : []),
+        "model",
         ...(withThink ? ["think" as const] : []),
       ];
       return {
         cycle(delta) {
           switch (focus) {
             case "model": return main?.cycle(delta) ?? false;
+            case "agent": {
+              // ↑/↓ step the search's matches when one is typed, else every
+              // agent; none is the first entry and wraps around.
+              const n = agentShown.length;
+              if (n === 0) return false;
+              const index = agents.indexOf(state.agent);
+              const at = agentShown.indexOf(index);
+              const next = agentShown[at === -1
+                ? (delta > 0 ? 0 : n - 1)
+                : (at + delta + n) % n]!;
+              if (next === index) return false;
+              state.agent = agents[next];
+              return true;
+            }
             case "think": {
               const now = thinkingNow();
               const levels = now?.levels ?? [];
@@ -996,6 +1077,8 @@ export function registerAgentModes(
           if (access !== accessLevel(before)) patch.access = access;
           if (state.history !== before.history) patch.history = state.history;
           if (state.thinking !== before.thinking) patch.thinking = state.thinking;
+          // The agent's name, or "" for none (key-setup removes the setting).
+          if (state.agent !== before.agent) patch.agent = state.agent ?? "";
           // The jail's web only means something while the mode is jailed.
           if (access === "j" && state.web !== before.web) patch.web = state.web;
           if (picked && !samePick(picked, pickedBefore)) {
@@ -1012,9 +1095,38 @@ export function registerAgentModes(
             focused: segment === focus,
             ...(segment === "think" ? { after: true } : {}),
             ...(segment === "rw" && !state.terminalOnly && accessRefused() ? { muted: true } : {}),
+            ...(segment === "agent" && agentMuted() ? { muted: true } : {}),
           })),
-        search: (query) => focus === "model" && main?.search?.(query) === true,
-        choices: () => (focus === "model" ? main?.choices?.() ?? [] : []),
+        /** Typing searches the focused model or agent segment; on any other
+         *  segment it behaves as before (the key leaves the picker). */
+        search: (query) => {
+          if (focus === "model") return main?.search?.(query) === true;
+          if (focus !== "agent") return false;
+          // The way the model search filters: the first match is picked
+          // unless the pick already matches; "" lists all again.
+          agentQuery = query.toLowerCase();
+          agentShown = agents.flatMap((name, i) =>
+            (name ?? "none").toLowerCase().includes(agentQuery) ? [i] : []);
+          const at = agents.indexOf(state.agent);
+          if (agentShown.length > 0 && !agentShown.includes(at)) {
+            state.agent = agents[agentShown[0]!];
+          }
+          return true;
+        },
+        choices: () => {
+          if (focus === "model") return main?.choices?.() ?? [];
+          if (focus !== "agent") return [];
+          const at = agents.indexOf(state.agent);
+          return agentShown.map((i) => {
+            const name = agents[i] ?? "none";
+            const match = agentQuery ? name.toLowerCase().indexOf(agentQuery) : -1;
+            return {
+              name,
+              selected: i === at,
+              ...(match >= 0 ? { match: [match, match + agentQuery.length] as [number, number] } : {}),
+            };
+          });
+        },
         focus(delta) {
           const list = order();
           const next = list.indexOf(focus) + delta;

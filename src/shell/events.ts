@@ -84,6 +84,8 @@ declare module "../core/event-bus.js" {
       access?: "rw" | "r" | "j" | "t";
       history?: boolean;
       thinking?: string;
+      /** The Claude Code agent the key runs as; "" is none (the setting is removed). */
+      agent?: string;
       web?: boolean;
       model?: { backend: string; id: string; provider?: string };
       preset?: string;
