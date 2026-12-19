@@ -3,8 +3,8 @@
  *
  * `/output clean|normal|full|focus` picks one and saves it, like `/theme`;
  * `/output` alone says the current mode. The `output` and `focus` sections
- * of `/settings` set the same two settings from menus. Ctrl-O cycles normal → full → clean →
- * focus → normal. `/focus` toggles focus and picks how its frame moves
+ * of `/settings` set the same two settings from menus. Ctrl-O cycles normal → clean → focus →
+ * full → normal. `/focus` toggles focus and picks how its frame moves
  * (`focusAnimation` in settings). The renderer draws from `output:mode` and
  * `output:focus-animation` (and the settings at startup); this extension only
  * owns the choice.
@@ -34,8 +34,9 @@ declare module "../core/event-bus.js" {
 
 const MODES: OutputMode[] = ["clean", "normal", "full", "focus"];
 
-/** The order Ctrl-O walks: normal → full → clean → focus → normal. */
-const CYCLE: OutputMode[] = ["normal", "full", "clean", "focus"];
+/** The order Ctrl-O walks, from the most drawn to the least and round again:
+ *  full → normal → clean → focus → full. It goes on from the saved mode. */
+const CYCLE: OutputMode[] = ["full", "normal", "clean", "focus"];
 
 const ANIMATIONS: FocusAnimation[] = ["light", "pulse", "off"];
 

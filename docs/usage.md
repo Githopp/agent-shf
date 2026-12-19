@@ -759,8 +759,9 @@ session, an overlay — has no footer and draws as before.
 
 `/output clean`, `/output normal`, `/output full` and `/output focus` set it
 and save it to `settings.json`; `/output` alone says which one is on. Ctrl-O
-cycles them without a command — `normal` → `full` → `clean` → `focus` →
-`normal` — at the shell prompt, in an agent prompt and while an agent works.
+cycles them without a command — `normal` → `clean` → `focus` → `full` →
+`normal`, going on from the saved mode — at the shell prompt, in an agent
+prompt and while an agent works.
 Ctrl-T still toggles just the thinking text; `full` turns it on, and leaving
 `full` puts it back as it was.
 

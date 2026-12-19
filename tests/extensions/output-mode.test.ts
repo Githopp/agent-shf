@@ -60,28 +60,36 @@ test("/output alone says the current mode and the options", () => {
   assert.deepEqual(s.modes, [], "saying it changes nothing");
 });
 
-test("Ctrl-O cycles normal → full → clean → focus → normal, saving each", () => {
+test("Ctrl-O cycles normal → clean → focus → full → normal, saving each", () => {
   const s = setup("normal");
   s.key("\x0f");
-  assert.deepEqual(s.modes, ["full"]);
-  assert.equal(saved(), "full");
+  assert.deepEqual(s.modes, ["clean"]);
+  assert.equal(saved(), "clean");
   s.key("\x0f");
-  assert.deepEqual(s.modes, ["full", "clean"]);
-  s.key("\x0f");
-  assert.deepEqual(s.modes, ["full", "clean", "focus"]);
+  assert.deepEqual(s.modes, ["clean", "focus"]);
   assert.equal(saved(), "focus");
   s.key("\x0f");
-  assert.deepEqual(s.modes, ["full", "clean", "focus", "normal"]);
+  assert.deepEqual(s.modes, ["clean", "focus", "full"]);
+  assert.equal(saved(), "full");
+  s.key("\x0f");
+  assert.deepEqual(s.modes, ["clean", "focus", "full", "normal"]);
   assert.equal(saved(), "normal");
   assert.deepEqual(s.infos, [
-    "Output: full (saved as default)",
     "Output: clean (saved as default)",
     "Output: focus (saved as default)",
+    "Output: full (saved as default)",
     "Output: normal (saved as default)",
   ]);
   // Another key leaves the mode alone.
   s.key("\x14");
-  assert.deepEqual(s.modes, ["full", "clean", "focus", "normal"]);
+  assert.deepEqual(s.modes, ["clean", "focus", "full", "normal"]);
+});
+
+test("Ctrl-O goes on from the saved mode", () => {
+  const s = setup("focus");
+  s.key("\x0f");
+  assert.deepEqual(s.modes, ["full"]);
+  assert.equal(saved(), "full");
 });
 
 test("an unknown mode is refused and nothing is saved", () => {

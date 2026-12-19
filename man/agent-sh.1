@@ -121,14 +121,14 @@ usual.
 .TP
 .B Ctrl-O
 Cycle how much of a turn is drawn, at the shell prompt, in an agent prompt and
-while an agent works: \fBnormal\fR, \fBfull\fR (everything: the thinking text,
-each tool call's exact arguments under its line, every line of its output,
-whole diffs and every member of a read or search batch, long lines wrapped),
-\fBclean\fR (the question and the answer only), \fBfocus\fR (while the agent
-works, only your question in a box whose frame keeps moving, and the prompt
-line under it; the turn is drawn in one piece when it ends, the box keeping
-the time it took). Saved as the
-\fBoutputMode\fR setting.
+while an agent works: \fBnormal\fR, \fBclean\fR (the question and the answer
+only), \fBfocus\fR (while the agent works, only your question in a box whose
+frame keeps moving, and the prompt line under it; the turn is drawn in one
+piece when it ends, the box keeping the time it took), \fBfull\fR (everything:
+the thinking text, each tool call's exact arguments under its line, every line
+of its output, whole diffs and every member of a read or search batch, long
+lines wrapped), and back to \fBnormal\fR. Saved as the \fBoutputMode\fR
+setting; the next Ctrl-O goes on from it.
 .TP
 .B Ctrl-T
 Show or hide the thinking text.
