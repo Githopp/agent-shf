@@ -8,8 +8,10 @@
 - Message style: `agent: <what changed, in plain words>`, as in `git log`.
 - The repository is colocated with jj, so Git's HEAD is always detached and
   `main` does not follow new commits. After committing, move it to the
-  newest commit: `jj bookmark set main -r <commit>` (check with `jj log`).
-  That is local only; the owner then pushes with `jj git push`.
+  newest commit with Git: `git branch -f main HEAD`. jj takes it up as its
+  `main` bookmark. Do not run jj for this: a jj command between Git commits
+  leaves a stray copy of the working change. The owner then pushes with
+  `jj git push`.
 - Never push. The owner reviews and pushes.
 
 ## Testing
