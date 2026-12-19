@@ -932,6 +932,20 @@ and gets the commands you ran meanwhile. With history on, a new conversation
 (another folder, a reset) still gets your recent commands
 (`shellHistoryWindow`); with history off (`h:off`) it gets none of them.
 
+The conversation is held by the running agent-sh, not saved to disk: each
+backend remembers the folder its last query worked in, and goes on there.
+What starts a new conversation:
+
+| What you do                                 | The conversation                                        |
+| ------------------------------------------- | ------------------------------------------------------- |
+| Close the mode, `cd` elsewhere, open it again | A new one, for the new folder                         |
+| Close and reopen the mode in the same folder  | Goes on, in the same folder                           |
+| Turn a switch over (`h`, `rw`, a preset)       | A new one                                              |
+| `exit` and start agent-sh again             | A new one, in every folder                              |
+
+A new conversation still gets your recent commands when history is on, and
+the settings of `~/.agent-sh/settings.json` stay as they are.
+
 The agent sees its folder as `<cwd>`. When your shell is somewhere else — a
 subfolder, or after `!cd` — it also sees `<shell_cwd>`, the folder your shell
 is in now: a command it stages for you runs there.
