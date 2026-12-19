@@ -105,6 +105,8 @@ class ClaudeRun {
   interrupted = false;
   /** The result message arrived: the turn is over. */
   answered = false;
+  /** Background tasks still running: a result does not end the turn while any runs. */
+  private backgroundTasks = 0;
   private stderr = "";
   private buffer = "";
   private nextRequest = 1;
@@ -153,9 +155,19 @@ class ClaudeRun {
         continue;
       }
       if (message?.type === "control_response") continue;
+      if (message?.type === "system" && message.subtype === "background_tasks_changed") {
+        // The background tasks still running ([] once all are done).
+        this.backgroundTasks = Array.isArray(message.tasks) ? message.tasks.length : 0;
+      }
       if (message?.type === "result") {
-        this.answered = true;
-        this.endInput();
+        // A result while a background task runs ends only the main turn: the
+        // task's finish starts a new turn on this same process, so stdin
+        // stays open (Ctrl-C can still interrupt) and no exit timer starts.
+        // The turn ends at the first result with no task running.
+        if (this.backgroundTasks === 0) {
+          this.answered = true;
+          this.endInput();
+        }
       }
       this.onMessage(message);
     }
@@ -512,7 +524,9 @@ export default function activate(ctx: ExtensionContext): void {
 
       const handle = async (message: any): Promise<void> => {
         const uuid = message.uuid;
-        if ((message.type === "assistant" || message.type === "user") && typeof uuid === "string") lastEntry = uuid;
+        // Main chain only (parent_tool_use_id null or absent): a subagent's
+        // entry must not become the point going back resumes at.
+        if ((message.type === "assistant" || message.type === "user") && typeof uuid === "string" && message.parent_tool_use_id == null) lastEntry = uuid;
         switch (message.type) {
           case "system": {
             // The session this run writes to (a new one when it forks).
@@ -560,6 +574,9 @@ export default function activate(ctx: ExtensionContext): void {
           }
 
           case "assistant": {
+            // A subagent's message (parent_tool_use_id set) is not the
+            // answer's: only the main chain's text and tool calls show.
+            if (message.parent_tool_use_id != null) break;
             const content = Array.isArray(message.message?.content) ? message.message.content : [];
             for (const b of content) {
               if (b.type === "text" && b.text && !streamed) {

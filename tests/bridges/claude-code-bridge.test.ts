@@ -32,6 +32,8 @@ interface Loaded {
   bus: ReturnType<typeof createCore>["bus"];
   /** Every request to build a jail: none when unjailed. */
   spawns: any[];
+  /** Every record in the fake's log, its own included (argv, stdinClosed). */
+  records(): any[];
   /** What each claude process was started with, in order. */
   starts(): Array<{ argv: string[]; cwd: string }>;
   /** The last start's argv. */
@@ -114,9 +116,10 @@ async function load(opts: LoadOptions = {}): Promise<Loaded> {
   const starts = () => records().filter((r) => Array.isArray(r.argv));
   return {
     dir: work, core, bus: core.bus, spawns,
+    records,
     starts,
     argv: () => starts().at(-1)!.argv,
-    received: () => records().filter((r) => !Array.isArray(r.argv)),
+    received: () => records().filter((r) => !Array.isArray(r.argv) && !r.stdinClosed),
     of: (name) => events.filter((e) => e.name === name).map((e) => e.payload),
   };
 }
@@ -231,6 +234,50 @@ test("cancel sends claude an interrupt: the turn ends quietly with what was said
   assert.equal(b.received().filter((r) => r.type === "control_request" && r.request?.subtype === "interrupt").length, 1);
   assert.deepEqual(b.of("agent:error"), [], "an interrupted turn is no error (claude leaves with exit code 1)");
   assert.deepEqual(b.of("agent:response-done"), [{ response: "partial" }]);
+});
+
+test("a background subagent: stdin stays open until the background turn's result", async () => {
+  const b = await load();
+  await ask(b, { query: "background" });
+  const closed = b.records().filter((r) => r.stdinClosed);
+  assert.equal(closed.length, 1, "stdin closed exactly once");
+  assert.equal(closed[0]!.afterBackground, true, "stdin closed only after the second result, not at the first");
+});
+
+test("a background subagent: both turns' text reaches the answer, and processing-done comes once, after the exit", async () => {
+  const b = await load();
+  await ask(b, { query: "background" });
+  assert.equal(responseText(b), "main turn. second turn. ");
+  assert.deepEqual(b.of("agent:response-done"), [{ response: "main turn. second turn. " }]);
+  assert.deepEqual(b.of("agent:error"), []);
+  assert.equal(b.of("agent:processing-done").length, 1);
+  assert.deepEqual(b.of("agent:tool-started"), [], "the subagent's tool call is not the answer's");
+});
+
+test("going back after a background query resumes at a main-chain entry, never a subagent's", async () => {
+  const b = await load();
+  await ask(b, { query: "background" });
+  await ask(b, { query: "next" });
+  const prompts = () => b.bus.emitPipe("agent:get-prompts", { prompts: [] }).prompts;
+  assert.deepEqual(prompts().map((p) => p.text), ["background", "next"]);
+  b.bus.emit("agent:rewind", { id: prompts()[1]!.id });
+  await ask(b, { query: "next, again" });
+  assert.equal(flag(b.argv(), "--resume"), "sess-new");
+  assert.equal(flag(b.argv(), "--resume-session-at"), "u-background-2", "the last main-chain entry, not the subagent's u-sub-1 or u-sub-2");
+  assert.ok(b.argv().includes("--fork-session"), "the old transcript stays as it was");
+});
+
+test("cancel during the background phase interrupts: the turn ends with what was said", async () => {
+  const b = await load();
+  b.bus.emit("agent:submit", { query: "background" } as never);
+  await waitFor(() => responseText(b) === "main turn. ");
+  // Let the first result arrive: the turn is in its background phase now.
+  await new Promise((r) => setTimeout(r, 50));
+  b.bus.emit("agent:cancel-request" as any, {});
+  await waitFor(() => b.of("agent:processing-done").length === 1);
+  assert.equal(b.received().filter((r) => r.type === "control_request" && r.request?.subtype === "interrupt").length, 1);
+  assert.deepEqual(b.of("agent:error"), [], "an interrupted turn is no error");
+  assert.deepEqual(b.of("agent:response-done"), [{ response: "main turn. " }]);
 });
 
 test("claude leaving without an answer is an error with what it said on stderr", async () => {

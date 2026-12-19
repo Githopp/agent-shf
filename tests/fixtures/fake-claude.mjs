@@ -4,7 +4,10 @@
 // runs, one process per query.
 //
 //   FAKE_CLAUDE_LOG = <file>   append its argv and cwd, then every record it
-//                              receives on stdin
+//                              receives on stdin, and {"stdinClosed": true,
+//                              "afterBackground": <bool>} when stdin closes
+//                              (afterBackground: the background scenario had
+//                              sent its second result)
 //
 // The session is the one --resume names (forked with --fork-session: its id
 // plus "-fork"), else "sess-new". A prompt's last line says what happens:
@@ -17,7 +20,15 @@
 //   fail        says "boom: not logged in" on stderr and leaves (exit 2)
 //   apierror    answers with an error result and no text
 //   ask         asks the client a control request first
-// The assistant message of a turn has the uuid "u-<line>".
+//   background  runs a subagent in the background: a first result while the
+//               task runs, then — also if stdin closed meanwhile — the
+//               subagent's messages, the emptied task list and a second turn
+//               with its own result. It does not leave on stdin close while
+//               the task is pending; an interrupt ends the turn early
+// The assistant message of a turn has the uuid "u-<line>" (a second turn:
+// "u-<line>-2"). Main-chain messages have parent_tool_use_id null; the
+// background scenario's subagent messages have it set, with uuids "u-sub-1"
+// and "u-sub-2" of their own.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
@@ -55,6 +66,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let interrupted = false;
 let waitingForInterrupt = null;
+// The background scenario: a task runs between its first and second result.
+let backgroundPending = false;
+let backgroundFinished = false;
+let stdinClosed = false;
 
 async function answer(content) {
   const line = String(content).trim().split("\n").at(-1);
@@ -98,6 +113,41 @@ async function answer(content) {
       await sleep(50);
       text(0, `echo: ${line}`);
       break;
+    case "background": {
+      // A subagent runs in the background: the main turn ends while it runs,
+      // and its finish starts a second turn on this same process.
+      send({ type: "system", subtype: "background_tasks_changed", tasks: [{ id: "task-1", tool_use_id: "agent-1", status: "running" }] });
+      text(0, "main turn. ");
+      send({ type: "assistant", uuid, session_id: session, parent_tool_use_id: null, message: { role: "assistant", content: [{ type: "text", text: "(whole message)" }] } });
+      result();
+      backgroundPending = true;
+      await new Promise((r) => { waitingForInterrupt = r; setTimeout(r, 300); });
+      waitingForInterrupt = null;
+      if (interrupted) {
+        // The interrupt stopped the task: the turn ends with an error result.
+        backgroundPending = false;
+        send({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+        send({ type: "user", session_id: session, parent_tool_use_id: null, message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } });
+        result({ subtype: "error_during_execution", is_error: true });
+        if (stdinClosed) process.exit(interrupted ? 1 : 0);
+        return;
+      }
+      // The subagent's own messages: parent_tool_use_id set, not the main chain's.
+      send({ type: "assistant", uuid: "u-sub-1", session_id: session, parent_tool_use_id: "agent-1", message: { role: "assistant", content: [{ type: "text", text: "(subagent message)" }, { type: "tool_use", id: "sub-tool-1", name: "Bash", input: { command: "ls" } }] } });
+      send({ type: "user", uuid: "u-sub-2", session_id: session, parent_tool_use_id: "agent-1", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "sub-tool-1", content: "sub output", is_error: false }] } });
+      send({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+      send({ type: "system", subtype: "init", session_id: session, cwd: process.cwd() });
+      text(0, "second turn. ");
+      send({ type: "assistant", uuid: `${uuid}-2`, session_id: session, parent_tool_use_id: null, message: { role: "assistant", content: [{ type: "text", text: "(whole message)" }] } });
+      result({ origin: { kind: "task-notification", task_id: "task-1" } });
+      backgroundPending = false;
+      backgroundFinished = true;
+      // stdin may have closed meanwhile: leave now, else when it closes (or
+      // after a while, so a client keeping it open cannot hang the test).
+      if (stdinClosed) process.exit(interrupted ? 1 : 0);
+      setTimeout(() => process.exit(interrupted ? 1 : 0), 2000);
+      return;
+    }
     default:
       text(0, `echo: ${line}`);
   }
@@ -121,4 +171,10 @@ createInterface({ input: process.stdin })
       waitingForInterrupt?.();
     }
   })
-  .on("close", () => process.exit(interrupted ? 1 : 0));
+  .on("close", () => {
+    stdinClosed = true;
+    log({ stdinClosed: true, afterBackground: backgroundFinished });
+    // A pending background scenario outlives stdin: like claude, it waits for
+    // the task and runs the turn its finish starts before leaving.
+    if (!backgroundPending) process.exit(interrupted ? 1 : 0);
+  });
