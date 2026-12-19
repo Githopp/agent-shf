@@ -6,6 +6,11 @@
  * host (read-only) and agent:side-started hands over that host's bus. A
  * second tui-renderer attached to that bus draws the side's answer into the
  * panel — the same markdown, tool-line and spinner pipeline main uses.
+ * Every start carries its own requestId, echoed by agent:side-started (with
+ * the question as `text`) and by agent:side-start-failed: the panel binds by
+ * that id, never by question text, so two starts with the same question each
+ * get their own panel, and a start that fails shows its error in the panel
+ * that asked for it.
  *
  * One panel per side. While a panel is visible it owns the screen and the
  * input: main's compositor streams are redirected to a buffer and replayed
@@ -85,7 +90,11 @@ interface SidePanel {
   questId: string | null;
   /** The question this panel asked — typed in the panel for a bare /side. */
   question: string;
-  /** agent:side-start was emitted for this panel; agent:side-started has not arrived. */
+  /** The requestId of this panel's in-flight agent:side-start; null when no
+   *  start of this panel is waiting for its answer event. */
+  requestId: string | null;
+  /** agent:side-start was emitted for this panel; neither agent:side-started
+   *  nor agent:side-start-failed has arrived. */
   starting: boolean;
   /** The panel has been opened once — a hidden one stays hidden when its
    *  side-started arrives; the tree reopens it. */
@@ -193,9 +202,16 @@ export function activateSidePanels(ctx: ExtensionContext, opts: SidePanelsOption
   const { bus } = ctx;
   const compositor = ctx.shell?.compositor;
   const panels = new Map<string, SidePanel>();
-  /** Panels opened by a bare /side, waiting for their question's side. */
+  /** Panels not bound to a side yet: a bare /side waiting for its question,
+   *  or a start whose side-started has not arrived. */
   const pending: SidePanel[] = [];
+  /** Starting panels by their start's requestId — how agent:side-started and
+   *  agent:side-start-failed find the panel that asked for them. */
+  const byRequest = new Map<string, SidePanel>();
   let counter = 0;
+  let requestCounter = 0;
+  /** A fresh requestId per start — the correlation id ash echoes back. */
+  const nextRequestId = (): string => `side-request-${++requestCounter}`;
   /** The side whose panel owns the screen now, if any. */
   let visible: SidePanel | null = null;
 
@@ -260,7 +276,10 @@ export function activateSidePanels(ctx: ExtensionContext, opts: SidePanelsOption
     if (visible) visible.panel.hide();
     holdStart();
     visible = side;
+    lastShown = side;
   };
+  /** The side panel shown last: Esc on an empty steer line opens it again. */
+  let lastShown: SidePanel | null = null;
 
   /** A panel gave the screen back (its hide/reset advisor, after the
    *  alternate-screen restore): replay what main drew meanwhile. */
@@ -334,6 +353,7 @@ export function activateSidePanels(ctx: ExtensionContext, opts: SidePanelsOption
     if (side.dropped) return;
     side.dropped = true;
     if (side.questId) panels.delete(side.questId);
+    if (side.requestId) byRequest.delete(side.requestId);
     const i = pending.indexOf(side);
     if (i !== -1) pending.splice(i, 1);
     side.surface.detach();
@@ -362,7 +382,10 @@ export function activateSidePanels(ctx: ExtensionContext, opts: SidePanelsOption
     side.question = text;
     side.running = true;
     side.panel.setTitle(`side: ${shortPromptText(text)}`);
-    bus.emit("agent:side-start", { text });
+    const requestId = nextRequestId();
+    side.requestId = requestId;
+    byRequest.set(requestId, side);
+    bus.emit("agent:side-start", { text, requestId });
   };
 
   const createSide = (questId: string | null): SidePanel => {
@@ -373,6 +396,7 @@ export function activateSidePanels(ctx: ExtensionContext, opts: SidePanelsOption
       prefix,
       questId,
       question: "",
+      requestId: null,
       starting: false,
       opened: false,
       running: false,
@@ -392,7 +416,7 @@ export function activateSidePanels(ctx: ExtensionContext, opts: SidePanelsOption
       // A bare-/side panel dismissed before its question was asked has
       // nothing to keep and no tree row to reopen it from — drop it, so
       // hidden panels do not accumulate. A starting one stays: its side is
-      // on the way and side-started binds it.
+      // on the way and side-started or side-start-failed resolves it.
       if (!side.questId && !side.starting) dropSide(side);
     });
     panel.handlers.advise(`${prefix}:reset`, () => markHidden(side));
@@ -413,9 +437,14 @@ export function activateSidePanels(ctx: ExtensionContext, opts: SidePanelsOption
     pending.push(side);
   };
 
-  /** Bind a panel to its side: the child host's bus gets the second renderer. */
+  /** Bind a panel to its side: the child host's bus gets the second renderer.
+   *  `question` is the side-started event's `text`. */
   const bindSide = (side: SidePanel, id: string, sideBus: EventBus, question: string): void => {
     side.questId = id;
+    side.starting = false;
+    side.requestId = null;
+    // No outstanding request resolves to this panel anymore.
+    for (const [rid, s] of byRequest) if (s === side) byRequest.delete(rid);
     side.running = true; // ash marked the side running before emitting side-started
     side.question = question;
     panels.set(id, side);
@@ -433,18 +462,49 @@ export function activateSidePanels(ctx: ExtensionContext, opts: SidePanelsOption
     attachSideRenderer(sideBus, side.surface);
   };
 
-  bus.on("agent:side-started", ({ id, bus: sideBus }) => {
-    // The panel that asked for this side: a bare-/side panel matches by its
-    // question, else the oldest waiting one; with none, a fresh panel.
-    const { quests } = bus.emitPipe("agent:get-quests", { quests: [] });
-    const quest = Array.isArray(quests) ? quests.find((q) => q.id === id) : undefined;
-    const question = quest?.prompts[0]?.text ?? "";
-    const side = (question ? pending.find((s) => s.starting && s.question === question) : undefined)
-      ?? pending.find((s) => s.starting)
-      ?? createSide(id);
+  bus.on("agent:side-started", ({ id, bus: sideBus, text, requestId }) => {
+    // The panel that asked for this side, by the start's requestId. A
+    // side-started with no known requestId — started by someone else — gets
+    // a fresh panel, as before.
+    let side: SidePanel | undefined;
+    if (requestId) {
+      side = byRequest.get(requestId);
+      if (side) {
+        byRequest.delete(requestId);
+        side.requestId = null;
+        // Already bound to another side (a panel that started twice): this
+        // start gets a fresh panel rather than rebinding the bound one.
+        if (side.questId) side = undefined;
+      }
+    }
+    if (!side) side = createSide(id);
     const i = pending.indexOf(side);
     if (i !== -1) pending.splice(i, 1);
-    bindSide(side, id, sideBus, question);
+    bindSide(side, id, sideBus, text);
+  });
+
+  bus.on("agent:side-start-failed", ({ requestId, error }) => {
+    // The panel that asked for this start shows the error and stops waiting
+    // — it can be asked again or dismissed. With no known requestId no panel
+    // claims it (ash emits ui:error for a start that had none).
+    if (!requestId) return;
+    const side = byRequest.get(requestId);
+    if (!side || side.questId) return;
+    byRequest.delete(requestId);
+    side.requestId = null;
+    side.starting = false;
+    side.running = false;
+    if (!side.opened) {
+      // A /side <question> panel that never opened: open it to show the error.
+      markVisible(side);
+      side.panel.open();
+      side.opened = true;
+      // open() clears the title, footer and content — they are set after it.
+      side.panel.setTitle(side.question ? `side: ${shortPromptText(side.question)}` : "side");
+      side.panel.setFooter("enter: ask · esc: hide");
+      if (side.question) side.panel.appendLine(`${p.dim}❯ ${side.question}${p.reset}`);
+    }
+    side.panel.appendLine(`${p.error}error: ${error}${p.reset}`);
   });
 
   bus.on("agent:side-done", ({ id, error }) => {
@@ -517,7 +577,16 @@ export function activateSidePanels(ctx: ExtensionContext, opts: SidePanelsOption
     }
     const text = args.trim();
     if (text) {
-      bus.emit("agent:side-start", { text });
+      // A panel record per start, bound by the requestId when side-started
+      // (or side-start-failed) arrives; it opens then, not now.
+      const side = createSide(null);
+      side.starting = true;
+      side.question = text;
+      const requestId = nextRequestId();
+      side.requestId = requestId;
+      byRequest.set(requestId, side);
+      pending.push(side);
+      bus.emit("agent:side-start", { text, requestId });
       return;
     }
     queueMicrotask(openPendingPanel);
@@ -540,6 +609,14 @@ export function activateSidePanels(ctx: ExtensionContext, opts: SidePanelsOption
 
   // The Esc tree asks for a side's panel through this handler.
   ctx.define("side:panel-for", (questId: string) => panels.get(questId)?.handle);
+  // Esc on an empty steer line while main answers: the side panel shown last
+  // opens again (the tree cannot open during a turn). False when there is none.
+  ctx.define("side:reopen-last", (): boolean => {
+    const side = lastShown;
+    if (!side || side.dropped || !side.questId || visible === side) return false;
+    side.handle.show();
+    return true;
+  });
 
   return {
     panelFor: (questId) => panels.get(questId)?.handle,

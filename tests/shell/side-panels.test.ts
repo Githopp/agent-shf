@@ -110,11 +110,13 @@ interface Harness {
   compositor: InstanceType<typeof DefaultCompositor>;
   panels: FakePanel[];
   sides: ReturnType<typeof activateSidePanels>;
-  started: string[];
+  started: Array<{ text: string; requestId?: string }>;
   asked: Array<{ id: string; text: string }>;
   cancelled: string[];
   errors: string[];
   state: { quests: QuestInfo[] };
+  /** Call a handler the side panels defined (side:reopen-last, …). */
+  call: (name: string, ...args: unknown[]) => unknown;
 }
 
 function harness(quests: QuestInfo[] = [qi({ id: "main", active: true })]): Harness {
@@ -159,22 +161,28 @@ function harness(quests: QuestInfo[] = [qi({ id: "main", active: true })]): Harn
   registry.define("input:side-quests", () => (state.quests.length > 0 ? state.quests : undefined));
   // A fake ash: answers agent:get-quests and records the side events.
   bus.onPipe("agent:get-quests", (acc) => ({ ...acc, quests: state.quests }));
-  const started: string[] = [];
+  const started: Array<{ text: string; requestId?: string }> = [];
   const asked: Array<{ id: string; text: string }> = [];
   const cancelled: string[] = [];
   const errors: string[] = [];
-  bus.on("agent:side-start", ({ text }) => started.push(text));
+  bus.on("agent:side-start", ({ text, requestId }) => started.push({ text, requestId }));
   bus.on("agent:side-ask", (e) => asked.push(e));
   bus.on("agent:side-cancel", ({ id }) => cancelled.push(id));
   bus.on("ui:error", ({ message }) => errors.push(message));
-  return { bus, written, compositor, panels, sides, started, asked, cancelled, errors, state };
+  return {
+    bus, written, compositor, panels, sides, started, asked, cancelled, errors, state,
+    call: (name, ...args) => registry.call(name, ...args),
+  };
 }
 
-/** Start a side through the command and hand over its child bus, as ash does. */
+/** Start a side through the command and hand over its child bus, as ash does:
+ *  side-started carries the question as text and echoes the start's
+ *  requestId. */
 function startSide(h: Harness, id: string, question: string): InstanceType<typeof EventBus> {
   h.bus.emit("command:execute", { name: "/side", args: question });
+  const requestId = h.started.at(-1)!.requestId;
   const sideBus = new EventBus();
-  h.bus.emit("agent:side-started", { id, bus: sideBus });
+  h.bus.emit("agent:side-started", { id, bus: sideBus, text: question, ...(requestId ? { requestId } : {}) });
   return sideBus;
 }
 
@@ -190,7 +198,8 @@ function sideAnswer(sideBus: InstanceType<typeof EventBus>, question: string, an
 test("/side <question> emits agent:side-start", () => {
   const h = harness();
   h.bus.emit("command:execute", { name: "/side", args: "why is the bus synchronous?" });
-  assert.deepEqual(h.started, ["why is the bus synchronous?"]);
+  assert.deepEqual(h.started.map((s) => s.text), ["why is the bus synchronous?"]);
+  assert.ok(h.started[0]!.requestId, "the start carries its own requestId");
   assert.deepEqual(h.errors, []);
 });
 
@@ -205,9 +214,12 @@ test("/side on a backend without quests gives an error and starts nothing", () =
 
 test("agent:side-started opens a panel titled with the question, and the second renderer draws the answer", () => {
   const h = harness();
+  // The side's quest has no prompts yet: ash emits side-started before the
+  // question is added, so the title and the question line come from the
+  // event's text, not from agent:get-quests.
   h.state.quests = [
     qi({ id: "main", active: true }),
-    qi({ id: "s1", parentId: "main", prompts: [{ id: "p1", text: "side question" }], running: true }),
+    qi({ id: "s1", parentId: "main", running: true }),
   ];
   const sideBus = startSide(h, "s1", "side question");
   assert.equal(h.panels.length, 1);
@@ -278,6 +290,23 @@ test("Esc hides the panel and the side keeps its content; the tree handle reopen
   assert.match(panel.text(), /the bus is synchronous/);
 });
 
+test("side:reopen-last opens the side panel shown last again, and nothing when there is none", () => {
+  const h = harness();
+  assert.equal(h.call("side:reopen-last"), false, "no side panel yet");
+  h.state.quests = [
+    qi({ id: "main", active: true }),
+    qi({ id: "s1", parentId: "main", prompts: [{ id: "p1", text: "side question" }], running: true }),
+  ];
+  const sideBus = startSide(h, "s1", "side question");
+  sideAnswer(sideBus, "side question", "the bus is synchronous");
+  const panel = h.panels[0]!;
+  assert.equal(h.call("side:reopen-last"), false, "already visible");
+  panel.hide();
+  assert.equal(h.call("side:reopen-last"), true);
+  assert.equal(panel.visible, true, "the last side panel is back, with its content");
+  assert.match(panel.text(), /the bus is synchronous/);
+});
+
 test("Ctrl-C while the side answers emits agent:side-cancel, in every encoding", () => {
   const h = harness();
   h.state.quests = [
@@ -338,16 +367,18 @@ test("a bare /side opens a panel with an empty input; the question typed there s
   assert.equal(panel.title, "side");
 
   panel.submit("typed in the panel");
-  assert.deepEqual(h.started, ["typed in the panel"]);
+  assert.deepEqual(h.started.map((s) => s.text), ["typed in the panel"]);
+  const requestId = h.started[0]!.requestId!;
+  assert.ok(requestId, "the panel's start carries its own requestId");
   assert.equal(panel.title, "side: typed in the panel");
 
-  // side-started binds to this panel — matched by the question — not a new one.
+  // side-started binds to this panel by the start's requestId, not a new one.
   h.state.quests = [
     qi({ id: "main", active: true }),
     qi({ id: "s1", parentId: "main", prompts: [{ id: "p1", text: "typed in the panel" }], running: true }),
   ];
   const sideBus = new EventBus();
-  h.bus.emit("agent:side-started", { id: "s1", bus: sideBus });
+  h.bus.emit("agent:side-started", { id: "s1", bus: sideBus, text: "typed in the panel", requestId });
   assert.equal(h.panels.length, 1, "the waiting panel is bound, no second panel opens");
   assert.equal(h.sides.panelFor("s1") !== undefined, true);
   sideAnswer(sideBus, "typed in the panel", "an answer");
@@ -402,15 +433,98 @@ test("a panel dismissed while its side starts stays hidden when side-started arr
   await new Promise((r) => setImmediate(r));
   const panel = h.panels[0]!;
   panel.submit("typed question");
+  const requestId = h.started[0]!.requestId!;
   panel.hide(); // dismissed while the side's host is being created
   h.state.quests = [
     qi({ id: "main", active: true }),
     qi({ id: "s1", parentId: "main", prompts: [{ id: "p1", text: "typed question" }], running: true }),
   ];
   const sideBus = new EventBus();
-  h.bus.emit("agent:side-started", { id: "s1", bus: sideBus });
+  h.bus.emit("agent:side-started", { id: "s1", bus: sideBus, text: "typed question", requestId });
   assert.equal(panel.visible, false, "the dismissed panel is not yanked back open");
   assert.equal(h.sides.panelFor("s1") !== undefined, true, "but it is bound — the tree reopens it");
   sideAnswer(sideBus, "typed question", "an answer");
   assert.match(panel.text(), /an answer/, "the answer is kept in the hidden panel");
+});
+
+test("two starts with the same question bind to their own panels, by requestId", () => {
+  const h = harness();
+  h.bus.emit("command:execute", { name: "/side", args: "same question" });
+  h.bus.emit("command:execute", { name: "/side", args: "same question" });
+  assert.deepEqual(h.started.map((s) => s.text), ["same question", "same question"]);
+  const [r1, r2] = h.started.map((s) => s.requestId!);
+  assert.ok(r1 && r2 && r1 !== r2, "each start has its own requestId");
+  assert.equal(h.panels.length, 2, "a panel record per start");
+  assert.equal(h.panels[0]!.visible, false, "not opened while the start is in flight");
+  assert.equal(h.panels[1]!.visible, false);
+
+  h.state.quests = [
+    qi({ id: "main", active: true }),
+    qi({ id: "s1", parentId: "main" }),
+    qi({ id: "s2", parentId: "main" }),
+  ];
+  // The second start's side-started arrives first: binding follows the
+  // requestId, not the question text or the arrival order.
+  const bus2 = new EventBus();
+  h.bus.emit("agent:side-started", { id: "s2", bus: bus2, text: "same question", requestId: r2 });
+  assert.equal(h.panels.length, 2, "no extra panel opens");
+  assert.equal(h.panels[1]!.visible, true, "the second start's own panel opens");
+  assert.equal(h.panels[0]!.visible, false);
+  const bus1 = new EventBus();
+  h.bus.emit("agent:side-started", { id: "s1", bus: bus1, text: "same question", requestId: r1 });
+  assert.equal(h.panels[0]!.visible, true, "the first start's own panel opens");
+  assert.equal(h.panels[1]!.visible, false, "the second panel hides behind it, kept");
+
+  // Each panel shows its own side's answer, titled with the question.
+  assert.equal(h.panels[0]!.title, "side: same question");
+  assert.equal(h.panels[1]!.title, "side: same question");
+  sideAnswer(bus2, "same question", "answer two");
+  sideAnswer(bus1, "same question", "answer one");
+  assert.match(h.panels[0]!.text(), /answer one/);
+  assert.doesNotMatch(h.panels[0]!.text(), /answer two/);
+  assert.match(h.panels[1]!.text(), /answer two/);
+  assert.doesNotMatch(h.panels[1]!.text(), /answer one/);
+  assert.equal(h.sides.panelFor("s1") !== undefined, true);
+  assert.equal(h.sides.panelFor("s2") !== undefined, true);
+});
+
+test("a failed start shows the error in its panel, which can be asked again or dismissed", async () => {
+  const h = harness();
+  h.bus.emit("command:execute", { name: "/side", args: "" });
+  await new Promise((r) => setImmediate(r));
+  const panel = h.panels[0]!;
+  panel.submit("typed question");
+  const r1 = h.started[0]!.requestId!;
+
+  h.bus.emit("agent:side-start-failed", { requestId: r1, error: "Side quest failed: no child host" });
+  assert.match(panel.text(), /error: Side quest failed: no child host/, "the error line is in the panel");
+  assert.equal(panel.visible, true, "the panel stays open");
+  assert.deepEqual(h.errors, [], "no ui:error — the panel shows it");
+
+  // Asked again: the next Enter starts a new side with a fresh requestId.
+  panel.submit("asked again");
+  assert.deepEqual(h.started.map((s) => s.text), ["typed question", "asked again"]);
+  const r2 = h.started[1]!.requestId!;
+  assert.notEqual(r2, r1, "a fresh requestId for the new start");
+
+  // Dismissed: with no start in flight, Esc drops the unbound panel.
+  h.bus.emit("agent:side-start-failed", { requestId: r2, error: "Side quest failed: again" });
+  assert.match(panel.text(), /error: Side quest failed: again/);
+  panel.hide();
+  assert.equal(panel.resets, 1, "dropped on dismiss");
+});
+
+test("a /side <question> start that fails opens its panel with the error", () => {
+  const h = harness();
+  h.bus.emit("command:execute", { name: "/side", args: "side question" });
+  const requestId = h.started[0]!.requestId!;
+  const panel = h.panels[0]!;
+  assert.equal(panel.visible, false, "not opened while the start is in flight");
+
+  h.bus.emit("agent:side-start-failed", { requestId, error: "Side quest failed: no child host" });
+  assert.equal(panel.visible, true, "the panel opens to show the error");
+  assert.equal(panel.title, "side: side question");
+  assert.match(panel.text(), /❯ side question/, "the question is in the transcript");
+  assert.match(panel.text(), /error: Side quest failed: no child host/);
+  assert.deepEqual(h.errors, [], "no ui:error — the panel shows it");
 });

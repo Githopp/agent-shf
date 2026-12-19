@@ -1578,6 +1578,24 @@ test("Esc drops the steer draft, Enter sends what you edited", () => {
   assert.deepEqual(steers, ["kept"]);
 });
 
+test("Esc on an empty steer line opens the last side panel again; with a draft it only clears it", () => {
+  const turn = { active: false };
+  let reopened = 0;
+  const h = makeHarness({
+    agentActive: () => turn.active,
+    define: { "side:reopen-last": () => { reopened++; return true; } },
+  });
+  h.handler.handleInput(">");
+  type(h, "first");
+  h.handler.handleInput("\r");
+  turn.active = true;
+  type(h, "draft");
+  h.handler.handleInput("\x1b");
+  assert.equal(reopened, 0, "Esc with a draft clears the draft, no panel");
+  h.handler.handleInput("\x1b");
+  assert.equal(reopened, 1, "Esc on the empty line opens the last side panel");
+});
+
 test("Ctrl-T and Ctrl-O during a turn are keys, never text", () => {
   const { h, drafts } = askAndRun();
   const keys: string[] = [];

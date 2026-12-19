@@ -8,7 +8,7 @@ import { HandlerRegistry } from "../../src/utils/handler-registry.js";
 
 type Reply = string | Error | { content: string; hold?: Promise<void>; toolCalls?: any[]; holdAfterFirstChunk?: Promise<void> };
 
-function harness(respond?: (request: any) => Reply) {
+function harness(respond?: (request: any) => Reply, options: { forkThrows?: Error } = {}) {
   const handlers = new HandlerRegistry();
   const bus = new EventBus();
   const requests: any[] = [];
@@ -19,9 +19,11 @@ function harness(respond?: (request: any) => Reply) {
   handlers.define("agent:file-read-cache", () => new Map());
   handlers.define("config:settings", () => ({ get: () => ({ toolMode: "api", autoCompact: false, thinkingLevel: "off" }) }));
   // One scripted client for main and the sides: it has no fork(), so the
-  // child hosts share it — requests from both land in `requests`.
+  // child hosts share it — requests from both land in `requests`. With
+  // forkThrows the fork fails, so a side's child host cannot be created.
   const llmClient = {
     model: "fake-model",
+    ...(options.forkThrows ? { fork: () => { throw options.forkThrows; } } : {}),
     async stream(request: any) {
       requests.push(structuredClone({ ...request, signal: undefined }));
       const reply = respond ? respond(request) : "answer";
@@ -62,16 +64,19 @@ const prompts = (bus: EventBus) => bus.emitPipe("agent:get-prompts", { prompts: 
 const activeId = (bus: EventBus) => quests(bus).find((q) => q.active)!.id;
 
 interface SideEvents {
-  started: Array<{ id: string; bus: EventBus }>;
+  started: Array<{ id: string; bus: EventBus; text: string; requestId?: string }>;
   done: Array<{ id: string; error?: string }>;
+  failed: Array<{ requestId?: string; error: string }>;
 }
 
 function sideEvents(bus: EventBus): SideEvents {
   const started: SideEvents["started"] = [];
   const done: SideEvents["done"] = [];
+  const failed: SideEvents["failed"] = [];
   bus.on("agent:side-started", (e) => started.push(e));
   bus.on("agent:side-done", (e) => done.push(e));
-  return { started, done };
+  bus.on("agent:side-start-failed", (e) => failed.push(e));
+  return { started, done, failed };
 }
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -88,9 +93,14 @@ async function until(cond: () => boolean, what: string): Promise<void> {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-async function startSide(bus: EventBus, events: SideEvents, text: string): Promise<{ id: string; bus: EventBus }> {
+async function startSide(
+  bus: EventBus,
+  events: SideEvents,
+  text: string,
+  requestId?: string,
+): Promise<{ id: string; bus: EventBus; text: string; requestId?: string }> {
   const before = events.started.length;
-  bus.emit("agent:side-start", { text });
+  bus.emit("agent:side-start", { text, ...(requestId ? { requestId } : {}) });
   await until(() => events.started.length > before, "agent:side-started");
   return events.started.at(-1)!;
 }
@@ -211,6 +221,53 @@ test("agent:side-started carries the child host's bus, which emits the side's re
   await startSide(bus, events, "side question");
   await waitDone(events, 1);
   assert.deepEqual(seen, ["start", "answer: side question"]);
+  await loop.dispose();
+});
+
+test("agent:side-started carries the question as text and echoes the start's requestId", async () => {
+  const { loop, bus } = harness((request) => `answer: ${lastUser(request)}`);
+  const events = sideEvents(bus);
+  await loop.run("main question", {});
+  // At side-started the question is not yet in the side's prompts — that is
+  // why the event carries it as text.
+  let promptsAtStarted: string[] = [];
+  bus.on("agent:side-started", ({ id }) => {
+    promptsAtStarted = quests(bus).find((q) => q.id === id)!.prompts.map((p) => p.text);
+  });
+
+  const started = await startSide(bus, events, "side question", "req-1");
+  assert.equal(started.text, "side question", "the question rides on the event");
+  assert.equal(started.requestId, "req-1", "the start's requestId is echoed");
+  assert.ok(!promptsAtStarted.includes("side question"), "not yet in the quest's prompts when side-started fires");
+
+  const second = await startSide(bus, events, "another question");
+  assert.equal(second.text, "another question");
+  assert.equal(second.requestId, undefined, "a start without a requestId echoes none");
+  await waitDone(events, 2);
+  await loop.dispose();
+});
+
+test("a side that cannot start emits agent:side-start-failed with the requestId", async () => {
+  const { loop, bus } = harness(undefined, { forkThrows: new Error("no child host") });
+  const events = sideEvents(bus);
+  const errors: string[] = [];
+  bus.on("ui:error", ({ message }) => errors.push(message));
+  await loop.run("main question", {});
+
+  bus.emit("agent:side-start", { text: "side question", requestId: "req-1" });
+  await until(() => events.failed.length > 0, "agent:side-start-failed");
+  assert.equal(events.failed[0]!.requestId, "req-1", "the start's requestId is echoed");
+  assert.match(events.failed[0]!.error, /Side quest failed: no child host/);
+  assert.deepEqual(errors, [], "no ui:error — the panel waiting on the requestId shows it");
+  assert.equal(events.started.length, 0, "no side started");
+  assert.deepEqual(quests(bus).map((q) => q.id), ["main"], "the failed start's quest is dropped");
+
+  // Without a requestId no panel can claim the failure: the ui:error stays.
+  bus.emit("agent:side-start", { text: "side question" });
+  await until(() => events.failed.length > 1, "the second agent:side-start-failed");
+  assert.equal(events.failed[1]!.requestId, undefined);
+  await until(() => errors.length > 0, "the ui:error");
+  assert.match(errors[0]!, /Side quest failed: no child host/);
   await loop.dispose();
 });
 

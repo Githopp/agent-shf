@@ -136,7 +136,7 @@ export function buildQuestRows(quests: QuestInfo[]): QuestRows | null {
     const collapsed = !isRoot && !expanded.has(q.id);
     const parts: string[] = [];
     if (q.running) parts.push("running");
-    if (collapsed && q.prompts.length > 0) parts.push(`${q.prompts.length} prompts`);
+    if (collapsed && q.prompts.length > 0) parts.push(`${q.prompts.length} ${q.prompts.length === 1 ? "prompt" : "prompts"}`);
     const first = q.prompts[0];
     return {
       prefix,

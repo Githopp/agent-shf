@@ -570,9 +570,13 @@ export class AgentLoop implements AgentBackend {
     });
     // Panel sides: a parallel read-only sidequest on its own child host.
     // Allowed while main is answering — that is the point.
-    on("agent:side-start", ({ text }) => {
-      void this.sideStart(text).catch((e) => {
-        this.bus.emit("ui:error", { message: `Side quest failed: ${e instanceof Error ? e.message : String(e)}` });
+    on("agent:side-start", ({ text, requestId }) => {
+      void this.sideStart(text, requestId).catch((e) => {
+        const error = `Side quest failed: ${e instanceof Error ? e.message : String(e)}`;
+        // The panel waiting on the requestId shows the error; a start without
+        // one has no panel to claim it, so it keeps the ui:error.
+        this.bus.emit("agent:side-start-failed", { ...(requestId ? { requestId } : {}), error });
+        if (!requestId) this.bus.emit("ui:error", { message: error });
       });
     });
     on("agent:side-ask", ({ id, text }) => {
@@ -1086,8 +1090,10 @@ export class AgentLoop implements AgentBackend {
 
   /** Start a panel side: a quest of the active quest, forked at its last
    *  finished prompt, then `text` asked in it on its own child host,
-   *  read-only. Allowed while main is answering — that is the point. */
-  private async sideStart(text: string): Promise<void> {
+   *  read-only. Allowed while main is answering — that is the point.
+   *  `requestId` is echoed in agent:side-started so the starter can bind
+   *  the side to this start. */
+  private async sideStart(text: string, requestId?: string): Promise<void> {
     if (this.disposed) return;
     // The fork point is fixed now, before any await: main may finish its turn
     // while the child host is being created.
@@ -1117,9 +1123,10 @@ export class AgentLoop implements AgentBackend {
     }
     const controller = new AbortController();
     this.sides.set(quest.id, { host, access: access.options, controller, running: true });
-    // The child host's own bus, so a panel can attach a renderer to it. The
-    // side is already marked running: its first answer starts now.
-    this.bus.emit("agent:side-started", { id: quest.id, bus: host.bus });
+    // The child host's own bus, so a panel can attach a renderer to it, and
+    // the question — not yet in the quest's prompts at this point. The side
+    // is already marked running: its first answer starts now.
+    this.bus.emit("agent:side-started", { id: quest.id, bus: host.bus, text, ...(requestId ? { requestId } : {}) });
     await this.sideAnswer(quest.id, text, controller);
   }
 

@@ -91,12 +91,24 @@ declare module "../core/event-bus.js" {
      *  point). It is a quest in the tree: parent is the active quest, fork
      *  point the active quest's last finished prompt (a running turn is not
      *  part of it; when nothing has finished yet the side starts empty).
-     *  Then `text` is asked in it. */
-    "agent:side-start": { text: string };
+     *  Then `text` is asked in it. `requestId` is an optional correlation id
+     *  the starter picks: ash echoes it in agent:side-started and
+     *  agent:side-start-failed, so the starter binds the side to the start
+     *  that asked for it — two starts with the same question stay distinct. */
+    "agent:side-start": { text: string; requestId?: string };
     /** Emitted right after a side's child host is created: `id` is its quest
      *  in the tree, `bus` the child host's own bus — a panel attaches its
-     *  renderer to that bus. */
-    "agent:side-started": { id: string; bus: EventBus };
+     *  renderer to that bus. `text` is the question the side was started
+     *  with, asked in it right after this event — not yet in the quest's
+     *  prompts when this fires, so a panel takes the question from here, not
+     *  from agent:get-quests. `requestId` echoes the start's when it had one. */
+    "agent:side-started": { id: string; bus: EventBus; text: string; requestId?: string };
+    /** Emitted when a side cannot start — its child host fails to create:
+     *  `error` says why. `requestId` echoes the agent:side-start that had
+     *  one; the panel waiting on that request shows the error and stops
+     *  waiting. When the start had no requestId no panel can claim the
+     *  failure, and ash emits ui:error as before. */
+    "agent:side-start-failed": { requestId?: string; error: string };
     /** A follow-up question in a side, continuing its history. Refused with
      *  ui:error while that side's answer is still running. */
     "agent:side-ask": { id: string; text: string };

@@ -654,6 +654,11 @@ export class InputHandler {
     }
     if (key === "\x1b") {
       // A lone Esc, also as the kitty protocol reports it: the draft goes.
+      // On an empty line, the side panel shown last opens again (/side).
+      if (this.steerEditor.text === "") {
+        try { this.handlers.call("side:reopen-last"); } catch { /* no side panels */ }
+        return;
+      }
       this.clearSteerDraft();
       return;
     }

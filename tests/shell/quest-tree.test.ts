@@ -41,8 +41,21 @@ test("a sidequest whose fork prompt is not listed sits under its parent quest's 
   ]);
   assert.equal(built.rows[2]!.dim, true, "both collapsed sides are dim");
   assert.equal(built.rows[3]!.dim, true);
-  assert.equal(built.rows[2]!.description, "1 prompts");
+  assert.equal(built.rows[2]!.description, "1 prompt");
   assert.equal(built.rows[1]!.here, true, "main's last prompt is the here row");
+});
+
+test("a collapsed sidequest says '1 prompt' for one, 'N prompts' for more", () => {
+  const one = buildQuestRows([
+    qi({ id: "main", active: true, prompts: [{ id: "m1", text: "one" }] }),
+    qi({ id: "s1", parentId: "main", forkPromptId: "m1", prompts: [{ id: "a1", text: "side" }] }),
+  ])!;
+  assert.equal(one.rows.find((r) => r.questId === "s1")!.description, "1 prompt");
+  const two = buildQuestRows([
+    qi({ id: "main", active: true, prompts: [{ id: "m1", text: "one" }] }),
+    qi({ id: "s1", parentId: "main", forkPromptId: "m1", prompts: [{ id: "a1", text: "side" }, { id: "a2", text: "more" }] }),
+  ])!;
+  assert.equal(two.rows.find((r) => r.questId === "s1")!.description, "2 prompts");
 });
 
 test("a sidequest whose fork prompt is gone (compaction) sits under its parent quest's row", () => {
