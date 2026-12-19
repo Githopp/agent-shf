@@ -542,3 +542,38 @@ test("the summary's heading names a sidequest target by its first prompt", () =>
   assert.ok(drawn.includes("What the nested side found."));
   h.kill();
 });
+
+// ── Resumed conversations (agent:conversation-resumed) ──────────────
+
+test("a resumed conversation prints where you stand: a dim heading, the last prompt, the last answer", () => {
+  const h = harness();
+  h.bus.emit("agent:conversation-resumed", {
+    id: "c1",
+    firstPrompt: "fix the failing build",
+    prompts: 3,
+    sidequests: 1,
+    lastPrompt: "and now the parser?",
+    lastAnswer: "The parser now **handles** nested blocks.\n\nNext step: tests.",
+  });
+  const drawn = h.written.join("");
+  assert.ok(
+    drawn.includes("resumed: fix the failing build · 3 prompts · 1 sidequest"),
+    `the heading names the conversation and its counts:\n${JSON.stringify(drawn)}`,
+  );
+  assert.match(drawn, /\x1b\[2m[^\n]*resumed: fix the failing build/, "the heading is dim");
+  assert.ok(drawn.includes("❯ and now the parser?"), "the last prompt");
+  assert.match(drawn, /\x1b\[2m[^\n]*❯ and now the parser\?/, "the last prompt is dim");
+  assert.ok(drawn.includes("The parser now"), "the last answer, rendered as markdown");
+  assert.ok(!drawn.includes("**"), "the markdown is rendered, not shown raw");
+  assert.ok(drawn.includes("Next step: tests."), "every paragraph of the answer");
+  h.kill();
+});
+
+test("a resumed conversation with no last prompt or answer prints the heading only, singular counts", () => {
+  const h = harness();
+  h.bus.emit("agent:conversation-resumed", { id: "c2", firstPrompt: "q", prompts: 1, sidequests: 0 });
+  const drawn = h.written.join("");
+  assert.ok(drawn.includes("resumed: q · 1 prompt"), `singular, no sidequests:\n${JSON.stringify(drawn)}`);
+  assert.doesNotMatch(drawn, /sidequest|❯/, "no counts and no last prompt line");
+  h.kill();
+});

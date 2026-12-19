@@ -1,6 +1,7 @@
 import type { EventBus } from "../core/event-bus.js";
 import type { CoreConfig, CoreContext } from "../core/types.js";
 import type { AgentSurface } from "../agent/host-types.js";
+import type { ConversationInfo } from "../agent/conversation-store.js";
 import type { QuestInfo } from "../agent/quests.js";
 import type { ColorPalette } from "../utils/palette.js";
 import type { Compositor, RenderSurface } from "../utils/compositor.js";
@@ -95,6 +96,16 @@ export interface InputModeConfig {
    *  ancestor of the active quest — the side is summed up for it first.
    *  False when that could not be done. */
   questSwitch?(id: string, summary?: boolean): boolean;
+  /** The saved conversations of the shell's folder this mode's key started,
+   *  newest first (agent:get-conversations with that key). Esc on an empty
+   *  prompt with nothing asked yet lists them to resume one, and the Esc
+   *  tree's last row opens the same list. Undefined when the backend does
+   *  not answer agent:get-conversations or is not the active one; an
+   *  answered empty list means none are saved. */
+  conversations?(): ConversationInfo[] | undefined;
+  /** Resume a saved conversation by `id` (from conversations()). False when
+   *  that could not be done. */
+  resumeConversation?(id: string): boolean;
 }
 
 export interface ModePicker {

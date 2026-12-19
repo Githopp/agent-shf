@@ -1083,6 +1083,10 @@ export function registerAgentModes(
         }
         b.emit("agent:submit", {
           query,
+          // The mode's own trigger, also when an alias opened it: the
+          // conversation is saved under the key that started it, and
+          // agent:get-conversations lists it under that same key.
+          key: mode.trigger,
           ...(state.thinking && forAsh ? { thinking: state.thinking } : {}),
           ...(state.readOnly ? { readOnly: true } : {}),
           ...(state.terminalOnly ? { terminalOnly: true } : {}),
@@ -1201,6 +1205,22 @@ export function registerAgentModes(
     config.questSwitch = (id, summary) => {
       if (!ownConversation()) return false;
       bus.emit("agent:quest-switch", { id, ...(summary ? { summary: true } : {}) });
+      return true;
+    };
+    /** The saved conversations of this folder this mode's key started (Esc
+     *  on a fresh prompt lists them, the tree's last row opens the same
+     *  list): only while this mode's backend is the active one, and only
+     *  when it answers agent:get-conversations (ash) — an unanswered pipe
+     *  keeps its empty list, and that means none saved. The key is the
+     *  mode's own trigger, the one agent:submit sends. */
+    config.conversations = () => {
+      if (!ownConversation()) return undefined;
+      const { conversations } = bus.emitPipe("agent:get-conversations", { key: mode.trigger, conversations: [] });
+      return Array.isArray(conversations) ? conversations : undefined;
+    };
+    config.resumeConversation = (id) => {
+      if (!ownConversation()) return false;
+      bus.emit("agent:resume-conversation", { id });
       return true;
     };
 

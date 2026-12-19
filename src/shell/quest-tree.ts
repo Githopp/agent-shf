@@ -17,9 +17,12 @@ export interface QuestRow {
   /** The row you are on now: the active quest's last prompt, or its own row
    *  when it has no prompts yet. */
   here?: boolean;
-  /** A quest row (main or a sidequest) or one of a quest's prompt rows. */
-  kind: "quest" | "prompt";
-  /** The quest the row names, or the quest holding the prompt. */
+  /** A quest row (main or a sidequest), one of a quest's prompt rows, or the
+   *  last row that opens the saved conversations — added by the input
+   *  handler when the mode has any, never by buildQuestRows. */
+  kind: "quest" | "prompt" | "conversations";
+  /** The quest the row names, or the quest holding the prompt; "" for the
+   *  conversations row. */
   questId: string;
   /** Prompt rows: the prompt's id and text. */
   promptId?: string;

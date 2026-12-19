@@ -13,6 +13,7 @@ const { EventBus } = await import("../../src/core/event-bus.js");
 const { stripAnsi, visibleLen } = await import("../../src/utils/ansi.js");
 type InputModeConfig = import("../../src/shell/host-types.js").InputModeConfig;
 type QuestInfo = import("../../src/agent/quests.js").QuestInfo;
+type ConversationInfo = import("../../src/agent/conversation-store.js").ConversationInfo;
 const HISTORY_FILE = join(TEST_HOME, "input-history");
 
 interface Harness {
@@ -2213,6 +2214,135 @@ test("the prompt line shows a dim `side` only while the active quest is not main
   const picked = picking.screen.join("");
   assert.ok(picked.includes("\x1b[7mash (m1)\x1b[27m"), "the model is still the focused choice");
   assert.ok(picked.includes("\x1b[2mside\x1b[0m"), "the marker stays a plain dim note, not a segment");
+});
+
+// ── Saved conversations (Esc on a fresh prompt, the tree's last row) ──
+
+/** A saved conversation of agent:get-conversations, with the defaults filled in. */
+function ci(partial: Partial<ConversationInfo> & { id: string }): ConversationInfo {
+  return { createdAt: 0, updatedAt: Date.now(), firstPrompt: "q", prompts: 1, sidequests: 0, ...partial };
+}
+
+test("Esc on a fresh conversation lists the saved conversations, newest first; Enter resumes the pick", async () => {
+  const resumed: string[] = [];
+  const now = Date.now();
+  const saved = [
+    ci({ id: "new", updatedAt: now - 5 * 60_000, firstPrompt: "fix the build\nand the tests", prompts: 3, sidequests: 1 }),
+    ci({ id: "old", updatedAt: now - 3 * 3_600_000, firstPrompt: "refactor the parser", prompts: 1, sidequests: 2 }),
+  ];
+  const h = makeHarness({
+    escapeIsPrefix: false,
+    mode: {
+      quests: () => [qi({ id: "main", active: true })], // fresh: main, nothing asked yet
+      conversations: () => saved,
+      resumeConversation: (id: string) => { resumed.push(id); return true; },
+    },
+  });
+  h.handler.handleInput(">");
+  h.screen.length = 0;
+  await esc(h);
+  const shown = plainScreen(h);
+  // Rows: the first prompt's first line, when, and the counts (singular for 1).
+  assert.match(shown, /fix the build\s+5 min ago · 3 prompts, 1 sidequest/);
+  assert.match(shown, /refactor the parser\s+3 h ago · 1 prompt, 2 sidequests/);
+  assert.ok(shown.indexOf("fix the build") < shown.indexOf("refactor the parser"), "newest first");
+  assert.match(shown, /⏎ resume · Esc leave/);
+  assert.doesNotMatch(shown, /● here|├─/, "no tree on a fresh conversation");
+  // Enter resumes the picked one (the newest, first row); the mode stays open.
+  h.handler.handleInput("\r");
+  assert.deepEqual(resumed, ["new"]);
+  type(h, "next question");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["next question"], "the mode is still open on an empty input");
+});
+
+test("Esc on a fresh conversation with none saved leaves the mode at once", async () => {
+  const h = makeHarness({
+    escapeIsPrefix: false,
+    mode: {
+      quests: () => [qi({ id: "main", active: true })],
+      conversations: () => [],
+      resumeConversation: () => true,
+    },
+  });
+  h.handler.handleInput(">");
+  h.screen.length = 0;
+  await esc(h);
+  assert.doesNotMatch(plainScreen(h), /⏎ resume|├─|● here/, "no list, no tree");
+  h.handler.handleInput("z");
+  assert.equal(h.ptyWrites.at(-1), "z", "back at the shell");
+});
+
+test("Esc in the saved-conversations list leaves the mode; typing closes the list", async () => {
+  const h = makeHarness({
+    escapeIsPrefix: false,
+    mode: {
+      quests: () => [qi({ id: "main", active: true })],
+      conversations: () => [ci({ id: "c1" })],
+      resumeConversation: () => true,
+    },
+  });
+  h.handler.handleInput(">");
+  await esc(h);
+  await esc(h);                          // Esc in the list: out of the mode
+  h.handler.handleInput("z");
+  assert.equal(h.ptyWrites.at(-1), "z", "back at the shell");
+
+  // Typing closes the list, as it closes the tree, and the text is a query.
+  const k = makeHarness({
+    escapeIsPrefix: false,
+    mode: {
+      quests: () => [qi({ id: "main", active: true })],
+      conversations: () => [ci({ id: "c1" })],
+      resumeConversation: () => true,
+    },
+  });
+  k.handler.handleInput(">");
+  await esc(k);
+  k.screen.length = 0;
+  type(k, "x");
+  assert.doesNotMatch(plainScreen(k), /⏎ resume/, "the list is gone");
+  k.handler.handleInput("\r");
+  assert.deepEqual(k.submitted, ["x"]);
+});
+
+test("the tree's last row opens the saved conversations; Esc goes back to the tree", async () => {
+  const resumed: string[] = [];
+  const h = makeHarness({
+    escapeIsPrefix: false,
+    mode: {
+      quests: () => [
+        qi({ id: "main", active: true, prompts: [{ id: "p1", text: "first question" }, { id: "p2", text: "second question" }] }),
+      ],
+      conversations: () => [ci({ id: "c1", firstPrompt: "an earlier conversation" })],
+      resumeConversation: (id: string) => { resumed.push(id); return true; },
+    },
+  });
+  h.handler.handleInput(">");
+  h.screen.length = 0;
+  await esc(h);
+  let shown = plainScreen(h);
+  assert.match(shown, /└─ second question\s+● here/);
+  assert.match(shown, /earlier conversations…/, "the tree's last row");
+  assert.ok(lastLine(h, "earlier conversations…").includes("\x1b[90m\x1b[2m"), "the row is drawn dim");
+  // Rows: main(0), first(1), second(2, here), earlier conversations…(3).
+  // Down from the here row onto the last row, Enter opens the list.
+  h.handler.handleInput("\x1b[B");
+  h.screen.length = 0;
+  h.handler.handleInput("\r");
+  shown = plainScreen(h);
+  assert.match(shown, /an earlier conversation\s+just now · 1 prompt/);
+  assert.match(shown, /⏎ resume · Esc back/);
+  assert.doesNotMatch(shown, /● here|├─/, "the tree is not drawn under the list");
+  // Esc back to the tree, on the row the list opened from.
+  await esc(h);
+  shown = plainScreen(h);
+  assert.match(shown, /├─ first question/, "the tree is listed again");
+  assert.ok(lastLine(h, "earlier conversations…").includes("\x1b[7m"), "the selection is back on that row");
+  // Enter opens the list again, and Enter on its row resumes it.
+  h.handler.handleInput("\r");
+  h.handler.handleInput("\r");
+  assert.deepEqual(resumed, ["c1"]);
 });
 
 // ── /side: the command, also typed while a turn runs ──────────────

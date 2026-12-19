@@ -798,6 +798,31 @@ export default function activate(ctx: ExtensionContext): void {
     bus.emit("input:redraw", {});
   });
 
+  /** A conversation resumed from the saved list: where you stand — a dim
+   *  heading with its first prompt and its counts, then the active quest's
+   *  last prompt and its last answer as markdown, when it has them. The
+   *  mode stays open; input:redraw draws its prompt again below the block. */
+  bus.on("agent:conversation-resumed", (e) => {
+    if (!shouldRender()) return;
+    stopCurrentSpinner();
+    const renderer = new MarkdownRenderer(cappedW(), contentCap());
+    const prompts = `${e.prompts} ${e.prompts === 1 ? "prompt" : "prompts"}`;
+    const sides = e.sidequests > 0 ? ` · ${e.sidequests} ${e.sidequests === 1 ? "sidequest" : "sidequests"}` : "";
+    renderer.writeLine(`${p.dim}resumed: ${shortPromptText(e.firstPrompt)} · ${prompts}${sides}${p.reset}`);
+    if (e.lastPrompt !== undefined) {
+      renderer.writeLine(`${p.dim}❯ ${shortPromptText(e.lastPrompt)}${p.reset}`);
+    }
+    if (e.lastAnswer !== undefined) renderer.push(e.lastAnswer);
+    renderer.flush();
+    const lines = renderer.drainLines();
+    if (lines.length === 0) return;
+    // A leading newline, as the summary block has: the block starts on a
+    // fresh row even while a mode's prompt is open; input:redraw then draws
+    // the prompt again below it.
+    out().write(`\n${lines.join("\n")}\n\n`);
+    bus.emit("input:redraw", {});
+  });
+
   // ── Rendering functions ─────────────────────────────────────
 
   function drain(): void {

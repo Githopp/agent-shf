@@ -4,9 +4,11 @@ import { LineEditor } from "../utils/line-editor.js";
 import { CONFIG_DIR, getSettings } from "../core/settings.js";
 import type { EventBus } from "../core/event-bus.js";
 import type { QuestInfo } from "../agent/quests.js";
+import type { ConversationInfo } from "../agent/conversation-store.js";
 import type { InputModeConfig, ModePicker } from "./host-types.js";
 import { TuiInputView, promptPrefix } from "./tui-input-view.js";
-import { buildQuestRows, shortPromptText, type QuestRow } from "./quest-tree.js";
+import { buildQuestRows, firstLine, shortPromptText, type QuestRow } from "./quest-tree.js";
+import { relativeTime } from "./relative-time.js";
 import type { SidePanelHandle } from "./side-panels.js";
 import { charWidth, stripAnsi } from "../utils/ansi.js";
 import { palette as p } from "../utils/palette.js";
@@ -252,6 +254,14 @@ export class InputHandler {
   /** The quest tree Esc opened on an empty agent prompt, while it is open
    *  (see openQuestTree). */
   private questTree: QuestTreeState | null = null;
+  /** The saved conversations Esc listed on an empty prompt, newest first,
+   *  while that list is open (see openConversationsMenu). `back` is set
+   *  when the tree's last row opened the list: Esc then returns to that
+   *  tree, on the row it opened from. */
+  private conversationsMenu: {
+    items: ConversationInfo[];
+    back?: { rows: QuestRow[]; activeId: string; rowIndex: number };
+  } | null = null;
   /** The info line to print when the quest start or switch ash is doing
    *  lands (agent:quest-switched): a switch with a summary is async. */
   private pendingQuestInfo: string | null = null;
@@ -1107,6 +1117,9 @@ export class InputHandler {
       selected: this.autocompleteIndex,
       stripPrefix,
       ...this.modeColourNow(),
+      ...(this.conversationsMenu
+        ? { footer: this.conversationsMenu.back ? "⏎ resume · Esc back" : "⏎ resume · Esc leave" }
+        : {}),
       ...(this.rewindMenu ? { footer: "⏎ go back to this prompt and edit it · Esc leave" } : {}),
       ...(this.questTree
         ? { footer: this.questTree.menu ? "⏎ choose · Esc back" : "⏎ choose · Esc leave" }
@@ -1127,7 +1140,11 @@ export class InputHandler {
     try {
       points = this.activeMode?.rewindPoints?.() ?? [];
     } catch { /* a backend that cannot list them has none */ }
-    if (points.length === 0) return false;
+    if (points.length === 0) {
+      // Nothing asked yet in this conversation: the saved ones, when the
+      // mode has any. With none, false — Esc leaves the mode, as today.
+      return this.openConversationsMenu();
+    }
     this.rewindMenu = [...points].reverse();
     this.autocompleteItems = this.rewindMenu.map((point, i) => ({
       name: point.text.split("\n").find((line) => line.trim())?.trim() ?? point.text,
@@ -1161,6 +1178,60 @@ export class InputHandler {
     this.renderModeInput();
   }
 
+  /** The mode's saved conversations, or [] when it has none, cannot list
+   *  them, or its backend is not the active one. */
+  private savedConversations(mode: InputModeConfig | null): ConversationInfo[] {
+    if (!mode?.conversations) return [];
+    try {
+      return mode.conversations() ?? [];
+    } catch { /* a backend that cannot list them has none */ }
+    return [];
+  }
+
+  /** The saved conversations of this folder the mode's key started, newest
+   *  first. Esc on an empty prompt with nothing asked yet opens the list
+   *  (false, and Esc leaves the mode as today, when there are none); the
+   *  tree's last row opens the same list with `back` set, so Esc returns to
+   *  the tree. Enter resumes the picked one; typing closes the list. */
+  private openConversationsMenu(back?: { rows: QuestRow[]; activeId: string; rowIndex: number }): boolean {
+    const items = this.savedConversations(this.activeMode);
+    if (items.length === 0) return false;
+    this.conversationsMenu = { items, ...(back ? { back } : {}) };
+    this.autocompleteItems = items.map((c) => this.conversationRowItem(c));
+    this.autocompleteActive = true;
+    this.autocompleteIndex = 0;
+    this.redrawDropdown();
+    return true;
+  }
+
+  /** A saved conversation as a dropdown row: its first prompt's first line,
+   *  and when it was updated with its prompts and sidequests. */
+  private conversationRowItem(c: ConversationInfo): { name: string; description: string } {
+    const prompts = `${c.prompts} ${c.prompts === 1 ? "prompt" : "prompts"}`;
+    const sides = c.sidequests > 0 ? `, ${c.sidequests} ${c.sidequests === 1 ? "sidequest" : "sidequests"}` : "";
+    return {
+      name: firstLine(c.firstPrompt),
+      description: `${relativeTime(c.updatedAt, Date.now())} · ${prompts}${sides}`,
+    };
+  }
+
+  /** Enter in the saved-conversations list: resume the picked one. The mode
+   *  stays open on an empty input; agent:conversation-resumed prints where
+   *  you stand (the renderer), and the `side` marker follows the resumed
+   *  active quest through the quests hook. */
+  private applyConversationResume(): void {
+    const picked = this.conversationsMenu?.items[this.autocompleteIndex];
+    this.dismissAutocomplete();
+    if (picked) {
+      try {
+        this.activeMode?.resumeConversation?.(picked.id);
+      } catch (err) {
+        this.bus.emit("ui:error", { message: `Could not resume the conversation: ${err instanceof Error ? err.message : String(err)}` });
+      }
+    }
+    this.renderModeInput();
+  }
+
   /** Esc on an empty agent prompt, when the mode's backend answers
    *  agent:get-quests: the conversation as a tree — main, its prompts, and
    *  each sidequest under the prompt it forked from. The selection starts
@@ -1178,10 +1249,19 @@ export class InputHandler {
     if (quests.length === 1 && quests[0]!.prompts.length === 0) return false;
     const built = buildQuestRows(quests);
     if (!built) return false;
-    this.questTree = { rows: built.rows, activeId: built.activeId, menu: null };
-    this.autocompleteItems = built.rows.map((row) => this.questRowItem(row));
+    const rows = [...built.rows];
+    // The last row opens the saved conversations of this folder, when the
+    // mode has any (Enter lists them; Esc in that list goes back here).
+    if (this.savedConversations(mode).length > 0) {
+      rows.push({
+        prefix: "", name: "earlier conversations…", description: "",
+        dim: true, kind: "conversations", questId: "",
+      });
+    }
+    this.questTree = { rows, activeId: built.activeId, menu: null };
+    this.autocompleteItems = rows.map((row) => this.questRowItem(row));
     this.autocompleteActive = true;
-    const here = built.rows.findIndex((row) => row.here);
+    const here = rows.findIndex((row) => row.here);
     this.autocompleteIndex = here >= 0 ? here : 0;
     this.redrawDropdown();
     return true;
@@ -1221,6 +1301,14 @@ export class InputHandler {
     }
     const row = tree.rows[this.autocompleteIndex];
     if (!row) return;
+    if (row.kind === "conversations") {
+      // The last row: the saved conversations, listed with Esc going back
+      // to this tree, on this row. (None left since the tree opened: stay.)
+      const back = { rows: tree.rows, activeId: tree.activeId, rowIndex: this.autocompleteIndex };
+      this.questTree = null;
+      if (!this.openConversationsMenu(back)) this.questTree = tree;
+      return;
+    }
     if (row.kind === "quest") {
       if (row.questId === tree.activeId) {
         // The active quest's own row: close the tree, stay in the mode.
@@ -1419,6 +1507,7 @@ export class InputHandler {
   private dismissAutocomplete(): void {
     this.rewindMenu = null;
     this.questTree = null;
+    this.conversationsMenu = null;
     this.view.clearAutocomplete();
     this.autocompleteActive = false;
     this.autocompleteItems = [];
@@ -1534,9 +1623,10 @@ export class InputHandler {
           // down to one character) can be another mode's trigger.
           const firstKey = this.modeTextBefore === "" && text.length === 1;
           this.modeTextBefore = text;
-          // Typing closes the list of earlier prompts.
+          // Typing closes the lists: earlier prompts, the tree, saved conversations.
           this.rewindMenu = null;
           this.questTree = null;
+          this.conversationsMenu = null;
           const switchMode = firstKey ? this.modes.get(text) : undefined;
           if (switchMode && switchMode !== this.activeMode) {
             this.switchModeTo(switchMode, text);
@@ -1549,6 +1639,10 @@ export class InputHandler {
         }
 
         case "submit": {
+          if (this.conversationsMenu) {
+            this.applyConversationResume();
+            return;
+          }
           if (this.questTree) {
             this.applyQuestTreeEnter();
             return;
@@ -1601,6 +1695,23 @@ export class InputHandler {
         case "cancel":
           // Esc steps back one level each time: a row's menu, then the tree
           // (or the list of earlier prompts), then out of the mode.
+          if (this.conversationsMenu) {
+            const back = this.conversationsMenu.back;
+            this.conversationsMenu = null;
+            if (back) {
+              // Esc in the list the tree's last row opened: back to the
+              // tree, on the row the list opened from.
+              this.questTree = { rows: back.rows, activeId: back.activeId, menu: null };
+              this.autocompleteItems = back.rows.map((row) => this.questRowItem(row));
+              this.autocompleteIndex = back.rowIndex;
+              this.redrawDropdown();
+            } else {
+              // Esc in the list Esc opened: leave the mode, as today.
+              this.dismissAutocomplete();
+              this.exitMode();
+            }
+            return;
+          }
           if (this.questTree) {
             const tree = this.questTree;
             const menu = tree.menu;
@@ -1654,7 +1765,7 @@ export class InputHandler {
           return;
 
         case "tab":
-          if (this.autocompleteActive && !this.rewindMenu && !this.questTree) {
+          if (this.autocompleteActive && !this.rewindMenu && !this.questTree && !this.conversationsMenu) {
             this.applyAutocomplete();
           }
           break;
