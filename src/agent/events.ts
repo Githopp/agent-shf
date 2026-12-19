@@ -1,5 +1,5 @@
 /** Agent-protocol events. Speak this to be a backend; consume it to be a frontend. */
-import type { ContentBlock } from "../core/event-bus.js";
+import type { ContentBlock, EventBus } from "../core/event-bus.js";
 import type { Model, ProviderRegistration } from "./host-types.js";
 import type { QuestInfo } from "./quests.js";
 import type { ImageContent, ToolDefinition, ToolResultDisplay } from "./types.js";
@@ -81,6 +81,25 @@ declare module "../core/event-bus.js" {
     "agent:quest-summary": { questId: string; targetId: string; text: string };
     /** Emitted after every quest start or switch: `id` is the now-active quest. */
     "agent:quest-switched": { id: string };
+    /** Start a parallel sidequest of the active quest, on its own child host,
+     *  read-only — allowed while ash is busy answering main (that is the
+     *  point). It is a quest in the tree: parent is the active quest, fork
+     *  point the active quest's last finished prompt (a running turn is not
+     *  part of it; when nothing has finished yet the side starts empty).
+     *  Then `text` is asked in it. */
+    "agent:side-start": { text: string };
+    /** Emitted right after a side's child host is created: `id` is its quest
+     *  in the tree, `bus` the child host's own bus — a panel attaches its
+     *  renderer to that bus. */
+    "agent:side-started": { id: string; bus: EventBus };
+    /** A follow-up question in a side, continuing its history. Refused with
+     *  ui:error while that side's answer is still running. */
+    "agent:side-ask": { id: string; text: string };
+    /** Cancel a side's running answer. */
+    "agent:side-cancel": { id: string };
+    /** Emitted when a side's answer ends — finished, failed or cancelled.
+     *  `error` is set when the answer failed or was cancelled. */
+    "agent:side-done": { id: string; error?: string };
     "agent:append-user-message": { text: string };
     // Optional id: re-steer with a pending id edits it; cancel by id removes it.
     "agent:steer": { text: string; images?: ImageContent[]; id?: string };

@@ -9,7 +9,8 @@ export type { AgentRunInput, AgentRunOptions, AgentRunResult, AgentSnapshot, Age
 import type { EventBus, BusEvents } from "../core/event-bus.js";
 import type { Model, ModelEndpoint } from "./host-types.js";
 import { llmErrorStatus, type LlmClient } from "./llm-client.js";
-import { QuestTree } from "./quests.js";
+import { QuestTree, promptIdOf, type QuestInfo } from "./quests.js";
+import type { SideHost } from "./side-quest.js";
 import type { HandlerFunctions } from "../utils/handler-registry.js";
 import { setMaxListeners } from "node:events";
 import { setTimeout as waitForRetry } from "node:timers/promises";
@@ -92,6 +93,49 @@ const SIDEQUEST_SUMMARY_INSTRUCTION = "Sum up this sidequest for the main conver
 /** Tools a jailed run hides: they act outside the project (child agents and
  *  workflows do not inherit the jail; the others type into the live shell). */
 const JAIL_ESCAPES = new Set(["spawn_agent", "run_workflow", "terminal_keys", "user_shell"]);
+/** The access a run has, for tool filtering. */
+type RunAccess = Pick<RunOptions, "readOnly" | "terminalOnly" | "jail">;
+
+/**
+ * Whether `tool` is hidden and refused under `access` — the filter every run
+ * of this loop applies. A terminal-only run keeps nothing but suggest_command.
+ * A jailed run hides the tools that would escape the jail, and file tools
+ * that name no path (they cannot be checked against it). A read-only run hides
+ * mutating tools and delegation, and shell tools when no OS sandbox can
+ * enforce the restriction. Read-only and jailed together — a panel side of a
+ * jailed main, the only caller that combines them — apply both, and hide
+ * shell tools outright: no sandbox is both read-only and confined to the jail.
+ */
+function toolBlocked(tool: ToolDefinition, access: RunAccess): boolean {
+  if (access.terminalOnly) return tool.name !== "suggest_command";
+  const jail = access.jail;
+  const readOnly = access.readOnly === true;
+  if (jail && readOnly) {
+    if (tool.name === "bash" || tool.name === "pwsh") return true;
+    return toolBlocked(tool, { jail }) || toolBlocked(tool, { readOnly: true });
+  }
+  if (jail) {
+    if (JAIL_ESCAPES.has(tool.name) || tool.name === "pwsh") return true;
+    if (tool.name === "bash") return !getJailTools();
+    return tool.modifiesFiles === true && !tool.getDisplayInfo;
+  }
+  if (!readOnly) return false;
+  // Child agents/workflows don't inherit this run's read-only policy yet, so
+  // delegation tools would otherwise be a write escape hatch. terminal_keys
+  // can type into the user's live shell, which is equivalent.
+  if (tool.name === "spawn_agent" || tool.name === "run_workflow" || tool.name === "terminal_keys") return true;
+  if (tool.name === "bash" || tool.name === "pwsh") return !getReadOnlySandbox();
+  return tool.modifiesFiles === true;
+}
+
+/** A panel side: its child host, the access its answers run with (sampled
+ *  when it started), and its running answer. */
+interface SideRun {
+  host: SideHost;
+  access: RunAccess;
+  controller: AbortController | null;
+  running: boolean;
+}
 /** A jailed call refused before it ran; the model gets the message as the result. */
 class JailRefusal extends Error {}
 
@@ -104,6 +148,20 @@ export class AgentLoop implements AgentBackend {
   private quests = new QuestTree();
   /** The summary request of a switch with summary; ash counts as busy while it runs. */
   private summaryRun: Promise<unknown> | null = null;
+  /** Panel sides, by quest id: each runs on its own child host, read-only. */
+  private sides = new Map<string, SideRun>();
+  /** The access main's current or last run had — a panel side inherits it:
+   *  read-only always, and as confined as this is. */
+  private mainAccess: {
+    readOnly?: boolean;
+    terminalOnly?: boolean;
+    jail?: JailRun;
+    systemPrompt?: string;
+    appendSystemPrompt?: string;
+  } = {};
+  /** The prompt id of the running turn, while one runs: a panel side forks
+   *  at the last finished prompt, not at this one. */
+  private runningPromptId: string | null = null;
   private fileReadCache: FileReadCache;
   /** This loop ran jailed: its jail workers stop with it. */
   private usedJail = false;
@@ -411,7 +469,10 @@ export class AgentLoop implements AgentBackend {
       this.cancel();
       this.conversation = new LiveView(this.handlers, this.instanceId);
       // A new folder or a switch turned over drops the tree: a fresh main.
+      // The sides of dropped quests are cancelled first, then retired.
+      const before = new Set(this.quests.all().map((q) => q.id));
       this.quests = new QuestTree();
+      this.dropSidesOutside(before);
       this.lastProjectSkillNames.clear();
     });
     // Esc on an empty agent prompt: the prompts still in the conversation
@@ -430,17 +491,20 @@ export class AgentLoop implements AgentBackend {
         return;
       }
       // Going back also drops the sidequests forked in the forgotten part.
+      const before = new Set(this.quests.all().map((q) => q.id));
       const kept = this.quests.rewind(this.conversation.get(), id);
       if (!kept) {
         this.bus.emit("ui:error", { message: "That prompt is no longer in the conversation." });
         return;
       }
+      // A dropped quest's running side is cancelled first, then retired.
+      this.dropSidesOutside(before);
       this.conversation.replace(kept);
       this.fileReadCache.clear();
     });
     // The quest tree (Esc shows it): main and its sidequests. Answered while
     // busy too; a backend that does not answer keeps the caller's flat list.
-    onPipe("agent:get-quests", (acc) => ({ ...acc, quests: this.quests.infos(this.conversation.get()) }));
+    onPipe("agent:get-quests", (acc) => ({ ...acc, quests: this.questInfos() }));
     on("agent:quest-start", ({ fromPromptId }) => {
       if (this.busy()) {
         this.bus.emit("ui:error", { message: "Cannot start a sidequest while the agent is answering." });
@@ -457,6 +521,26 @@ export class AgentLoop implements AgentBackend {
     });
     on("agent:quest-switch", ({ id, summary }) => {
       void this.questSwitch(id, summary === true).catch(() => {});
+    });
+    // Panel sides: a parallel read-only sidequest on its own child host.
+    // Allowed while main is answering — that is the point.
+    on("agent:side-start", ({ text }) => {
+      void this.sideStart(text).catch((e) => {
+        this.bus.emit("ui:error", { message: `Side quest failed: ${e instanceof Error ? e.message : String(e)}` });
+      });
+    });
+    on("agent:side-ask", ({ id, text }) => {
+      void this.sideAsk(id, text).catch((e) => {
+        this.bus.emit("ui:error", { message: `Side quest failed: ${e instanceof Error ? e.message : String(e)}` });
+      });
+    });
+    on("agent:side-cancel", ({ id }) => {
+      const side = this.sides.get(id);
+      if (!side) {
+        this.bus.emit("ui:error", { message: "No such side quest." });
+        return;
+      }
+      side.controller?.abort();
     });
     on("agent:compact-request", async () => {
       // Force compaction. Strategy lives behind `conversation:compact`.
@@ -568,25 +652,9 @@ export class AgentLoop implements AgentBackend {
     return this.runState?.options.jail;
   }
 
-  /** In a read-only run, mutating tools are hidden; shell tools are hidden too
-   *  when no OS sandbox is available to enforce the restriction. A
-   *  terminal-only run keeps nothing but suggest_command. A jailed run hides
-   *  the tools that would escape the jail, and file tools that name no path
-   *  (they cannot be checked against it). */
+  /** The run's own tool filter — see toolBlocked for the branches. */
   private readOnlyBlocked(tool: ToolDefinition): boolean {
-    if (this.terminalOnlyRun()) return tool.name !== "suggest_command";
-    if (this.jailRun()) {
-      if (JAIL_ESCAPES.has(tool.name) || tool.name === "pwsh") return true;
-      if (tool.name === "bash") return !getJailTools();
-      return tool.modifiesFiles === true && !tool.getDisplayInfo;
-    }
-    if (!this.readOnlyRun()) return false;
-    // Child agents/workflows don't inherit this run's read-only policy yet, so
-    // delegation tools would otherwise be a write escape hatch. terminal_keys
-    // can type into the user's live shell, which is equivalent.
-    if (tool.name === "spawn_agent" || tool.name === "run_workflow" || tool.name === "terminal_keys") return true;
-    if (tool.name === "bash" || tool.name === "pwsh") return !getReadOnlySandbox();
-    return tool.modifiesFiles === true;
+    return toolBlocked(tool, this.runState?.options ?? {});
   }
 
   private readOnlyInstructions(): string {
@@ -801,10 +869,12 @@ export class AgentLoop implements AgentBackend {
     if (this.disposed) throw new Error("AgentLoop is disposed");
     if (this.activeRun) throw new Error("AgentLoop is busy");
     if (snapshot.version !== 1 || !Array.isArray(snapshot.messages)) throw new Error("Unsupported AgentLoop snapshot");
+    const before = new Set(this.quests.all().map((q) => q.id));
     this.conversation = new LiveView(this.handlers, this.instanceId);
     this.conversation.replaceMessages(structuredClone(snapshot.messages));
     // A restored conversation is a fresh tree: one main, no sidequests.
     this.quests = new QuestTree();
+    this.dropSidesOutside(before);
     this.fileReadCache.clear();
     this.lastProjectSkillNames.clear();
   }
@@ -820,6 +890,10 @@ export class AgentLoop implements AgentBackend {
     this.conversation = new LiveView(this.handlers, this.instanceId);
     this.conversation.replaceMessages(structuredClone(messages));
     this.fileReadCache.clear();
+    // A side switched into runs in the main loop from now on, with the mode's
+    // normal access: its child host retires. (A running side is never switched
+    // into — questSwitch refuses it.)
+    this.retireSide(id);
     return true;
   }
 
@@ -836,6 +910,11 @@ export class AgentLoop implements AgentBackend {
     const target = this.quests.get(id);
     if (!target) {
       this.bus.emit("ui:error", { message: "No such quest." });
+      return;
+    }
+    // A side whose answer is still running stays on its own host.
+    if (this.sides.get(id)?.running) {
+      this.bus.emit("ui:error", { message: "That side quest is still running." });
       return;
     }
     const from = this.quests.activeId;
@@ -899,12 +978,184 @@ export class AgentLoop implements AgentBackend {
     return text.trim();
   }
 
+  /** The agent:get-quests answer: the tree, with running marked on a side
+   *  whose answer is running. Answered while the loop is busy too. */
+  private questInfos(): QuestInfo[] {
+    const infos = this.quests.infos(this.conversation.get());
+    for (const info of infos) {
+      if (this.sides.get(info.id)?.running) info.running = true;
+    }
+    return infos;
+  }
+
+  /** The active quest's last finished prompt: the last prompt message but the
+   *  running turn's (its answer has not ended). Null when none finished. */
+  private lastFinishedPromptId(): string | null {
+    const messages = this.conversation.get();
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const id = promptIdOf(messages[i]!);
+      if (id !== null && id !== this.runningPromptId) return id;
+    }
+    return null;
+  }
+
+  /** The tools a panel side gets and the access its answers run with. A side
+   *  is read-only whatever main's mode is, and as confined as main's mode:
+   *  terminal-only main means no tools at all; jailed main keeps the side
+   *  inside the same jail. The filter is the loop's own (toolBlocked). */
+  private sideAccess(): { tools: ToolDefinition[]; options: RunAccess } {
+    const mode = this.mainAccess;
+    // Terminal-only main: no tools at all — stricter than the suggest_command
+    // a terminal-only run keeps, because a side must not stage commands at
+    // the user's live shell from the background.
+    if (mode.terminalOnly) return { tools: [], options: { terminalOnly: true } };
+    // Never suggest_command: it stages at your prompt through main's bus, in
+    // the middle of whatever main is doing.
+    const all = this.getTools().filter((t) => t.name !== "suggest_command");
+    if (mode.jail) {
+      // Read-only and jailed together: both filters apply, and shell tools
+      // stay out (no sandbox is both read-only and confined to the jail, so
+      // bash is the stricter absence).
+      return {
+        tools: all.filter((t) => !toolBlocked(t, { readOnly: true, jail: mode.jail })),
+        options: { readOnly: true, jail: mode.jail },
+      };
+    }
+    // Read-only as a read-only query filters it, plus the jail's escape
+    // tools: a side never delegates or types into the user's live shell.
+    return {
+      tools: all.filter((t) => !toolBlocked(t, { readOnly: true }) && !JAIL_ESCAPES.has(t.name)),
+      options: { readOnly: true },
+    };
+  }
+
+  /** The system prompt a side gets: the one main's queries use — the last
+   *  run's own when it replaced it, else the built one. The child host adds
+   *  the mode section for the access the side runs with. */
+  private sideSystemPrompt(): string {
+    return this.mainAccess.systemPrompt ?? (this.handlers.call("system-prompt:build") as string);
+  }
+
+  /** Start a panel side: a quest of the active quest, forked at its last
+   *  finished prompt, then `text` asked in it on its own child host,
+   *  read-only. Allowed while main is answering — that is the point. */
+  private async sideStart(text: string): Promise<void> {
+    if (this.disposed) return;
+    // The fork point is fixed now, before any await: main may finish its turn
+    // while the child host is being created.
+    const quest = this.quests.startSide(this.conversation.get(), this.lastFinishedPromptId());
+    const access = this.sideAccess();
+    let host: SideHost;
+    try {
+      // Loaded on first use: the runtime imports this loop, so a static
+      // import would be a cycle.
+      const { createSideHost } = await import("./side-quest.js");
+      host = await createSideHost({
+        cwd: (this.handlers.call("cwd") as string | undefined) || process.cwd(),
+        llmClient: this.llmClient,
+        model: this.activeModel,
+        endpoint: this.activeEndpoint,
+        tools: access.tools,
+        toolMode: this.settings().toolMode ?? "api",
+      });
+    } catch (e) {
+      this.quests.drop(quest.id);
+      throw e;
+    }
+    if (this.disposed) {
+      this.quests.drop(quest.id);
+      await host.dispose().catch(() => {});
+      return;
+    }
+    const controller = new AbortController();
+    this.sides.set(quest.id, { host, access: access.options, controller, running: true });
+    // The child host's own bus, so a panel can attach a renderer to it. The
+    // side is already marked running: its first answer starts now.
+    this.bus.emit("agent:side-started", { id: quest.id, bus: host.bus });
+    await this.sideAnswer(quest.id, text, controller);
+  }
+
+  /** A follow-up question in a side, continuing its history. Refused while
+   *  that side's answer is still running. */
+  private async sideAsk(id: string, text: string): Promise<void> {
+    const side = this.sides.get(id);
+    if (!side || !this.quests.get(id)) {
+      this.bus.emit("ui:error", { message: "No such side quest." });
+      return;
+    }
+    if (side.running) {
+      this.bus.emit("ui:error", { message: "That side quest is still running." });
+      return;
+    }
+    await this.sideAnswer(id, text);
+  }
+
+  /** One answer in a side: ask on its child host, keep the resulting messages
+   *  in its quest, and emit agent:side-done when the answer ends. */
+  private async sideAnswer(id: string, text: string, started?: AbortController): Promise<void> {
+    const side = this.sides.get(id);
+    const quest = this.quests.get(id);
+    if (!side || !quest) return;
+    const controller = started ?? new AbortController();
+    side.running = true;
+    side.controller = controller;
+    let error: string | undefined;
+    try {
+      const result = await side.host.answer(text, {
+        history: quest.messages,
+        systemPrompt: this.sideSystemPrompt(),
+        ...(this.mainAccess.appendSystemPrompt ? { appendSystemPrompt: this.mainAccess.appendSystemPrompt } : {}),
+        ...side.access,
+        reasoningParams: this.reasoningParams(),
+        signal: controller.signal,
+      });
+      error = result.error;
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      // The quest's copy is updated after every answer, so the tree and a
+      // later switch see the messages — send-shaped, so no dangling tool calls.
+      try {
+        quest.messages = side.host.messages();
+      } catch { /* the host is already gone */ }
+      side.running = false;
+      side.controller = null;
+      this.bus.emit("agent:side-done", { id, ...(error ? { error } : {}) });
+    }
+  }
+
+  /** Retire a side's child host: its running answer cancelled first, then the
+   *  host disposed, and the side out of the map. */
+  private retireSide(id: string): void {
+    const side = this.sides.get(id);
+    if (!side) return;
+    this.sides.delete(id);
+    side.controller?.abort();
+    void side.host.dispose().catch(() => {});
+  }
+
+  /** Cancel and retire the sides of quests the tree no longer holds — a
+   *  rewind, a reset or a restore dropped them. */
+  private dropSidesOutside(before: Set<string>): void {
+    for (const id of before) {
+      if (!this.quests.get(id)) this.retireSide(id);
+    }
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
     this.cancel();
+    // Running sides are cancelled first, then their hosts disposed.
+    const sideDisposals: Array<Promise<void>> = [];
+    for (const side of this.sides.values()) {
+      side.controller?.abort();
+      sideDisposals.push(side.host.dispose().catch(() => {}));
+    }
+    this.sides.clear();
     this.unwire();
     await this.activeRun;
     await this.summaryRun;
+    await Promise.all(sideDisposals);
     if (this.usedJail) stopJailWorkers();
   }
 
@@ -1281,6 +1532,10 @@ export class AgentLoop implements AgentBackend {
     // ── Conversation primitives for compaction strategies ─────────
     // Canonical array (link/replace index space), not forLLM().
     h.define("conversation:get-messages", () => this.conversation.get());
+    // The conversation as the next model request would send it — dangling
+    // tool calls stubbed, orphan results dropped — meta kept. A panel side's
+    // child host hands its messages back this way, to be stored in its quest.
+    h.define("conversation:get-send-messages", () => this.conversation.forLLM());
     h.define("conversation:replace-messages", (msgs: unknown[]) => {
       this.conversation.replace(msgs as ReturnType<typeof this.conversation.get>);
     });
@@ -1463,6 +1718,15 @@ export class AgentLoop implements AgentBackend {
       iterations: 0, messages: [], mutatingToolExecuted: false,
     };
     this.runState = { options, result };
+    // Remember the access this run has: a panel side started now or later
+    // inherits it (read-only always, and as confined as this is).
+    this.mainAccess = {
+      ...(options.readOnly ? { readOnly: true } : {}),
+      ...(options.terminalOnly ? { terminalOnly: true } : {}),
+      ...(options.jail ? { jail: options.jail } : {}),
+      ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
+      ...(options.appendSystemPrompt ? { appendSystemPrompt: options.appendSystemPrompt } : {}),
+    };
     const onAbort = () => controller.abort(options.signal?.reason);
     options.signal?.addEventListener("abort", onAbort, { once: true });
     if (options.signal?.aborted || this.disposed) onAbort();
@@ -1512,9 +1776,14 @@ export class AgentLoop implements AgentBackend {
       }
 
       this.conversation.addUserMessage(content, userImages);
-      // The typed prompt, to go back to it later (agent:get-prompts).
+      // The typed prompt, to go back to it later (agent:get-prompts), and the
+      // running turn's mark: a panel side forks before it, not at it.
       const added = this.conversation.get().at(-1);
-      if (added) added.meta = { ...added.meta, promptId: randomUUID(), prompt: query };
+      if (added) {
+        const promptId = randomUUID();
+        added.meta = { ...added.meta, promptId, prompt: query };
+        this.runningPromptId = promptId;
+      }
       options.onMessage?.({ role: "user", content: query });
       this.bus.emit("conversation:message-appended", { role: "user", content: query });
 
@@ -1534,6 +1803,7 @@ export class AgentLoop implements AgentBackend {
       result.messages = this.wireHistory();
       responseText = result.text;
       this.runState = null;
+      this.runningPromptId = null;
       if (this.steerQueue.length > 0) {
         const texts = this.steerQueue.map((m) => m.text);
         const ids = this.steerQueue.map((m) => m.id);

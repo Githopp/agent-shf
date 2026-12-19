@@ -11,7 +11,8 @@ export interface QuestPrompt {
   text: string;
 }
 
-/** One row of agent:get-quests. running/title are for panel sides (a later step). */
+/** One row of agent:get-quests. running marks a panel side whose answer is
+ *  running; title is for a later step. */
 export interface QuestInfo {
   id: string;
   parentId: string | null;
@@ -48,7 +49,7 @@ export interface QuestTreeJson {
 }
 
 /** The prompt id a message carries (meta.promptId), if any. */
-function promptIdOf(message: AgentShMessage): string | null {
+export function promptIdOf(message: AgentShMessage): string | null {
   const meta = message.meta as { promptId?: unknown } | undefined;
   return typeof meta?.promptId === "string" ? meta.promptId : null;
 }
@@ -164,6 +165,38 @@ export class QuestTree {
     };
     this.quests.set(quest.id, quest);
     return { ok: true, quest };
+  }
+
+  /**
+   * Start a panel side of the active quest: its parent is the active quest,
+   * its fork point the active quest's last finished prompt (forkPromptId),
+   * and its messages the shared prefix up to that prompt's answer — empty
+   * when forkPromptId is null (nothing has finished yet). Added but not
+   * active: the side runs on its own child host, and its messages are stored
+   * here after each answer.
+   */
+  startSide(liveMessages: AgentShMessage[], forkPromptId: string | null): Quest {
+    let messages: AgentShMessage[] = [];
+    if (forkPromptId !== null) {
+      const at = liveMessages.findIndex((m) => promptIdOf(m) === forkPromptId);
+      if (at >= 0) messages = structuredClone(liveMessages.slice(0, nextPromptIndex(liveMessages, at + 1)));
+    }
+    const quest: Quest = {
+      id: randomUUID(),
+      parentId: this.activeId,
+      forkPromptId,
+      messages,
+      pendingSummary: null,
+    };
+    this.quests.set(quest.id, quest);
+    return quest;
+  }
+
+  /** Drop a quest and its children — a side whose host failed to start. The
+   *  active quest is never dropped. */
+  drop(id: string): void {
+    if (id === this.activeId) return;
+    this.dropQuest(id);
   }
 
   /**
