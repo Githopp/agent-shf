@@ -116,7 +116,8 @@ Opus plans and reviews; its `vibe-coder` subagent hands the code to Mistral Vibe
 - Agent with jail (j): Claude Code runs in agent-sh's jail, and `jailed-vibe` starts a second
   bubblewrap inside it. Test once. If it fails, refuse `agent` with j for now, or document the
   limit.
-- `resume_plan.md` step 3 (claude-code sessions) must use the per-agent session map of step 2.
+- Resume for claude-code (not built: resume is ash only so far) must use the per-agent session map
+  of step 2.
 - Web tools: an rw run allows only Read, Edit, Write, Bash, Glob, Grep and suggest_command
   without a prompt, and the bridge has no `canUseTool`. So WebSearch and WebFetch of the
   orchestrator are probably refused. Decide later if agent runs need them.
