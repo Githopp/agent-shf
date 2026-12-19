@@ -37,8 +37,9 @@ declare module "../core/event-bus.js" {
     "agent:instructions": { instructions: Array<{ name: string; text: string }> };
     "agent:skills": { skills: Array<{ name: string; description: string; filePath: string }> };
 
-    /** readOnly / terminalOnly / systemPrompt come from agent modes; a backend
-     *  declares which it enforces in its registration's `capabilities`. */
+    /** readOnly / terminalOnly / jail / systemPrompt / agent come from agent
+     *  modes; a backend declares which it enforces in its registration's
+     *  `capabilities`. */
     "agent:submit": {
       query: string;
       images?: ImageContent[];
@@ -55,6 +56,9 @@ declare module "../core/event-bus.js" {
       /** Thinking level for this run only; the preference is untouched and
        *  applies again to the next run. An unknown level is ignored. */
       thinking?: string;
+      /** The Claude Code agent this query runs as (an agent mode's `agent`);
+       *  only for backends with the `agent` capability. */
+      agent?: string;
       /** The agent mode's key (e.g. ">" or "#") the query was typed in.
        *  Remembered as the key of the conversation's first query: the saved
        *  conversation keeps it, and agent:get-conversations filters by it. */
@@ -62,12 +66,15 @@ declare module "../core/event-bus.js" {
     };
     "agent:cancel-request": { silent?: boolean };
     /** Pipe: the prompts of the active backend's conversation, oldest first,
-     *  that it can go back to (Esc on an empty agent prompt lists them). */
-    "agent:get-prompts": { prompts: Array<{ id: string; text: string }> };
+     *  that it can go back to (Esc on an empty agent prompt lists them).
+     *  `agent` is the asking mode's agent, so a backend that keeps one
+     *  conversation per agent answers from the right one (ash ignores it). */
+    "agent:get-prompts": { agent?: string; prompts: Array<{ id: string; text: string }> };
     /** Take the conversation back to just before prompt `id` (from
      *  agent:get-prompts): it and everything after it are forgotten, and so
-     *  are the sidequests that branched off the forgotten part. */
-    "agent:rewind": { id: string };
+     *  are the sidequests that branched off the forgotten part. `agent` is
+     *  the asking mode's agent, as in agent:get-prompts. */
+    "agent:rewind": { id: string; agent?: string };
     /** Pipe: the quest tree — main and its sidequests, oldest first — answered
      *  by ash only, while it is busy too. `prompts` are the quest's own prompts
      *  after its fork point (all of them for main). A backend that does not

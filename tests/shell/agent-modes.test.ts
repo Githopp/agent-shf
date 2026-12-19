@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventBus } from "../../src/core/event-bus.js";
 import type { BusEvents } from "../../src/core/event-bus.js";
-import { mountAgentModes, registerAgentModes, resolveAgentModes, SAFE_TRIGGERS, TERMINAL_EXPLAINER_PROMPT, TERMINAL_HELPER_PROMPT } from "../../src/shell/agent-modes.js";
+import { mountAgentModes, modeNeeds, registerAgentModes, resolveAgentModes, SAFE_TRIGGERS, TERMINAL_EXPLAINER_PROMPT, TERMINAL_HELPER_PROMPT } from "../../src/shell/agent-modes.js";
 import { modePromptIcon, styledIcon, triggerColour } from "../../src/shell/mode-style.js";
 import { palette as p } from "../../src/utils/palette.js";
 import { visibleLen } from "../../src/utils/ansi.js";
@@ -14,7 +14,7 @@ function captureModes() {
   const bus = new EventBus();
   const modes: InputModeConfig[] = [];
   const switches: Array<{ id: string; provider: string; persist?: boolean }> = [];
-  const submits: Array<{ query: string; readOnly?: boolean; terminalOnly?: boolean; thinking?: string }> = [];
+  const submits: Array<{ query: string; readOnly?: boolean; terminalOnly?: boolean; thinking?: string; agent?: string }> = [];
   /** Queries sent with the built-in terminal-helper (or, terminal-only, the
    *  explainer) prompt; `submits` leaves that prompt out so the other tests
    *  compare only what they are about. */
@@ -1582,4 +1582,134 @@ test("the conversation hooks are silent while the mode's backend is not the acti
   assert.equal(agent.conversations!(), undefined, "another backend's saved conversations are not listed");
   assert.equal(agent.resumeConversation!("c1"), false);
   assert.deepEqual(resumed, [], "no event reaches the wrong backend");
+});
+
+// ── a key that runs as a Claude Code agent ──────────────────────────
+
+const AGENT_FULL: BackendCapabilities = { ...FULL, agent: true };
+
+test("agent in settings is trimmed, an empty one is no agent, and it is a need", () => {
+  const modes = resolveAgentModes({ agentModes: { "+": { agent: " orchestrator " }, ",": { agent: " " } } });
+  assert.equal(modes.find((m) => m.trigger === "+")!.agent, "orchestrator");
+  assert.equal(modes.find((m) => m.trigger === ",")!.agent, undefined);
+  assert.deepEqual(modeNeeds({ agent: "orchestrator" }), ["agent"]);
+  assert.deepEqual(modeNeeds({ agent: "" }), []);
+  assert.deepEqual(modeNeeds({}), []);
+});
+
+test("a key with agent sends it in agent:submit", async () => {
+  const h = withBackends({ active: "claude-code", caps: { ash: FULL, "claude-code": AGENT_FULL } });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "+": { backend: "claude-code", agent: "orchestrator" } },
+  }), { presets: [], call: h.call });
+  modes.find((m) => m.trigger === "+")!.onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.submits, [{ query: "q", key: "+", agent: "orchestrator" }]);
+  assert.deepEqual(h.refusals, []);
+  assert.deepEqual(h.activations, [], "already on the key's backend");
+});
+
+test("a jailed agent key (j access) is allowed: the query goes out with the agent and the jail", async () => {
+  const h = withBackends({ active: "claude-code", caps: { "claude-code": { ...AGENT_FULL, jail: true } } });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "+": { backend: "claude-code", agent: "orchestrator", jail: true } },
+  }), { presets: [], call: h.call });
+  modes.find((m) => m.trigger === "+")!.onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.submits, [{ query: "q", key: "+", agent: "orchestrator", jail: { web: true } }]);
+  assert.deepEqual(h.refusals, []);
+});
+
+test("a backend without the agent capability refuses: nothing submitted, an error said", async () => {
+  const h = withBackends({ active: "ash", caps: { ash: FULL, pi: {} } });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "+": { backend: "pi", agent: "orchestrator" } },
+  }), { presets: [], call: h.call });
+  modes.find((m) => m.trigger === "+")!.onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.submits, []);
+  assert.match(h.refusals.at(-1)!, /needs a Claude Code agent, which backend "pi" cannot enforce — not sent/);
+});
+
+test("ash does not take the query in place of a backend without the agent capability", async () => {
+  const h = withBackends({ active: "pi", caps: { pi: {}, ash: FULL } });
+  const infos: string[] = [];
+  h.bus.on("ui:info", ({ message }) => infos.push(message));
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "+": { agent: "orchestrator" } },
+  }), { presets: [], call: h.call });
+  const ask = modes.find((m) => m.trigger === "+")!;
+  assert.equal(ask.promptInfo!(), undefined, "the prompt does not name ash");
+  ask.onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.activations, [], "no switch to ash");
+  assert.deepEqual(infos, [], "no → ash line");
+  assert.deepEqual(h.submits, []);
+  assert.match(h.refusals.at(-1)!, /needs a Claude Code agent, which backend "pi" cannot enforce/);
+});
+
+test("an agent key with r or t access is refused: agent <name> needs rw or j access, before the capability check", async () => {
+  const h = withBackends({ active: "pi", caps: { pi: {}, "claude-code": AGENT_FULL } });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: {
+      "+": { backend: "claude-code", agent: "orchestrator", readOnly: true },
+      ",": { backend: "pi", agent: "orchestrator", terminalOnly: true },
+    },
+  }), { presets: [], call: h.call });
+  const mode = (t: string) => modes.find((m) => m.trigger === t)!;
+  mode("+").onSubmit("q", h.bus);
+  await flush();
+  mode(",").onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.submits, []);
+  assert.deepEqual(h.refusals, [
+    "agent orchestrator needs rw or j access",
+    "agent orchestrator needs rw or j access",
+  ], "pi cannot enforce terminal-only or an agent either, but the access refusal comes first");
+});
+
+test("an agent key gets no terminal helper prompt with history on; its own systemPrompt still goes along", async () => {
+  const h = withBackends({ active: "claude-code", caps: { "claude-code": AGENT_FULL } });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: {
+      "+": { backend: "claude-code", agent: "orchestrator" },
+      ",": { backend: "claude-code", agent: "orchestrator", systemPrompt: "Mine." },
+    },
+  }), { presets: [], call: h.call });
+  const mode = (t: string) => modes.find((m) => m.trigger === t)!;
+  mode(">").onSubmit("plain", h.bus);
+  mode("+").onSubmit("agent", h.bus);
+  mode(",").onSubmit("own", h.bus);
+  await flush();
+  assert.deepEqual(h.helped, ["plain"], "only the key without an agent gets the helper");
+  assert.deepEqual(h.explained, []);
+  assert.deepEqual(h.submits, [
+    { query: "plain", key: ">" },
+    { query: "agent", key: "+", agent: "orchestrator" },
+    { query: "own", key: ",", agent: "orchestrator", systemPrompt: { text: "Mine.", mode: "append" } },
+  ]);
+});
+
+test("rewindPoints and rewind carry the mode's agent; a key without one sends none", () => {
+  const h = withBackends({ active: "claude-code", caps: { "claude-code": AGENT_FULL } });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "+": { backend: "claude-code", agent: "orchestrator" } },
+  }), { presets: [], call: h.call });
+  const ask = modes.find((m) => m.trigger === "+")!;
+  const plain = modes.find((m) => m.trigger === ">")!;
+
+  const asked: Array<string | undefined> = [];
+  h.bus.onPipe("agent:get-prompts", (acc) => {
+    asked.push(acc.agent);
+    return { ...acc, prompts: [{ id: "p1", text: "q" }] };
+  });
+  const rewound: Array<{ id: string; agent?: string }> = [];
+  h.bus.on("agent:rewind", (e) => rewound.push(e));
+
+  assert.deepEqual(ask.rewindPoints!(), [{ id: "p1", text: "q" }]);
+  assert.equal(ask.rewind!("p1"), true);
+  assert.deepEqual(plain.rewindPoints!(), [{ id: "p1", text: "q" }]);
+  assert.equal(plain.rewind!("p1"), true);
+  assert.deepEqual(asked, ["orchestrator", undefined]);
+  assert.deepEqual(rewound, [{ id: "p1", agent: "orchestrator" }, { id: "p1" }]);
 });

@@ -80,6 +80,7 @@ const NEED_TEXT: Record<Need, string> = {
   jail: "a jail",
   terminalOnly: "terminal-only",
   systemPrompt: "a system prompt",
+  agent: "a Claude Code agent",
 };
 
 /** "terminal-only and a system prompt". */
@@ -88,9 +89,10 @@ export function needList(needs: Need[]): string {
 }
 
 /** What a mode with these options needs enforced. Read-only and
- *  terminal-only are stricter than a jail and win over it. */
+ *  terminal-only are stricter than a jail and win over it. An agent needs
+ *  a backend that can run it (the `agent` capability). */
 export function modeNeeds(cfg: Pick<AgentModeConfig,
-  "readOnly" | "jail" | "terminalOnly" | "systemPrompt" | "systemPromptFile">): Need[] {
+  "readOnly" | "jail" | "terminalOnly" | "systemPrompt" | "systemPromptFile" | "agent">): Need[] {
   const out: Need[] = [];
   if (cfg.readOnly) out.push("readOnly");
   else if (cfg.jail && !cfg.terminalOnly) out.push("jail");
@@ -98,6 +100,7 @@ export function modeNeeds(cfg: Pick<AgentModeConfig,
   if ((typeof cfg.systemPrompt === "string" && cfg.systemPrompt.trim()) || cfg.systemPromptFile) {
     out.push("systemPrompt");
   }
+  if (typeof cfg.agent === "string" && cfg.agent.trim()) out.push("agent");
   return out;
 }
 
@@ -174,6 +177,8 @@ export interface ResolvedAgentMode extends AgentModeConfig {
   history: boolean;
   /** The thinking level this key's queries use; unset: the backend's own. */
   thinking: string | undefined;
+  /** The Claude Code agent this key's queries run as; unset: no agent. */
+  agent: string | undefined;
   /** The colour this key asked for (settings `color`, as typed); unset: the
    *  key's own colour (see mode-style.ts). */
   color: string | undefined;
@@ -194,6 +199,7 @@ function defaultMode(trigger: string): ResolvedAgentMode {
     jailOptions: {},
     history: true,
     thinking: undefined,
+    agent: undefined,
     color: undefined,
     indicatorSet: false,
   };
@@ -232,6 +238,7 @@ function resolveOne(trigger: string, raw: AgentModeConfig | boolean, jail?: Jail
     jailOptions: mergeJailSettings(jail, typeof cfg.jail === "object" && cfg.jail !== null ? cfg.jail : undefined),
     history: cfg.history !== false,
     thinking: typeof cfg.thinking === "string" && cfg.thinking.trim() ? cfg.thinking.trim() : undefined,
+    agent: typeof cfg.agent === "string" && cfg.agent.trim() ? cfg.agent.trim() : undefined,
     color: colour ? asked : undefined,
     indicatorSet: typeof cfg.indicator === "string",
   };
@@ -646,11 +653,13 @@ export function registerAgentModes(
      *  is open they live here, and when it closes keeping them they are
      *  saved to settings.json (`agentModes`, see agent-modes:save). The
      *  access level (read-write, read-only, jailed, terminal-only) is these
-     *  three; `thinking` is the level the key picked, unset: the backend's. */
+     *  three; `thinking` is the level the key picked, unset: the backend's;
+     *  `agent` the Claude Code agent the key runs as, unset: none. */
     const state = {
       readOnly: mode.readOnly, jail: mode.jail, terminalOnly: mode.terminalOnly,
       history: mode.history,
       thinking: mode.thinking,
+      agent: mode.agent,
       web: mode.jailOptions.web ?? JAIL_WEB_DEFAULT,
     };
     /** The next query runs jailed (read-only and terminal-only win). */
@@ -756,9 +765,10 @@ export function registerAgentModes(
     };
 
     /** The instructions a mode without its own gets: the terminal helper,
-     *  or the explainer when it is terminal-only; none with history off. */
+     *  or the explainer when it is terminal-only; none with history off or
+     *  an agent (the agent brings its own instructions). */
     const builtinPrompt = (): { name: string; text: string } | undefined => {
-      if (!state.history) return undefined;
+      if (!state.history || state.agent) return undefined;
       return state.terminalOnly
         ? { name: "terminal explainer", text: TERMINAL_EXPLAINER_PROMPT }
         : { name: "terminal helper", text: TERMINAL_HELPER_PROMPT };
@@ -1031,6 +1041,13 @@ export function registerAgentModes(
       // An empty prompt file is no system prompt, so not a need either.
       const needs = modeNeeds({ ...mode, ...state, systemPrompt: systemPrompt?.text, systemPromptFile: undefined });
 
+      // An agent brings its own instructions and tools, so it needs
+      // read-write or jailed access, not read-only or terminal-only.
+      if (state.agent && (state.readOnly || state.terminalOnly)) {
+        refuse(b, `agent ${state.agent} needs rw or j access`);
+        return;
+      }
+
       if (active) {
         const missing = needs.filter((need) => active.capabilities[need] !== true);
         if (missing.length > 0) {
@@ -1088,6 +1105,7 @@ export function registerAgentModes(
           // agent:get-conversations lists it under that same key.
           key: mode.trigger,
           ...(state.thinking && forAsh ? { thinking: state.thinking } : {}),
+          ...(state.agent ? { agent: state.agent } : {}),
           ...(state.readOnly ? { readOnly: true } : {}),
           ...(state.terminalOnly ? { terminalOnly: true } : {}),
           // Read-only too: the jail a backend may hold it with (pi and ACP
@@ -1181,12 +1199,15 @@ export function registerAgentModes(
     };
     config.rewindPoints = () => {
       if (!ownConversation()) return [];
-      const { prompts } = bus.emitPipe("agent:get-prompts", { prompts: [] });
+      const { prompts } = bus.emitPipe("agent:get-prompts", {
+        prompts: [],
+        ...(state.agent ? { agent: state.agent } : {}),
+      });
       return Array.isArray(prompts) ? prompts : [];
     };
     config.rewind = (id) => {
       if (!ownConversation()) return false;
-      bus.emit("agent:rewind", { id });
+      bus.emit("agent:rewind", { id, ...(state.agent ? { agent: state.agent } : {}) });
       return true;
     };
     /** The quest tree (Esc shows it): only while this mode's backend is the

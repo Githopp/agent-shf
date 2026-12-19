@@ -12,6 +12,8 @@ export interface BackendCapabilities {
   systemPrompt?: boolean;
   /** Honors `agent:submit` jail: files change only in the project, shell jailed. */
   jail?: boolean;
+  /** Honors `agent:submit` agent: runs the query as that agent. */
+  agent?: boolean;
 }
 
 export interface BackendRegistration {
@@ -23,6 +25,9 @@ export interface BackendRegistration {
    *  (config:get-models only reaches the active backend). A backend that
    *  lists asynchronously returns what it last saw. */
   models?: () => Array<{ id: string; provider: string }>;
+  /** The agents this backend can run as, answered while it is inactive too
+   *  (like `models`). */
+  agents?: () => string[];
 }
 
 /** Typed event map — every event has a known payload shape. */

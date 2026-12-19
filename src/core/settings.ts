@@ -99,6 +99,10 @@ export interface AgentModeConfig {
   /** Label of an `agentPresets` entry this mode always uses. Pinning a
    *  preset (or setting backend/model here) turns the ↑/↓ selector off. */
   preset?: string;
+  /** The Claude Code agent this key runs as (a name from `~/.claude/agents/`
+   *  or the project's `.claude/agents/`). Only for backends with the `agent`
+   *  capability, and only with access rw or j. */
+  agent?: string;
   /**
    * Read-only mode: file-writing tools are unavailable, shell commands run in
    * an OS read-only filesystem sandbox where possible, and the agent stages
