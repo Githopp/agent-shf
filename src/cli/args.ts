@@ -73,7 +73,9 @@ Inside the shell:
   Esc                 In an agent mode, one step back each time: clear the input,
                       list the conversation (on ash a tree of main, its prompts
                       and sidequests, Enter opens a row's menu; on the other
-                      backends your earlier prompts, Enter goes back to one), leave
+                      backends your earlier prompts, Enter goes back to one; on a
+                      fresh ash prompt, the saved conversations of this folder,
+                      Enter resumes one), leave
   Ctrl-C              Cancel agent response (or signal shell as usual)
   exit, Ctrl-D        Leave agent-sh (also: agent-sh exit, > /exit)
 

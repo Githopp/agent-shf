@@ -93,7 +93,17 @@ main, leave main alone\fR; Enter on another sidequest switches into it; a
 dim \fBside\fR marks the prompt line while one is active). Where a backend
 lists them, the earlier prompts (newest first; Enter goes back to just before
 the one picked and puts its text in the input, the answers after it are
-forgotten); in that list, leave the agent prompt.
+forgotten); in that list, leave the agent prompt. Where nothing is asked
+yet, there is no conversation to list: on \fBash\fR, Esc then lists the saved
+conversations of this folder that this key started, newest first, at most 30
+(first prompt, when it last changed, prompts and sidequests; the one you are
+in is never in the list). Enter resumes the one picked: the tree comes back
+with the quest you were in, and a block shows where you stand (first prompt
+and counts, your last prompt, its answer). Esc leaves the mode; with none
+saved, it leaves at once, as before. In a conversation, the tree's last row
+\fBearlier conversations...\fR opens the same list, and Esc in it goes back to
+the tree. The other backends have no saved list: claude-code, pi and Vibe
+keep their own sessions. See FILES for where the conversations are saved.
 .TP
 .B Backspace
 On the empty input, leave the mode: back at the shell prompt.
@@ -362,6 +372,12 @@ Extensions loaded at startup, e.g. \fIclaude-code-bridge\fR, \fIpi-bridge\fR.
 .TP
 .I ~/.agent-sh/keys.json
 API keys stored by \fBagent-sh auth login\fR.
+.TP
+.I ~/.agent-sh/conversations/
+On \fBash\fR, the conversations saved for resume (Esc lists them): one
+\fI<id>.json\fR per conversation, in a subfolder named by a hash of the
+folder the conversation worked in, plus a small \fIindex.json\fR per
+subfolder. Private (folders 0700, files 0600); kept, never pruned.
 .TP
 .I ~/.agent-sh/cache/models/
 The last model list of each provider with \fBfetchModels\fR, as its API gave it.

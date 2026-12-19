@@ -109,8 +109,9 @@ Releases before this file are recorded in the git tags and GitHub releases.
   (the side's model writes a few lines, printed for you to read and sent in
   front of main's next prompt) or `back to main, leave main alone`; on
   another sidequest, a switch into it to continue it. Going back in a quest
-  forgets the sidequests started in the forgotten part; the tree lives only
-  while agent-sh runs, and a new conversation is a new main. The other
+  forgets the sidequests started in the forgotten part; the tree is saved
+  with the conversation (see resume below), and a new conversation is a new
+  main. The other
   backends keep the flat list. For backends: `agent:get-quests` (pipe),
   `agent:quest-start`, `agent:quest-switch`, `agent:quest-summary`,
   `agent:quest-switched`.
@@ -132,6 +133,22 @@ Releases before this file are recorded in the git tags and GitHub releases.
   view with the key's normal access. For backends: `agent:side-start`,
   `agent:side-started`, `agent:side-ask`, `agent:side-cancel`,
   `agent:side-done`, `agent:side-start-failed`.
+- ash saves each conversation to disk and Esc lists the earlier ones to
+  resume: after every turn, every quest start or switch and every side
+  answer, the whole tree (main and every sidequest) is written to
+  `~/.agent-sh/conversations/<folder hash>/<id>.json`, with the key that
+  started it (private: folders 0700, files 0600; a small `index.json` per
+  folder for listing; files are kept, and a file that cannot be read is left
+  out, not deleted). Esc on an agent prompt where nothing is asked yet lists
+  this folder's saved conversations that this key started, newest first, at
+  most 30 (first prompt, when, `N prompts`, `M sidequests`; the one you are
+  in is never in the list). Enter resumes one: the tree comes back with the
+  quest you were in, and a block shows where you stand. In a conversation,
+  the Esc tree's last row `earlier conversations…` opens the same list (Esc
+  goes back to the tree); with none saved, Esc leaves at once, as before.
+  The other backends keep their own sessions. For backends:
+  `agent:get-conversations` (pipe), `agent:resume-conversation`,
+  `agent:conversation-resumed`, and `key` on `agent:submit`.
 - The model picker (← in an agent prompt) searches as you type: `deeps`
   lists every model whose name or provider contains it, matched letters in
   white, picks the first, and ↑/↓ step through just those, across

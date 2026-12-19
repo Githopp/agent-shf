@@ -3,8 +3,9 @@
 ## Status
 
 Draft from the talk on 2026-12-19. Replaces `resume_plan.md` (its resume part is step 6 here).
-Done: step 1 (quest tree in ash, `src/agent/quests.ts`, `tests/agent/quests.test.ts`), step 2 (Esc
-tree, menus, `side` marker, printed summary; `src/shell/quest-tree.ts`; checked in fish and bash).
+Done: steps 1-6 (quest tree `src/agent/quests.ts`; Esc tree `src/shell/quest-tree.ts`; parallel sides
+`src/agent/side-quest.ts`, `src/shell/side-panels.ts`; resume `src/agent/conversation-store.ts`,
+`src/shell/relative-time.ts`; docs). Checked in fish and bash with a scripted model. Open: step 7.
 
 ## Problem
 
@@ -102,14 +103,16 @@ main
 - The panel has its own input: Enter sends a follow-up to the side, Esc closes the panel (the side
   keeps running and its answers are kept).
 - Esc tree → a panel side: while ash is busy, its panel opens again; when idle, it becomes the active
-  quest in the main view, with the key's normal access.
+  quest in the main view, with the key's normal access. The tree cannot open during a turn (the line
+  under the turn has no room for it): there, Esc on the empty line opens the last side panel again.
 - Drawing: a second tui-renderer bound to the child host's bus with the panel as its `agent`
   surface; if that cannot work, the panel shows the side's tool lines and rendered answers.
 
 ### Resume (step 6)
 
 - ash saves the whole tree after each finished turn and each quest switch to
-  `~/.agent-sh/sessions/<folder-hash>/<conversation-id>.json`: the folder, the key that started it,
+  `~/.agent-sh/conversations/<folder-hash>/<conversation-id>.json` (and a small `index.json` per
+  folder for listing): the folder, the key that started it,
   created and updated time, the first prompt, the tree. Files and the folder are private (0600/0700).
 - Esc on an empty prompt with no conversation yet: the earlier conversations of this folder that
   this key started, newest first (when, first prompt, prompts and sidequests). Enter restores the

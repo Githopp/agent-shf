@@ -790,8 +790,12 @@ In an agent prompt, Esc steps back one level each time you press it:
    before the one picked: that prompt and every answer after it are
    forgotten, and its text is put in the input to change and send again. On
    the ash tree, Enter opens the row's menu, where going back is one of the
-   items.
-3. In that list (or with nothing to go back to): you are back at the shell.
+   items. Where nothing is asked yet there is no tree: on ash, Esc then lists
+   the saved conversations of this folder that this key started, and Enter
+   resumes one ([Resuming a conversation](#resuming-a-conversation-ash)).
+3. In that list (or with nothing to go back to, and none saved): you are
+   back at the shell. Esc in the saved list the tree's last row opened goes
+   back to the tree instead.
 
 Backspace on the empty input leaves the mode as well, and so does Ctrl-C; with
 a picker, a menu or that list open, Ctrl-C backs out of it first, as Esc does.
@@ -838,7 +842,10 @@ Enter on a row:
   from: `back to main with a summary` and `back to main, leave main alone`
   (named after the quest you return to);
 - another sidequest: switch into it and continue it;
-- the quest you are in: close the tree.
+- the quest you are in: close the tree;
+- the last row, `earlier conversations…` (when there are saved ones): the
+  same list Esc opens on a fresh prompt, and Esc in it goes back to the tree
+  ([Resuming a conversation](#resuming-a-conversation-ash)).
 
 With a summary, the sidequest's model first writes a few short lines (no
 tools). They are printed in full for you to read, under a dim `summary for
@@ -848,12 +855,44 @@ are in a sidequest. Esc in a menu goes back to the tree, Esc in the tree
 leaves the mode, and typing closes the list.
 
 Going back in a quest forgets the sidequests started in the forgotten part.
-The tree lives only while agent-sh runs, like the conversation itself
-([Which folder the agent works in](#which-folder-the-agent-works-in)): a new
-conversation is a new main with no sidequests, and `exit` drops the tree.
-claude-code and pi keep the flat list of earlier prompts; an ACP agent such
-as Vibe answers no list, as before. On a fresh conversation, with nothing
-asked yet, there is nothing to show and Esc leaves at once.
+The tree is saved to disk with the conversation, after every turn, quest
+start or switch and side answer
+([Resuming a conversation](#resuming-a-conversation-ash)): a new
+conversation is a new main with no sidequests, and `exit` and start again
+still begins one — but Esc on an empty prompt lists the earlier trees and
+Enter brings one back. claude-code and pi keep the flat list of earlier
+prompts; an ACP agent such as Vibe answers no list, as before. On a fresh
+conversation, with nothing asked yet, Esc lists the saved conversations of
+this folder that this key started; with none saved, there is nothing to show
+and Esc leaves at once.
+
+#### Resuming a conversation (ash)
+
+On ash, every conversation is saved to disk as you go: after each turn, each
+quest start or switch and each side answer, the whole tree — main and every
+sidequest — is written to
+`~/.agent-sh/conversations/<hash of the folder>/<id>.json` (`AGENT_SH_HOME`
+moves the whole directory, as it does `settings.json`). The hash keeps the
+folder's name out of the path, and a small `index.json` next to the files
+lists them. Everything is private: the folders are 0700 and the files 0600,
+so only you can read them. A file holds the folder, the key that started the
+conversation, its first prompt, when it was created and last changed, its
+counts, and the whole tree. Files are kept, never pruned; a file that cannot
+be read is left out of the list, not deleted.
+
+Esc on an agent prompt where nothing is asked yet lists the saved
+conversations of this folder that this key started, newest first, at most 30.
+A row shows the first prompt, when it last changed (`just now`, `N min ago`,
+`N h ago`, `yesterday`, or the date), and `N prompts`, `M sidequests`. The
+conversation you are in is never in the list. Enter resumes the one you
+pick: the tree comes back with the quest you were in, and a block shows
+where you stand — its first prompt and counts, your last prompt, and its
+answer. Esc leaves the mode; with none saved, Esc leaves at once, as before.
+
+In a conversation, the Esc tree's last row is `earlier conversations…`, when
+there are saved ones: Enter opens the same list, and Esc in it goes back to
+the tree. The other backends have no list — claude-code, pi and Vibe keep
+their own sessions.
 
 #### /side: ask on the side in a panel (ash)
 
@@ -1021,8 +1060,11 @@ and gets the commands you ran meanwhile. With history on, a new conversation
 (another folder, a reset) still gets your recent commands
 (`shellHistoryWindow`); with history off (`h:off`) it gets none of them.
 
-The conversation is held by the running agent-sh, not saved to disk: each
-backend remembers the folder its last query worked in, and goes on there.
+Each backend remembers the folder its last query worked in, and goes on
+there. On ash the conversation is saved to disk as well
+([Resuming a conversation](#resuming-a-conversation-ash)): `exit` and start
+again still begins a new one, but Esc on an empty prompt lists the earlier
+ones of this folder.
 What starts a new conversation:
 
 | What you do                                 | The conversation                                        |
@@ -1030,7 +1072,7 @@ What starts a new conversation:
 | Close the mode, `cd` elsewhere, open it again | A new one, for the new folder                         |
 | Close and reopen the mode in the same folder  | Goes on, in the same folder                           |
 | Turn a switch over (`h`, `rw`, a preset)       | A new one                                              |
-| `exit` and start agent-sh again             | A new one, in every folder                              |
+| `exit` and start agent-sh again             | A new one, in every folder; on ash, Esc lists the earlier ones |
 
 A new conversation still gets your recent commands when history is on, and
 the settings of `~/.agent-sh/settings.json` stay as they are. On ash it is a
