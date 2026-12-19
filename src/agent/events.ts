@@ -1,6 +1,7 @@
 /** Agent-protocol events. Speak this to be a backend; consume it to be a frontend. */
 import type { ContentBlock } from "../core/event-bus.js";
 import type { Model, ProviderRegistration } from "./host-types.js";
+import type { QuestInfo } from "./quests.js";
 import type { ImageContent, ToolDefinition, ToolResultDisplay } from "./types.js";
 
 export interface AgentIdentity {
@@ -59,8 +60,27 @@ declare module "../core/event-bus.js" {
      *  that it can go back to (Esc on an empty agent prompt lists them). */
     "agent:get-prompts": { prompts: Array<{ id: string; text: string }> };
     /** Take the conversation back to just before prompt `id` (from
-     *  agent:get-prompts): it and everything after it are forgotten. */
+     *  agent:get-prompts): it and everything after it are forgotten, and so
+     *  are the sidequests that branched off the forgotten part. */
     "agent:rewind": { id: string };
+    /** Pipe: the quest tree — main and its sidequests, oldest first — answered
+     *  by ash only, while it is busy too. `prompts` are the quest's own prompts
+     *  after its fork point (all of them for main). A backend that does not
+     *  answer keeps the caller's flat list. */
+    "agent:get-quests": { quests: QuestInfo[] };
+    /** Start a sidequest of the quest holding prompt `fromPromptId`, after that
+     *  prompt's answer; it becomes the active quest. Refused while ash is busy. */
+    "agent:quest-start": { fromPromptId: string };
+    /** Make quest `id` the active quest. With `summary` — only when `id` is an
+     *  ancestor of the active quest, otherwise the flag is ignored — the active
+     *  quest's model first writes a short summary of the side (no tools), kept
+     *  as the target's pending summary. Refused while ash is busy. */
+    "agent:quest-switch": { id: string; summary?: boolean };
+    /** Emitted after ash wrote a summary on a switch: `questId` is the side it
+     *  sums up, `targetId` the quest keeping it as pending summary. */
+    "agent:quest-summary": { questId: string; targetId: string; text: string };
+    /** Emitted after every quest start or switch: `id` is the now-active quest. */
+    "agent:quest-switched": { id: string };
     "agent:append-user-message": { text: string };
     // Optional id: re-steer with a pending id edits it; cancel by id removes it.
     "agent:steer": { text: string; images?: ImageContent[]; id?: string };

@@ -99,11 +99,11 @@ export function summarizeMessage(m: AgentShMessage): string {
   return `${role}: ${snippet(extractText(m.content), 500)}`;
 }
 
-/** For displayed user text. Loops because both wrappers can stack at the head. */
+/** For displayed user text. Loops because the wrappers can stack at the head. */
 export function stripContextWrappers(content: string): string {
   let out = content;
   for (;;) {
-    const next = out.replace(/^\s*<(query_context|dynamic_context)>[\s\S]*?<\/\1>\s*/, "");
+    const next = out.replace(/^\s*<(query_context|dynamic_context|sidequest_summary)>[\s\S]*?<\/\1>\s*/, "");
     if (next === out) return out;
     out = next;
   }

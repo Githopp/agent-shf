@@ -9,6 +9,7 @@ export type { AgentRunInput, AgentRunOptions, AgentRunResult, AgentSnapshot, Age
 import type { EventBus, BusEvents } from "../core/event-bus.js";
 import type { Model, ModelEndpoint } from "./host-types.js";
 import { llmErrorStatus, type LlmClient } from "./llm-client.js";
+import { QuestTree } from "./quests.js";
 import type { HandlerFunctions } from "../utils/handler-registry.js";
 import { setMaxListeners } from "node:events";
 import { setTimeout as waitForRetry } from "node:timers/promises";
@@ -86,6 +87,8 @@ export interface AgentLoopConfig {
 
 /** Re-sends of a request whose reply had neither text nor tool calls. */
 const MAX_EMPTY_RETRIES = 2;
+/** The last user message of the summary request on a switch with summary. */
+const SIDEQUEST_SUMMARY_INSTRUCTION = "Sum up this sidequest for the main conversation in a few short lines: what was asked, and what was found or decided. Write it so the main conversation can use it without the details.";
 /** Tools a jailed run hides: they act outside the project (child agents and
  *  workflows do not inherit the jail; the others type into the live shell). */
 const JAIL_ESCAPES = new Set(["spawn_agent", "run_workflow", "terminal_keys", "user_shell"]);
@@ -96,6 +99,11 @@ export class AgentLoop implements AgentBackend {
   private abortController: AbortController | null = null;
   private toolRegistry: ToolRegistry;
   private conversation: LiveView;
+  /** The quest tree: main and its sidequests. The active quest's messages are
+   *  this.conversation; a quest's own copy is stored when it is left. */
+  private quests = new QuestTree();
+  /** The summary request of a switch with summary; ash counts as busy while it runs. */
+  private summaryRun: Promise<unknown> | null = null;
   private fileReadCache: FileReadCache;
   /** This loop ran jailed: its jail workers stop with it. */
   private usedJail = false;
@@ -402,12 +410,14 @@ export class AgentLoop implements AgentBackend {
     on("agent:reset-session", () => {
       this.cancel();
       this.conversation = new LiveView(this.handlers, this.instanceId);
+      // A new folder or a switch turned over drops the tree: a fresh main.
+      this.quests = new QuestTree();
       this.lastProjectSkillNames.clear();
     });
     // Esc on an empty agent prompt: the prompts still in the conversation
     // (compaction may have folded older ones away), and going back to one.
     onPipe("agent:get-prompts", (acc) => {
-      if (this.activeRun) return acc;
+      if (this.busy()) return acc;
       const prompts = this.conversation.get().flatMap((message) => {
         const meta = message.meta as { promptId?: string; prompt?: string } | undefined;
         return meta?.promptId && typeof meta.prompt === "string" ? [{ id: meta.promptId, text: meta.prompt }] : [];
@@ -415,18 +425,38 @@ export class AgentLoop implements AgentBackend {
       return { ...acc, prompts };
     });
     on("agent:rewind", ({ id }) => {
-      if (this.activeRun) {
+      if (this.busy()) {
         this.bus.emit("ui:error", { message: "Cannot go back while the agent is answering." });
         return;
       }
-      const messages = this.conversation.get();
-      const at = messages.findIndex((message) => (message.meta as { promptId?: string } | undefined)?.promptId === id);
-      if (at < 0) {
+      // Going back also drops the sidequests forked in the forgotten part.
+      const kept = this.quests.rewind(this.conversation.get(), id);
+      if (!kept) {
         this.bus.emit("ui:error", { message: "That prompt is no longer in the conversation." });
         return;
       }
-      this.conversation.replace(messages.slice(0, at));
+      this.conversation.replace(kept);
       this.fileReadCache.clear();
+    });
+    // The quest tree (Esc shows it): main and its sidequests. Answered while
+    // busy too; a backend that does not answer keeps the caller's flat list.
+    onPipe("agent:get-quests", (acc) => ({ ...acc, quests: this.quests.infos(this.conversation.get()) }));
+    on("agent:quest-start", ({ fromPromptId }) => {
+      if (this.busy()) {
+        this.bus.emit("ui:error", { message: "Cannot start a sidequest while the agent is answering." });
+        return;
+      }
+      const started = this.quests.start(this.conversation.get(), fromPromptId);
+      if (!started.ok) {
+        this.bus.emit("ui:error", { message: started.error });
+        return;
+      }
+      if (this.activateQuest(started.quest.id)) {
+        this.bus.emit("agent:quest-switched", { id: started.quest.id });
+      }
+    });
+    on("agent:quest-switch", ({ id, summary }) => {
+      void this.questSwitch(id, summary === true).catch(() => {});
     });
     on("agent:compact-request", async () => {
       // Force compaction. Strategy lives behind `conversation:compact`.
@@ -710,7 +740,7 @@ export class AgentLoop implements AgentBackend {
 
   private startRun(query: string, options: RunOptions, immediate = false): Promise<AgentRunResult> {
     if (this.disposed) return Promise.reject(new Error("AgentLoop is disposed"));
-    if (this.activeRun) return Promise.reject(new Error("AgentLoop is busy"));
+    if (this.busy()) return Promise.reject(new Error("AgentLoop is busy"));
     for (const [name, value] of [["maxIterations", options.maxIterations], ["budgetTokens", options.budgetTokens]] as const) {
       if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
         return Promise.reject(new Error(`${name} must be a non-negative safe integer`));
@@ -746,6 +776,12 @@ export class AgentLoop implements AgentBackend {
       await previous;
       if (submission !== this.legacySubmission || this.disposed) return;
     }
+    if (this.summaryRun) {
+      // A switch is writing a summary; the query is refused, not queued into
+      // whatever quest the switch lands on.
+      this.bus.emit("ui:error", { message: "Cannot send while a sidequest summary is being written." });
+      return;
+    }
     await this.startRun(query, { images, ...modeOptions }, true);
   }
 
@@ -767,8 +803,100 @@ export class AgentLoop implements AgentBackend {
     if (snapshot.version !== 1 || !Array.isArray(snapshot.messages)) throw new Error("Unsupported AgentLoop snapshot");
     this.conversation = new LiveView(this.handlers, this.instanceId);
     this.conversation.replaceMessages(structuredClone(snapshot.messages));
+    // A restored conversation is a fresh tree: one main, no sidequests.
+    this.quests = new QuestTree();
     this.fileReadCache.clear();
     this.lastProjectSkillNames.clear();
+  }
+
+  /** Store the LiveView's messages in their quest and load the target's,
+   *  like restore; clears the file-read cache. False when the quest is gone. */
+  private activateQuest(id: string): boolean {
+    const messages = this.quests.activate(id, this.conversation.get());
+    if (!messages) {
+      this.bus.emit("ui:error", { message: "No such quest." });
+      return false;
+    }
+    this.conversation = new LiveView(this.handlers, this.instanceId);
+    this.conversation.replaceMessages(structuredClone(messages));
+    this.fileReadCache.clear();
+    return true;
+  }
+
+  /** Make quest `id` active. With summary — only when `id` is an ancestor of
+   *  the active quest, else the flag is ignored — the active quest's model
+   *  first sums the side up, kept as the target's pending summary. A failed
+   *  or cancelled summary still switches, with the error shown. */
+  private async questSwitch(id: string, withSummary: boolean): Promise<void> {
+    if (this.busy()) {
+      this.bus.emit("ui:error", { message: "Cannot switch quests while the agent is answering." });
+      return;
+    }
+    if (id === this.quests.activeId) return;
+    const target = this.quests.get(id);
+    if (!target) {
+      this.bus.emit("ui:error", { message: "No such quest." });
+      return;
+    }
+    const from = this.quests.activeId;
+    if (withSummary && this.quests.isAncestor(id, from)) {
+      const text = await this.writeSidequestSummary();
+      // Runs and switches were refused while it wrote; a reset meanwhile may
+      // have dropped the tree, which the identity check and activateQuest catch.
+      if (text !== null && this.quests.get(id) === target) {
+        target.pendingSummary = text;
+        this.bus.emit("agent:quest-summary", { questId: from, targetId: id, text });
+      }
+    }
+    if (this.activateQuest(id)) {
+      this.bus.emit("agent:quest-switched", { id });
+    }
+  }
+
+  /** One model request that sums the active quest up for the quest it returns
+   *  to: the quest's messages plus the instruction as the last user message,
+   *  no tools, on the same client and model its queries use. The request and
+   *  its answer are kept in no quest's history. Null when it failed or was
+   *  cancelled; the caller still switches and shows the error. */
+  private async writeSidequestSummary(): Promise<string | null> {
+    const controller = new AbortController();
+    this.abortController = controller;
+    const run = this.summaryRequest(controller.signal);
+    // The busy marker never rejects, so awaiting it anywhere is safe.
+    const marker = run.then(() => undefined, () => undefined);
+    this.summaryRun = marker;
+    try {
+      return await run;
+    } catch (e) {
+      const reason = controller.signal.aborted
+        ? "cancelled"
+        : e instanceof Error ? e.message : String(e);
+      this.bus.emit("ui:error", { message: `Sidequest summary failed: ${reason}` });
+      return null;
+    } finally {
+      if (this.summaryRun === marker) this.summaryRun = null;
+      if (this.abortController === controller) this.abortController = null;
+    }
+  }
+
+  private async summaryRequest(signal: AbortSignal): Promise<string> {
+    const messages = [
+      ...this.conversation.forLLM(),
+      { role: "user" as const, content: SIDEQUEST_SUMMARY_INSTRUCTION },
+    ];
+    const stream = await raceAbort(
+      () => this.llmClient.stream({ messages, model: this.activeModel.id, signal }),
+      signal,
+    );
+    const iterator = stream[Symbol.asyncIterator]();
+    let text = "";
+    for (;;) {
+      const next = await raceAbort(() => iterator.next(), signal);
+      if (next.done) break;
+      const content = next.value.choices?.[0]?.delta?.content;
+      if (typeof content === "string") text += content;
+    }
+    return text.trim();
   }
 
   async dispose(): Promise<void> {
@@ -776,6 +904,7 @@ export class AgentLoop implements AgentBackend {
     this.cancel();
     this.unwire();
     await this.activeRun;
+    await this.summaryRun;
     if (this.usedJail) stopJailWorkers();
   }
 
@@ -785,6 +914,12 @@ export class AgentLoop implements AgentBackend {
 
   private cancel(): void {
     this.abortController?.abort();
+  }
+
+  /** Busy answering or writing a sidequest summary: queries, starts, switches
+   *  and rewinds are refused; agent:get-quests still answers. */
+  private busy(): boolean {
+    return this.activeRun !== null || this.summaryRun !== null;
   }
 
   /** Levels the active model offers (its declared list, else the default ladder). */
@@ -1359,6 +1494,14 @@ export class AgentLoop implements AgentBackend {
       const userContent = queryContext
         ? `<query_context>\n${queryContext}\n</query_context>\n\n${query}`
         : query;
+      // A summary written on the switch into this quest rides in front of its
+      // next prompt, before any query_context block, and is used once. The
+      // stored meta.prompt stays the typed text only.
+      const pendingSummary = this.quests.active.pendingSummary;
+      const content = pendingSummary
+        ? `<sidequest_summary>\n${pendingSummary}\n</sidequest_summary>\n\n${userContent}`
+        : userContent;
+      if (pendingSummary) this.quests.active.pendingSummary = null;
 
       // Fail closed: an image sent to a non-vision model errors and leaves an
       // unsendable message poisoning history, so require declared image support.
@@ -1368,7 +1511,7 @@ export class AgentLoop implements AgentBackend {
         userImages = undefined;
       }
 
-      this.conversation.addUserMessage(userContent, userImages);
+      this.conversation.addUserMessage(content, userImages);
       // The typed prompt, to go back to it later (agent:get-prompts).
       const added = this.conversation.get().at(-1);
       if (added) added.meta = { ...added.meta, promptId: randomUUID(), prompt: query };
