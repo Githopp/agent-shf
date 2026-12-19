@@ -796,10 +796,15 @@ answer — the text after the agent's last tool call; what it wrote before a too
 call is narration and is left out — then the commands it staged
 (`→ at your prompt: …`), errors and `(cancelled)`.
 
-A turn keeps the view it started in: switching the mode mid-turn applies from
-the next turn on (between `normal`, `full` and `clean` it applies at once, as
-before). A turn with no footer, not asked from a mode, draws `focus` like
-`clean`.
+Switching the mode while the agent works applies at once. Into `focus`, what
+is drawn so far stays, nothing more of the turn is drawn, and the footer shows
+the question's box; when the turn ends, the answer comes as above, without the
+question's box again. Out of `focus`, the footer shows the spinner again, and
+what the agent did while hidden is drawn at once, as the new mode draws it,
+with the times it really took; then the turn goes on live. Switching between
+`normal`, `full` and `clean` changes what is drawn from then on. A turn that
+is over stays as it was drawn. A turn with no footer, not asked from a mode,
+draws `focus` like `clean`.
 
 #### Esc: go back to an earlier prompt
 

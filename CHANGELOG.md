@@ -401,8 +401,11 @@ Releases before this file are recorded in the git tags and GitHub releases.
   the turn took in its bottom border, as `12s`), the final answer — the text
   after the agent's last tool call; what it wrote before one was narration
   and is left out — then the commands it staged (`→ at your prompt: …`),
-  errors and `(cancelled)`. A turn keeps the view it started in, and a turn
-  without a footer (not asked from a mode) draws `focus` like `clean`.
+  errors and `(cancelled)`. Switching into or out of `focus` while the agent
+  works applies at once: into it, what is drawn stays and the rest waits for
+  the end; out of it, what the agent did while hidden is drawn at once in the
+  new mode, with its real times, and the turn goes on live. A turn without a
+  footer (not asked from a mode) draws `focus` like `clean`.
 
 ### Changed
 
