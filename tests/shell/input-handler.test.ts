@@ -12,6 +12,7 @@ const { TuiInputView } = await import("../../src/shell/tui-input-view.js");
 const { EventBus } = await import("../../src/core/event-bus.js");
 const { stripAnsi, visibleLen } = await import("../../src/utils/ansi.js");
 type InputModeConfig = import("../../src/shell/host-types.js").InputModeConfig;
+type QuestInfo = import("../../src/agent/quests.js").QuestInfo;
 const HISTORY_FILE = join(TEST_HOME, "input-history");
 
 interface Harness {
@@ -1842,4 +1843,348 @@ test("the same mode shown twice is said once", () => {
   type(h, "/help\r");                   // a command returns to the mode it ran in
   assert.deepEqual(h.commands, [{ name: "/help", args: "" }]);
   assert.deepEqual(shown, [{ sign: "❯", label: "agent" }]);
+});
+
+// ── The Esc quest tree (a backend that answers agent:get-quests) ──
+
+/** A quest of agent:get-quests, with the defaults filled in. */
+function qi(partial: Partial<QuestInfo> & { id: string }): QuestInfo {
+  return { parentId: null, forkPromptId: null, prompts: [], active: false, ...partial };
+}
+
+/** main with two prompts; a side under the second; a nested side under the
+ *  side's prompt, active. The path main → s1 → s2 is expanded. Rows:
+ *  main(0), first(1), second(2), ◇ s1(3), side question(4), ◇ s2(5),
+ *  nested one(6), nested two(7, here). */
+const nestedQuests = (): QuestInfo[] => [
+  qi({ id: "main", prompts: [{ id: "m1", text: "first" }, { id: "m2", text: "second" }] }),
+  qi({ id: "s1", parentId: "main", forkPromptId: "m2", prompts: [{ id: "a1", text: "side question" }] }),
+  qi({ id: "s2", parentId: "s1", forkPromptId: "a1", active: true, prompts: [{ id: "b1", text: "nested one" }, { id: "b2", text: "nested two" }] }),
+];
+
+/** A mode whose backend answers agent:get-quests with `quests` and records
+ *  starts, switches and rewinds. The hooks emit agent:quest-switched at
+ *  once, as ash does when it is not busy. */
+function questHarness(quests: () => QuestInfo[] | undefined) {
+  const starts: string[] = [];
+  const switches: Array<{ id: string; summary?: boolean }> = [];
+  const rewound: string[] = [];
+  const infos: string[] = [];
+  let switched: (id: string) => void = () => {};
+  const h = makeHarness({
+    escapeIsPrefix: false,
+    mode: {
+      quests,
+      questStart: (id: string) => { starts.push(id); switched("side-new"); return true; },
+      questSwitch: (id: string, summary?: boolean) => {
+        switches.push(summary ? { id, summary: true } : { id });
+        switched(id);
+        return true;
+      },
+      rewind: (id: string) => { rewound.push(id); return true; },
+    },
+  });
+  switched = (id) => h.bus.emit("agent:quest-switched", { id });
+  h.bus.on("ui:info", (e) => infos.push(e.message));
+  return { h, starts, switches, rewound, infos };
+}
+
+/** The drawn screen as plain text (ANSI dropped). */
+function plainScreen(h: Harness): string {
+  return h.screen.join("").replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[78]/g, "");
+}
+
+/** The "where you are now" lines printed above the prompt after a start or switch. */
+function printedInfos(h: Harness): string[] {
+  return plainScreen(h).match(/\((?:sidequest from: |sidequest: |back on )[^)]*\)/g) ?? [];
+}
+
+/** The last drawn line holding `text`, ANSI kept. */
+function lastLine(h: Harness, text: string): string {
+  const lines = h.screen.join("").split("\n").filter((l) => l.includes(text));
+  return lines[lines.length - 1] ?? "";
+}
+
+test("Esc with quests shows the tree: main and its prompts, the selection on the row you are on", async () => {
+  const { h } = questHarness(() => [
+    qi({ id: "main", active: true, prompts: [{ id: "p1", text: "first question" }, { id: "p2", text: "second question" }] }),
+  ]);
+  h.handler.handleInput(">");
+  h.screen.length = 0;
+  await esc(h);
+  const shown = plainScreen(h);
+  assert.match(shown, /main/);
+  assert.match(shown, /├─ first question/);
+  assert.match(shown, /└─ second question\s+● here/, "the active quest's last prompt says where you are");
+  assert.match(shown, /⏎ choose · Esc leave/);
+  assert.ok(lastLine(h, "second question").includes("\x1b[7m"), "the selection starts on the here row");
+});
+
+test("a sidequest off the path is one dim row under its fork prompt: first prompt and prompt count", async () => {
+  const { h } = questHarness(() => [
+    qi({ id: "main", active: true, prompts: [
+      { id: "m1", text: "fix the build" },
+      { id: "m2", text: "add a test" },
+      { id: "m3", text: "refactor the parser" },
+    ] }),
+    qi({ id: "s1", parentId: "main", forkPromptId: "m2", prompts: [
+      { id: "a1", text: "why is the bus synchronous?" },
+      { id: "a2", text: "and what did you find?" },
+    ] }),
+  ]);
+  h.handler.handleInput(">");
+  h.screen.length = 0;
+  await esc(h);
+  const shown = plainScreen(h);
+  assert.match(shown, /├─ fix the build/);
+  assert.match(shown, /├─ add a test/);
+  assert.match(shown, /│ {2}└─ ◇ why is the bus synchronous\?\s+2 prompts/, "the side sits under its fork prompt");
+  assert.match(shown, /└─ refactor the parser\s+● here/);
+  // The collapsed side is drawn grayer than a normal unselected row…
+  const sideLine = lastLine(h, "◇ why");
+  assert.ok(sideLine.includes("\x1b[90m\x1b[2m"), `a collapsed side is dimmed: ${JSON.stringify(sideLine)}`);
+  assert.ok(!sideLine.includes("\x1b[7m"), "and not selected");
+  const normalLine = lastLine(h, "fix the build");
+  assert.ok(normalLine.includes("\x1b[90m") && !normalLine.includes("\x1b[2m"), "a normal row is not dimmed");
+  // …but the selected row stays readable, dim or not.
+  h.screen.length = 0;
+  h.handler.handleInput("\x1b[A");       // ↑ from the here row onto the side row
+  assert.ok(lastLine(h, "◇ why").includes("\x1b[7m"), "the selected side row is drawn selected");
+});
+
+test("in a nested side the path is expanded: each quest's prompts listed under it", async () => {
+  const { h } = questHarness(nestedQuests);
+  h.handler.handleInput(">");
+  h.screen.length = 0;
+  await esc(h);
+  const shown = plainScreen(h);
+  assert.match(shown, /├─ first/);
+  assert.match(shown, /└─ second/);
+  assert.match(shown, / {3}└─ ◇ sidequest/, "the side under its fork prompt");
+  assert.match(shown, / {6}└─ side question/, "the side's own prompt, listed under it");
+  assert.match(shown, / {9}└─ ◇ sidequest/, "the nested side under its fork prompt");
+  assert.doesNotMatch(shown, /◇ side question|◇ nested one/, "an expanded side does not repeat its first prompt");
+  assert.match(shown, / {12}├─ nested one/);
+  assert.match(shown, / {12}└─ nested two\s+● here/, "the here row is the active quest's last prompt");
+  assert.ok(!h.screen.join("").includes("\x1b[90m\x1b[2m"), "nothing on the path is dimmed");
+  assert.ok(lastLine(h, "nested two").includes("\x1b[7m"), "the selection starts on the here row");
+});
+
+test("Enter on a prompt row opens a menu: both actions on the active quest's prompts, only the sidequest elsewhere", async () => {
+  const { h } = questHarness(nestedQuests);
+  h.handler.handleInput(">");
+  await esc(h);
+  h.screen.length = 0;
+  h.handler.handleInput("\r");           // the selection is on the here row (b2, of the active quest)
+  let shown = plainScreen(h);
+  assert.match(shown, /sidequest from here/);
+  assert.match(shown, /go back and edit this prompt \(forgets what came/, "both actions (the dropdown cuts long names at the terminal's width)");
+  assert.match(shown, /⏎ choose · Esc back/);
+  // Esc back to the tree, then up to a prompt of the ancestor side (a1).
+  await esc(h);
+  h.screen.length = 0;
+  h.handler.handleInput("\x1b[A");
+  h.handler.handleInput("\x1b[A");
+  h.handler.handleInput("\x1b[A");
+  h.handler.handleInput("\r");
+  shown = plainScreen(h);
+  assert.match(shown, /sidequest from here/);
+  assert.doesNotMatch(shown, /go back and edit/, "going back is offered only on the active quest's prompts");
+});
+
+test("'sidequest from here' calls the start hook, says where you are, and stays in the mode", async () => {
+  const { h, starts, infos } = questHarness(nestedQuests);
+  h.handler.handleInput(">");
+  await esc(h);
+  h.handler.handleInput("\r");           // menu on the here row
+  h.handler.handleInput("\r");           // "sidequest from here"
+  assert.deepEqual(starts, ["b2"]);
+  assert.deepEqual(printedInfos(h), ["(sidequest from: nested two)"], "one line above the prompt says where you are now");
+  assert.deepEqual(infos, [], "not a ui:info after the prompt's text");
+  // The mode stays open on an empty input: typing goes to the agent, not the shell.
+  const written = h.ptyWrites.length;
+  type(h, "next question");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["next question"]);
+  assert.deepEqual(h.ptyWrites.slice(written).filter((w) => w !== "\x15"), [], "nothing reached the shell");
+});
+
+test("'go back and edit this prompt' rewinds and puts the prompt's text in the input", async () => {
+  const { h, rewound } = questHarness(nestedQuests);
+  h.handler.handleInput(">");
+  await esc(h);
+  h.handler.handleInput("\r");           // menu on the here row
+  h.handler.handleInput("\x1b[B");       // the second item
+  h.handler.handleInput("\r");
+  assert.deepEqual(rewound, ["b2"]);
+  type(h, " again");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["nested two again"], "the prompt's text is in the input to edit");
+});
+
+test("Enter on an ancestor quest's row offers back with a summary or leave alone", async () => {
+  const { h, switches } = questHarness(nestedQuests);
+  h.handler.handleInput(">");
+  await esc(h);
+  for (let i = 0; i < 7; i++) h.handler.handleInput("\x1b[A");   // here row (7) → main row (0)
+  h.screen.length = 0;
+  h.handler.handleInput("\r");
+  const shown = plainScreen(h);
+  assert.match(shown, /back to main with a summary/);
+  assert.match(shown, /back to main, leave main alone/);
+  h.handler.handleInput("\r");           // the first item: with a summary
+  assert.deepEqual(switches, [{ id: "main", summary: true }]);
+  assert.deepEqual(printedInfos(h), ["(back on main)"]);
+  // Again, and the second item: leave main alone.
+  await esc(h);
+  for (let i = 0; i < 7; i++) h.handler.handleInput("\x1b[A");
+  h.handler.handleInput("\r");
+  h.handler.handleInput("\x1b[B");
+  h.handler.handleInput("\r");
+  assert.deepEqual(switches, [{ id: "main", summary: true }, { id: "main" }], "no summary flag");
+  assert.deepEqual(printedInfos(h), ["(back on main)", "(back on main)"]);
+});
+
+test("the back menu on an ancestor sidequest names it by its first prompt", async () => {
+  const { h, switches } = questHarness(nestedQuests);
+  h.handler.handleInput(">");
+  await esc(h);
+  for (let i = 0; i < 4; i++) h.handler.handleInput("\x1b[A");   // here row (7) → s1's row (3)
+  h.screen.length = 0;
+  h.handler.handleInput("\r");
+  const shown = plainScreen(h);
+  assert.match(shown, /back to side question with a summary/);
+  assert.match(shown, /back to side question, leave side question alone/);
+  h.handler.handleInput("\r");
+  assert.deepEqual(switches, [{ id: "s1", summary: true }]);
+});
+
+test("Enter on another sidequest's row switches into it directly, with no menu", async () => {
+  const { h, switches } = questHarness(() => [
+    qi({ id: "main", active: true, prompts: [{ id: "m1", text: "first" }, { id: "m2", text: "second" }] }),
+    qi({ id: "s1", parentId: "main", forkPromptId: "m1", prompts: [{ id: "a1", text: "side one" }] }),
+    qi({ id: "s2", parentId: "main", forkPromptId: "m2", prompts: [{ id: "b1", text: "side two" }] }),
+  ]);
+  h.handler.handleInput(">");
+  await esc(h);
+  // Rows: main(0), first(1), ◇ s1(2), second(3, here), ◇ s2(4). Up once onto s1's row.
+  h.handler.handleInput("\x1b[A");
+  h.screen.length = 0;
+  h.handler.handleInput("\r");
+  assert.deepEqual(switches, [{ id: "s1" }], "one Enter switches, no menu");
+  assert.deepEqual(printedInfos(h), ["(sidequest: side one)"]);
+  assert.doesNotMatch(plainScreen(h), /back to|sidequest from here/, "no menu opened");
+});
+
+test("Enter on the active quest's own row closes the tree and stays in the mode", async () => {
+  const { h, switches } = questHarness(nestedQuests);
+  h.handler.handleInput(">");
+  await esc(h);
+  for (let i = 0; i < 2; i++) h.handler.handleInput("\x1b[A");   // here row (7) → s2's row (5)
+  h.screen.length = 0;
+  h.handler.handleInput("\r");
+  assert.deepEqual(switches, [], "no switch");
+  assert.doesNotMatch(plainScreen(h), /├─|◇/, "the tree is closed");
+  type(h, "still here");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["still here"], "the mode is still open");
+});
+
+test("Esc in a row's menu goes back to the tree; Esc in the tree leaves the mode", async () => {
+  const { h } = questHarness(nestedQuests);
+  h.handler.handleInput(">");
+  await esc(h);
+  h.handler.handleInput("\r");           // menu on the here row
+  h.screen.length = 0;
+  await esc(h);                          // back to the tree
+  let shown = plainScreen(h);
+  assert.match(shown, /├─ first/, "the tree is listed again");
+  assert.doesNotMatch(shown, /sidequest from here/, "the menu is gone");
+  assert.ok(lastLine(h, "nested two").includes("\x1b[7m"), "the selection is back on the row the menu opened from");
+  await esc(h);                          // Esc in the tree leaves the mode
+  h.handler.handleInput("x");
+  assert.equal(h.ptyWrites.at(-1), "x", "back at the shell");
+});
+
+test("typing closes the tree, as it closes the flat list", async () => {
+  const { h } = questHarness(nestedQuests);
+  h.handler.handleInput(">");
+  await esc(h);
+  h.screen.length = 0;
+  type(h, "x");
+  assert.doesNotMatch(plainScreen(h), /├─|◇/, "the tree is gone");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["x"], "the typed text is a query, as today");
+});
+
+test("a backend without quests keeps the flat list, even with the quests hook present", async () => {
+  const rewound: string[] = [];
+  const points = [{ id: "a", text: "first question" }, { id: "b", text: "second question" }];
+  const h = makeHarness({
+    escapeIsPrefix: false,
+    mode: {
+      quests: () => undefined,
+      rewindPoints: () => points,
+      rewind: (id: string) => { rewound.push(id); return true; },
+    },
+  });
+  h.handler.handleInput(">");
+  h.screen.length = 0;
+  await esc(h);
+  const shown = plainScreen(h);
+  assert.match(shown, /second question\s+your last prompt/, "newest first, as today");
+  assert.match(shown, /first question\s+2 prompts back/);
+  assert.match(shown, /go back to this prompt and edit it · Esc leave/);
+  assert.doesNotMatch(shown, /◇|● here/, "no tree rows");
+  h.handler.handleInput("\x1b[B");
+  h.handler.handleInput("\r");
+  assert.deepEqual(rewound, ["a"]);
+});
+
+test("Esc on a fresh conversation (main, nothing asked) leaves at once, no tree", async () => {
+  const { h } = questHarness(() => [qi({ id: "main", active: true })]);
+  h.handler.handleInput(">");
+  h.screen.length = 0;
+  await esc(h);
+  assert.doesNotMatch(plainScreen(h), /main|● here/, "no tree drawn");
+  h.handler.handleInput("z");
+  assert.equal(h.ptyWrites.at(-1), "z", "back at the shell");
+});
+
+test("the prompt line shows a dim `side` only while the active quest is not main", () => {
+  const mainOnly = (): QuestInfo[] => [
+    qi({ id: "main", active: true, prompts: [{ id: "p1", text: "q" }] }),
+  ];
+  const inSide = (): QuestInfo[] => [
+    qi({ id: "main", prompts: [{ id: "p1", text: "q" }] }),
+    qi({ id: "s1", parentId: "main", forkPromptId: "p1", active: true }),
+  ];
+  const onMain = makeHarness({ mode: { promptInfo: () => "ash (m1)", quests: mainOnly } });
+  onMain.handler.handleInput(">");
+  assert.doesNotMatch(onMain.screen.join(""), /side/, "no marker on main");
+
+  const offMain = makeHarness({ mode: { promptInfo: () => "ash (m1)", quests: inSide } });
+  offMain.handler.handleInput(">");
+  assert.ok(
+    offMain.screen.join("").includes("\x1b[2mside\x1b[0m ash (m1)"),
+    `dim side left of the backend info: ${JSON.stringify(offMain.screen.join(""))}`,
+  );
+
+  const plainMode = makeHarness({ mode: { promptInfo: () => "ash (m1)" } });
+  plainMode.handler.handleInput(">");
+  assert.doesNotMatch(plainMode.screen.join(""), /side/, "no quests hook, no marker");
+
+  // The marker is not a picker segment: ← still focuses the model.
+  const picking = makeHarness({
+    mode: {
+      promptInfo: () => "ash (m1)",
+      quests: inSide,
+      picker: () => ({ cycle: () => false, cancel() {}, segments: () => [{ text: "rw", focused: false }] }),
+    },
+  });
+  picking.handler.handleInput(">");
+  picking.handler.handleInput("\x1b[D");
+  const picked = picking.screen.join("");
+  assert.ok(picked.includes("\x1b[7mash (m1)\x1b[27m"), "the model is still the focused choice");
+  assert.ok(picked.includes("\x1b[2mside\x1b[0m"), "the marker stays a plain dim note, not a segment");
 });

@@ -1185,6 +1185,24 @@ export function registerAgentModes(
       bus.emit("agent:rewind", { id });
       return true;
     };
+    /** The quest tree (Esc shows it): only while this mode's backend is the
+     *  active one, and only when it answers agent:get-quests (ash) — an
+     *  unanswered pipe keeps its empty list, and that means no quests. */
+    config.quests = () => {
+      if (!ownConversation()) return undefined;
+      const { quests } = bus.emitPipe("agent:get-quests", { quests: [] });
+      return Array.isArray(quests) && quests.length > 0 ? quests : undefined;
+    };
+    config.questStart = (fromPromptId) => {
+      if (!ownConversation()) return false;
+      bus.emit("agent:quest-start", { fromPromptId });
+      return true;
+    };
+    config.questSwitch = (id, summary) => {
+      if (!ownConversation()) return false;
+      bus.emit("agent:quest-switch", { id, ...(summary ? { summary: true } : {}) });
+      return true;
+    };
 
     /** Answering on ash in place of a backend that cannot enforce the mode:
      *  the prompt names ash and its model. */

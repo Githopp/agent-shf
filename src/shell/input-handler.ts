@@ -3,8 +3,10 @@ import * as path from "node:path";
 import { LineEditor } from "../utils/line-editor.js";
 import { CONFIG_DIR, getSettings } from "../core/settings.js";
 import type { EventBus } from "../core/event-bus.js";
+import type { QuestInfo } from "../agent/quests.js";
 import type { InputModeConfig, ModePicker } from "./host-types.js";
 import { TuiInputView, promptPrefix } from "./tui-input-view.js";
+import { buildQuestRows, shortPromptText, type QuestRow } from "./quest-tree.js";
 import { charWidth, stripAnsi } from "../utils/ansi.js";
 import { palette as p } from "../utils/palette.js";
 import { modeColour, modePromptIcon, triggerColour } from "./mode-style.js";
@@ -108,6 +110,21 @@ export interface InputContext {
 export interface InputHandlers {
   define: (name: string, fn: (...a: any[]) => any) => void | (() => void);
   call: (name: string, ...a: any[]) => any;
+}
+
+/** One item of the small menu Enter opens on a tree row: what Enter runs. */
+interface QuestMenuItem {
+  name: string;
+  description: string;
+  run: () => void;
+}
+
+/** The quest tree open under Esc: its rows, the active quest's id, and the
+ *  menu Enter opened on a row (null: the tree itself is listed). */
+interface QuestTreeState {
+  rows: QuestRow[];
+  activeId: string;
+  menu: { rowIndex: number; items: QuestMenuItem[] } | null;
 }
 
 /**
@@ -221,7 +238,7 @@ export class InputHandler {
   private editor = new LineEditor();
   private autocompleteActive = false;
   private autocompleteIndex = 0;
-  private autocompleteItems: { name: string; description: string; active?: boolean; menu?: boolean; edit?: boolean }[] = [];
+  private autocompleteItems: { name: string; description: string; active?: boolean; menu?: boolean; edit?: boolean; dim?: boolean }[] = [];
   /** Set while a bare command's choices are open as a menu (see openCommandMenu). */
   private commandMenu = false;
   /** The mode's settings menu (`/settings keys ?`) while ← past the picker's
@@ -231,6 +248,12 @@ export class InputHandler {
   /** The earlier prompts listed by Esc on an empty agent prompt, newest
    *  first, while that list is open (see openRewindMenu). */
   private rewindMenu: Array<{ id: string; text: string }> | null = null;
+  /** The quest tree Esc opened on an empty agent prompt, while it is open
+   *  (see openQuestTree). */
+  private questTree: QuestTreeState | null = null;
+  /** The info line to print when the quest start or switch ash is doing
+   *  lands (agent:quest-switched): a switch with a summary is async. */
+  private pendingQuestInfo: string | null = null;
   private history: string[] = [];
   private historyIndex = -1;
   private savedBuffer = "";
@@ -263,6 +286,23 @@ export class InputHandler {
 
     this.bus.on("input:redraw", () => {
       if (this.activeMode) this.renderModeInput();
+    });
+
+    // A quest start or switch ash completed: say where you are now (the line
+    // startSidequest/switchQuest saved), and redraw so the prompt's `side`
+    // marker follows. A switch with a summary lands only once the summary is
+    // written, so this does not always run inside the initiating emit.
+    this.bus.on("agent:quest-switched", () => {
+      const message = this.pendingQuestInfo;
+      this.pendingQuestInfo = null;
+      // With the mode open, the line goes above its prompt (as the mode card
+      // does), not after the prompt's text on its row.
+      if (message && this.activeMode) {
+        this.printCard([`${p.dim}${message}${p.reset}`]);
+        return;
+      }
+      if (message) this.bus.emit("ui:info", { message });
+      this.bus.emit("input:redraw", {});
     });
 
     this.bus.on("input-mode:register", (config) => {
@@ -365,9 +405,15 @@ export class InputHandler {
   private promptAgentInfo(): { info: string; model?: string } {
     const own = this.activeMode?.promptInfo?.();
     const shown = own !== undefined ? { info: own } : this.onShowAgentInfo();
-    if (!this.picking) return shown;
+    // The dim `side` marker while the mode's conversation is in a sidequest:
+    // left of the backend/model info, and never a picker segment.
+    const side = this.sideMarker(this.activeMode);
+    if (!this.picking) {
+      if (!side) return shown;
+      return { ...shown, info: shown.info ? `${side} ${shown.info}` : side };
+    }
     const segments = this.picking.segments?.() ?? [];
-    if (!shown.info && segments.length === 0) return shown;
+    if (!shown.info && segments.length === 0) return side ? { ...shown, info: side } : shown;
     // Focused by ←: the focused choice in reverse video, the others dim,
     // ↕ for the keys that step it. The model is focused when no segment is.
     const mark = (text: string, focused: boolean, muted?: boolean): string => {
@@ -375,11 +421,27 @@ export class InputHandler {
       return focused ? `\x1b[7m${shownText}\x1b[27m` : `${p.dim}${shownText}${p.reset}`;
     };
     const model = stripAnsi(shown.info).replace(/ ↕$/, "");
-    const parts = segments.filter((s) => !s.after).map((s) => mark(s.text, s.focused, s.muted));
+    const parts = [
+      ...(side ? [side] : []),
+      ...segments.filter((s) => !s.after).map((s) => mark(s.text, s.focused, s.muted)),
+    ];
     if (model) parts.push(mark(model, !segments.some((s) => s.focused)));
     for (const s of segments.filter((s) => s.after)) parts.push(mark(s.text, s.focused, s.muted));
     const search = this.pickerQuery ? `${p.dim} ⌕ ${p.reset}${this.pickerQuery}` : "";
     return { ...shown, info: `${parts.join("  ")}${p.dim} ↕${p.reset}${search}` };
+  }
+
+  /** The dim `side` marker while the mode's own conversation is in a
+   *  sidequest (its active quest is not main). Undefined when the mode has
+   *  no quests hook, the backend did not answer, or main is active. */
+  private sideMarker(mode: InputModeConfig | null): string | undefined {
+    if (!mode?.quests) return undefined;
+    let quests: QuestInfo[] | undefined;
+    try {
+      quests = mode.quests();
+    } catch { /* a backend that cannot list them has none */ }
+    const active = quests?.find((q) => q.active);
+    return active && active.parentId !== null ? `${p.dim}side${p.reset}` : undefined;
   }
 
   /** While searching in the picker: the models that match, under the prompt. */
@@ -643,8 +705,10 @@ export class InputHandler {
     if (!turn || !mode) return null;
     const own = mode.promptInfo?.();
     const iconColor = modeColour(mode, turn.key);
+    const info = typeof own === "string" ? { info: own } : this.onShowAgentInfo();
+    const side = this.sideMarker(mode);
     const prefix = promptPrefix({
-      agentInfo: typeof own === "string" ? { info: own } : this.onShowAgentInfo(),
+      agentInfo: side ? { info: info.info ? `${side} ${info.info}` : side } : info,
       indicator: mode.indicator ?? "●",
       promptIcon: modePromptIcon(mode, turn.key),
       iconColor,
@@ -996,6 +1060,9 @@ export class InputHandler {
       stripPrefix,
       ...this.modeColourNow(),
       ...(this.rewindMenu ? { footer: "⏎ go back to this prompt and edit it · Esc leave" } : {}),
+      ...(this.questTree
+        ? { footer: this.questTree.menu ? "⏎ choose · Esc back" : "⏎ choose · Esc leave" }
+        : {}),
     });
   }
 
@@ -1004,8 +1071,10 @@ export class InputHandler {
    * this mode asks, newest first. Enter takes the conversation back to just
    * before the one picked and puts its text in the input to edit and send
    * again; Esc leaves the mode. False when there is nothing to go back to.
+   * A backend with quests (ash) shows the tree instead (see openQuestTree).
    */
   private openRewindMenu(): boolean {
+    if (this.openQuestTree()) return true;
     let points: Array<{ id: string; text: string }> = [];
     try {
       points = this.activeMode?.rewindPoints?.() ?? [];
@@ -1041,6 +1110,165 @@ export class InputHandler {
       this.bus.emit("ui:error", { message: `Could not go back: ${err instanceof Error ? err.message : String(err)}` });
     }
     if (ok && point) this.editor.setText(point.text);
+    this.renderModeInput();
+  }
+
+  /** Esc on an empty agent prompt, when the mode's backend answers
+   *  agent:get-quests: the conversation as a tree — main, its prompts, and
+   *  each sidequest under the prompt it forked from. The selection starts
+   *  on the row you are on. False when the backend has no quests (the flat
+   *  list follows) or the list has no active quest. */
+  private openQuestTree(): boolean {
+    const mode = this.activeMode;
+    if (!mode?.quests) return false;
+    let quests: QuestInfo[] | undefined;
+    try {
+      quests = mode.quests();
+    } catch { /* a backend that cannot list them has none */ }
+    if (!quests) return false;
+    // Nothing asked yet and no sidequests: nothing to show, Esc leaves.
+    if (quests.length === 1 && quests[0]!.prompts.length === 0) return false;
+    const built = buildQuestRows(quests);
+    if (!built) return false;
+    this.questTree = { rows: built.rows, activeId: built.activeId, menu: null };
+    this.autocompleteItems = built.rows.map((row) => this.questRowItem(row));
+    this.autocompleteActive = true;
+    const here = built.rows.findIndex((row) => row.here);
+    this.autocompleteIndex = here >= 0 ? here : 0;
+    this.redrawDropdown();
+    return true;
+  }
+
+  /** A tree row as a dropdown item: the tree lines are part of the name. */
+  private questRowItem(row: QuestRow): { name: string; description: string; dim?: boolean } {
+    return {
+      name: row.prefix + row.name,
+      description: row.description,
+      ...(row.dim ? { dim: true } : {}),
+    };
+  }
+
+  /** Draw the prompt and the dropdown as they stand (the tree or a menu). */
+  private redrawDropdown(): void {
+    this.view.beginFrame();
+    try {
+      this.view.clearAutocomplete();
+      this.drawPrompt();
+      this.drawDropdown();
+    } finally {
+      this.view.endFrame();
+    }
+  }
+
+  /** Enter in the quest tree: run the open menu's item, or act on the row —
+   *  a prompt row and an ancestor quest row open a small menu, any other
+   *  sidequest's row switches into it, the active quest's row closes the tree. */
+  private applyQuestTreeEnter(): void {
+    const tree = this.questTree;
+    if (!tree) return;
+    if (tree.menu) {
+      const item = tree.menu.items[this.autocompleteIndex];
+      if (item) item.run();
+      return;
+    }
+    const row = tree.rows[this.autocompleteIndex];
+    if (!row) return;
+    if (row.kind === "quest") {
+      if (row.questId === tree.activeId) {
+        // The active quest's own row: close the tree, stay in the mode.
+        this.dismissAutocomplete();
+        this.renderModeInput();
+        return;
+      }
+      if (!row.ancestor) {
+        // Any other sidequest: switch into it and continue it.
+        this.switchQuest(row.questId, false, `(sidequest: ${row.shortName ?? row.name})`);
+        return;
+      }
+    }
+    this.openQuestRowMenu(tree, row);
+  }
+
+  /** Enter on a prompt row or an ancestor quest row: the small menu, in the
+   *  same dropdown. Esc in it goes back to the tree. */
+  private openQuestRowMenu(tree: QuestTreeState, row: QuestRow): void {
+    const items: QuestMenuItem[] = [];
+    if (row.kind === "prompt") {
+      items.push({
+        name: "sidequest from here",
+        description: "",
+        run: () => this.startSidequest(row.promptId!, row.promptText ?? ""),
+      });
+      // Going back acts on the active quest, so it is offered only on its prompts.
+      if (row.questId === tree.activeId) {
+        items.push({
+          name: "go back and edit this prompt (forgets what came after)",
+          description: "",
+          run: () => this.rewindToPrompt(row.promptId!, row.promptText ?? ""),
+        });
+      }
+    } else {
+      const name = row.shortName ?? row.name;
+      items.push({
+        name: `back to ${name} with a summary`,
+        description: "",
+        run: () => this.switchQuest(row.questId, true, `(back on ${name})`),
+      });
+      items.push({
+        name: `back to ${name}, leave ${name} alone`,
+        description: "",
+        run: () => this.switchQuest(row.questId, false, `(back on ${name})`),
+      });
+    }
+    tree.menu = { rowIndex: this.autocompleteIndex, items };
+    this.autocompleteItems = items.map((item) => ({ name: item.name, description: item.description }));
+    this.autocompleteIndex = 0;
+    this.redrawDropdown();
+  }
+
+  /** "sidequest from here": start a sidequest after this prompt's answer.
+   *  The mode stays open on an empty input; agent:quest-switched prints the
+   *  info line (wired in the constructor), so a refusal prints only its error. */
+  private startSidequest(promptId: string, promptText: string): void {
+    this.dismissAutocomplete();
+    this.pendingQuestInfo = `(sidequest from: ${shortPromptText(promptText)})`;
+    let ok = false;
+    try {
+      ok = this.activeMode?.questStart?.(promptId) === true;
+    } catch (err) {
+      this.bus.emit("ui:error", { message: `Could not start a sidequest: ${err instanceof Error ? err.message : String(err)}` });
+    }
+    if (!ok) this.pendingQuestInfo = null;
+    this.renderModeInput();
+  }
+
+  /** Switch to quest `id` (with a summary of the side first when `summary`).
+   *  The mode stays open on an empty input; the info line prints when
+   *  agent:quest-switched lands — a summary makes the switch async. */
+  private switchQuest(id: string, summary: boolean, info: string): void {
+    this.dismissAutocomplete();
+    this.pendingQuestInfo = info;
+    let ok = false;
+    try {
+      ok = this.activeMode?.questSwitch?.(id, summary) === true;
+    } catch (err) {
+      this.bus.emit("ui:error", { message: `Could not switch quests: ${err instanceof Error ? err.message : String(err)}` });
+    }
+    if (!ok) this.pendingQuestInfo = null;
+    this.renderModeInput();
+  }
+
+  /** "go back and edit this prompt": what applyRewind does — back to just
+   *  before the prompt, its text in the input to edit and send again. */
+  private rewindToPrompt(promptId: string, promptText: string): void {
+    this.dismissAutocomplete();
+    let ok = false;
+    try {
+      ok = this.activeMode?.rewind?.(promptId) !== false;
+    } catch (err) {
+      this.bus.emit("ui:error", { message: `Could not go back: ${err instanceof Error ? err.message : String(err)}` });
+    }
+    if (ok) this.editor.setText(promptText);
     this.renderModeInput();
   }
 
@@ -1130,6 +1358,7 @@ export class InputHandler {
 
   private dismissAutocomplete(): void {
     this.rewindMenu = null;
+    this.questTree = null;
     this.view.clearAutocomplete();
     this.autocompleteActive = false;
     this.autocompleteItems = [];
@@ -1247,6 +1476,7 @@ export class InputHandler {
           this.modeTextBefore = text;
           // Typing closes the list of earlier prompts.
           this.rewindMenu = null;
+          this.questTree = null;
           const switchMode = firstKey ? this.modes.get(text) : undefined;
           if (switchMode && switchMode !== this.activeMode) {
             this.switchModeTo(switchMode, text);
@@ -1259,6 +1489,10 @@ export class InputHandler {
         }
 
         case "submit": {
+          if (this.questTree) {
+            this.applyQuestTreeEnter();
+            return;
+          }
           if (this.rewindMenu) {
             this.applyRewind();
             return;
@@ -1305,8 +1539,24 @@ export class InputHandler {
         }
 
         case "cancel":
-          // Esc steps back one level each time: a menu or typed text, then
-          // the list of earlier prompts, then out of the mode.
+          // Esc steps back one level each time: a row's menu, then the tree
+          // (or the list of earlier prompts), then out of the mode.
+          if (this.questTree) {
+            const tree = this.questTree;
+            const menu = tree.menu;
+            if (menu) {
+              // Esc in a row's menu: back to the tree, on the row it opened from.
+              tree.menu = null;
+              this.autocompleteItems = tree.rows.map((row) => this.questRowItem(row));
+              this.autocompleteIndex = menu.rowIndex;
+              this.redrawDropdown();
+            } else {
+              // Esc in the tree: leave the mode, as the flat list does.
+              this.dismissAutocomplete();
+              this.exitMode();
+            }
+            return;
+          }
           if (this.rewindMenu) {
             this.dismissAutocomplete();
             this.exitMode();
@@ -1344,7 +1594,7 @@ export class InputHandler {
           return;
 
         case "tab":
-          if (this.autocompleteActive && !this.rewindMenu) {
+          if (this.autocompleteActive && !this.rewindMenu && !this.questTree) {
             this.applyAutocomplete();
           }
           break;

@@ -506,3 +506,39 @@ test("a turn's tool lines wear the colour of the mode that asked, the warning ye
   h.bus.emit("agent:processing-done", {});
   h.kill();
 });
+
+// ── Sidequest summaries (agent:quest-summary) ─────────────────────
+
+test("a sidequest summary is printed in full under a dim heading naming the quest that keeps it", () => {
+  const h = harness();
+  h.bus.emit("agent:quest-summary", {
+    questId: "s1",
+    targetId: "main",
+    text: "The side found that the bus is synchronous.\n\nNext step: document it.",
+  });
+  const drawn = h.written.join("");
+  assert.ok(drawn.includes("summary for main"), `the heading names the target:\n${JSON.stringify(drawn)}`);
+  assert.match(drawn, /\x1b\[2m[^\n]*summary for main/, "the heading is dim");
+  assert.ok(drawn.includes("The side found that the bus is synchronous."), "the summary in full");
+  assert.ok(drawn.includes("Next step: document it."), "every paragraph of it");
+  h.kill();
+});
+
+test("the summary's heading names a sidequest target by its first prompt", () => {
+  const h = harness();
+  h.bus.onPipe("agent:get-quests", (acc) => ({
+    ...acc,
+    quests: [
+      { id: "main", parentId: null, forkPromptId: null, prompts: [], active: false },
+      { id: "s1", parentId: "main", forkPromptId: "p1", prompts: [{ id: "a1", text: "why is the bus synchronous?" }], active: true },
+    ],
+  }));
+  h.bus.emit("agent:quest-summary", { questId: "s2", targetId: "s1", text: "What the nested side found." });
+  const drawn = h.written.join("");
+  assert.ok(
+    drawn.includes("summary for why is the bus synchronous?"),
+    `the target named by its first prompt:\n${JSON.stringify(drawn)}`,
+  );
+  assert.ok(drawn.includes("What the nested side found."));
+  h.kill();
+});

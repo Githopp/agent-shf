@@ -33,8 +33,10 @@ export function promptPrefix(vm: Pick<PromptVM, "agentInfo" | "indicator" | "pro
 }
 
 export interface AutocompleteVM {
-  /** `match`: the part of the name a search matched, drawn in bold white. */
-  items: { name: string; description: string; match?: [number, number] }[];
+  /** `match`: the part of the name a search matched, drawn in bold white.
+   *  `dim`: drawn grayer than the other unselected rows (a collapsed
+   *  sidequest in the Esc tree); the selected row stays readable. */
+  items: { name: string; description: string; match?: [number, number]; dim?: boolean }[];
   selected: number;
   /** Left off every shown name — "/model " while picking a model's argument. */
   stripPrefix?: string;
@@ -252,6 +254,12 @@ export class TuiInputView {
         if (selected) {
           lines.push(
             `  \x1b[7m ${accent}${name(accent)}${p.reset}\x1b[7m ${desc} ${p.reset}`
+          );
+        } else if (item.dim) {
+          // A collapsed sidequest: grayer than the other unselected rows.
+          const faint = `${p.muted}${p.dim}`;
+          lines.push(
+            `   ${faint}${name(faint)} ${desc}${p.reset}`
           );
         } else {
           lines.push(

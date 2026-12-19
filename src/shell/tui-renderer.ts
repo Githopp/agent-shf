@@ -36,6 +36,7 @@ import type { RenderSurface } from "../utils/compositor.js";
 import type { OutputMode } from "../extensions/output-mode.js";
 import { renderFocusBox, type FocusAnimation } from "./focus-box.js";
 import type { DockFrame, TurnDock } from "./turn-dock.js";
+import { shortPromptText } from "./quest-tree.js";
 
 /** Encode a PNG buffer as a terminal inline image escape sequence. */
 function encodeImageForTerminal(data: Buffer): string | null {
@@ -767,6 +768,34 @@ export default function activate(ctx: ExtensionContext): void {
   });
   bus.on("ui:suggestion", (e) => {
     compositor.surface("status").writeLine(`${p.dim}💡 ${e.text}${p.reset}`);
+  });
+
+  /** The name a quest is shown with: "main", or its first prompt shortened. */
+  function questName(id: string): string {
+    if (id === "main") return "main";
+    const { quests } = bus.emitPipe("agent:get-quests", { quests: [] });
+    const quest = Array.isArray(quests) ? quests.find((q) => q.id === id) : undefined;
+    const first = quest?.prompts[0];
+    return first ? shortPromptText(first.text) : id;
+  }
+
+  /** A summary ash wrote on a switch back to an ancestor quest: printed in
+   *  full under a dim heading naming the quest that keeps it, so you read
+   *  what that conversation will get in front of its next prompt. */
+  bus.on("agent:quest-summary", (e) => {
+    if (!shouldRender()) return;
+    stopCurrentSpinner();
+    const renderer = new MarkdownRenderer(cappedW(), contentCap());
+    renderer.writeLine(`${p.dim}summary for ${questName(e.targetId)}${p.reset}`);
+    renderer.push(e.text);
+    renderer.flush();
+    const lines = renderer.drainLines();
+    if (lines.length === 0) return;
+    // A leading newline, as an error line has: the block starts on a fresh
+    // row even while a mode's prompt is open; input:redraw then draws the
+    // prompt again below it.
+    out().write(`\n${lines.join("\n")}\n\n`);
+    bus.emit("input:redraw", {});
   });
 
   // ── Rendering functions ─────────────────────────────────────

@@ -3,7 +3,8 @@
 ## Status
 
 Draft from the talk on 2026-12-19. Replaces `resume_plan.md` (its resume part is step 6 here).
-Done: step 1 (quest tree in ash, `src/agent/quests.ts`, `tests/agent/quests.test.ts`).
+Done: step 1 (quest tree in ash, `src/agent/quests.ts`, `tests/agent/quests.test.ts`), step 2 (Esc
+tree, menus, `side` marker, printed summary; `src/shell/quest-tree.ts`; checked in fish and bash).
 
 ## Problem
 

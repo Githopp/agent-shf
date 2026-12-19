@@ -1,6 +1,7 @@
 import type { EventBus } from "../core/event-bus.js";
 import type { CoreConfig, CoreContext } from "../core/types.js";
 import type { AgentSurface } from "../agent/host-types.js";
+import type { QuestInfo } from "../agent/quests.js";
 import type { ColorPalette } from "../utils/palette.js";
 import type { Compositor, RenderSurface } from "../utils/compositor.js";
 import type { BlockTransformOptions, FencedBlockTransformOptions } from "../utils/stream-transform.js";
@@ -81,6 +82,19 @@ export interface InputModeConfig {
   /** Take the conversation back to just before prompt `id` (it and all
    *  after it are forgotten). False when that could not be done. */
   rewind?(id: string): boolean;
+  /** The quest tree of the conversation this mode's queries go to, oldest
+   *  first (main, then its sidequests). Esc on an empty prompt shows it
+   *  instead of the flat list. Undefined when the backend does not answer
+   *  agent:get-quests (a backend without quests): the flat list stays. */
+  quests?(): QuestInfo[] | undefined;
+  /** Start a sidequest of the quest holding prompt `fromPromptId`, after
+   *  that prompt's answer; it becomes the active quest. False when that
+   *  could not be done. */
+  questStart?(fromPromptId: string): boolean;
+  /** Make quest `id` the active quest. With `summary` — only for an
+   *  ancestor of the active quest — the side is summed up for it first.
+   *  False when that could not be done. */
+  questSwitch?(id: string, summary?: boolean): boolean;
 }
 
 export interface ModePicker {

@@ -1473,3 +1473,56 @@ test("card(key, cols, { full: true }) wraps the whole prompt into the box: every
   assert.match(cut, /word01 .*…/, "the long line is cut");
   assert.ok(!cut.includes("word30"), "and what it leaves out is the end of it");
 });
+
+// ── the quest hooks (Esc's tree, ash only) ─────────────────────────
+
+test("the quest hooks ask over the bus while the mode's backend is the active one", () => {
+  const h = withBackends({ active: "ash" });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  const agent = modes.find((m) => m.trigger === ">")!;
+
+  // Nobody answers agent:get-quests: the pipe keeps its empty list, and that
+  // means no quests — the shell keeps the flat list.
+  assert.equal(agent.quests!(), undefined);
+
+  const starts: Array<{ fromPromptId: string }> = [];
+  const switches: Array<{ id: string; summary?: boolean }> = [];
+  h.bus.on("agent:quest-start", (e) => starts.push(e));
+  h.bus.on("agent:quest-switch", (e) => switches.push(e));
+  assert.equal(agent.questStart!("p1"), true);
+  assert.equal(agent.questSwitch!("main", true), true);
+  assert.equal(agent.questSwitch!("s1"), true);
+  assert.deepEqual(starts, [{ fromPromptId: "p1" }]);
+  assert.deepEqual(switches, [{ id: "main", summary: true }, { id: "s1" }], "the summary flag only when asked");
+
+  // ash answers: the tree comes through as it is.
+  const tree = [
+    { id: "main", parentId: null, forkPromptId: null, prompts: [{ id: "p1", text: "q" }], active: false },
+    { id: "s1", parentId: "main", forkPromptId: "p1", prompts: [], active: true },
+  ];
+  h.bus.onPipe("agent:get-quests", (acc) => ({ ...acc, quests: tree }));
+  assert.deepEqual(agent.quests!(), tree);
+});
+
+test("the quest hooks are silent while the mode's backend is not the active one", () => {
+  const h = withBackends({ active: "pi" });
+  const modes = registerAgentModes(
+    h.bus,
+    resolveAgentModes({ agentModes: { ">": { backend: "ash" } } }),
+    { presets: [], call: h.call },
+  );
+  const agent = modes.find((m) => m.trigger === ">")!;
+  const starts: unknown[] = [];
+  const switches: unknown[] = [];
+  h.bus.on("agent:quest-start", (e) => starts.push(e));
+  h.bus.on("agent:quest-switch", (e) => switches.push(e));
+  h.bus.onPipe("agent:get-quests", (acc) => ({
+    ...acc,
+    quests: [{ id: "main", parentId: null, forkPromptId: null, prompts: [], active: true }],
+  }));
+  assert.equal(agent.quests!(), undefined, "another backend's conversation is not listed");
+  assert.equal(agent.questStart!("p1"), false);
+  assert.equal(agent.questSwitch!("main"), false);
+  assert.deepEqual(starts, [], "no event reaches the wrong backend");
+  assert.deepEqual(switches, []);
+});
