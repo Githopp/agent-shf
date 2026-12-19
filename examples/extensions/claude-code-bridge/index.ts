@@ -13,6 +13,9 @@
  *    change only in the project; web on or off), through the host's
  *    `sandbox:jail-spawn`. Each query is a process of its own, so a change
  *    of jail takes effect on the next one.
+ *  - agent: the query runs as the named Claude Code agent (--agent=<name>),
+ *    with one session per agent; an agent run leaves --model out, so the
+ *    agent file's own model applies, and it needs rw or j access
  * Restricted runs also load no filesystem settings, plugins or MCP servers,
  * so nothing outside this list can hand the model a write path.
  *
@@ -30,6 +33,7 @@
  *   "claude-code": {
  *     "model": "opus",                       // default model (CLI default if unset)
  *     "models": ["opus", "sonnet", "haiku"], // what /model offers
+ *     "agents": ["orchestrator"],            // limits the agents keys run as (default: all claude loaded)
  *     "executable": "/run/current-system/sw/bin/claude" // default: `claude` on PATH
  *   }
  */
@@ -54,6 +58,7 @@ const INTERRUPT_GRACE_MS = 5_000;
 interface BridgeSettings extends Record<string, unknown> {
   model?: string;
   models?: string[];
+  agents?: string[];
   executable?: string;
 }
 
@@ -63,6 +68,23 @@ interface SubmitEvent {
   terminalOnly?: boolean;
   jail?: boolean | object;
   systemPrompt?: { text: string; mode: "append" | "replace" };
+  /** The Claude Code agent to run as (an agent mode's `agent`). */
+  agent?: string;
+}
+
+/** One Claude Code session per agent: its id, your prompts in it and where
+ *  the conversation stood before each, the last chain entry seen, and the
+ *  point going back resumes at. */
+interface SessionEntry {
+  sessionId: string | null;
+  /** Your prompts in this session, and where the conversation stood before
+   *  each: the session then, and its last chain entry (null: a fresh session).
+   *  Going back forks, so an older turn's entry stays in its own session. */
+  turns: Array<{ id: string; text: string; session: string | null; before: string | null }>;
+  /** The last chain entry seen (an assistant message or a tool result). */
+  lastEntry: string | null;
+  /** Set by going back: the next query resumes the session up to here, as a fork. */
+  resumeAt: string | null;
 }
 
 /** What the host's `sandbox:jail-spawn` gives back (see agent-sh's jail-harness.ts). */
@@ -107,6 +129,12 @@ class ClaudeRun {
   answered = false;
   /** Background tasks still running: a result does not end the turn while any runs. */
   private backgroundTasks = 0;
+  /** Run ids of task notifications whose follow-up turn has not come yet: a
+   *  result does not end the turn while any is owed. */
+  private notificationTurns = new Set<string>();
+  /** Run ids a task-notification result already took off: the same
+   *  notification can come twice, and a later copy starts no new turn. */
+  private notificationsAnswered = new Set<string>();
   private stderr = "";
   private buffer = "";
   private nextRequest = 1;
@@ -159,12 +187,26 @@ class ClaudeRun {
         // The background tasks still running ([] once all are done).
         this.backgroundTasks = Array.isArray(message.tasks) ? message.tasks.length : 0;
       }
+      if (message?.type === "system" && message.subtype === "task_notification") {
+        // A finished background task: once the current result is in, its
+        // notification starts a follow-up turn on this same process.
+        const runId = message.run_id;
+        if (typeof runId === "string" && !this.notificationsAnswered.has(runId)) this.notificationTurns.add(runId);
+      }
       if (message?.type === "result") {
-        // A result while a background task runs ends only the main turn: the
-        // task's finish starts a new turn on this same process, so stdin
-        // stays open (Ctrl-C can still interrupt) and no exit timer starts.
-        // The turn ends at the first result with no task running.
-        if (this.backgroundTasks === 0) {
+        // A result whose turn a task notification started takes that run id
+        // off: its turn has come.
+        const origin = message.origin;
+        if (origin?.kind === "task-notification" && typeof origin.runId === "string") {
+          this.notificationTurns.delete(origin.runId);
+          this.notificationsAnswered.add(origin.runId);
+        }
+        // A result while a background task runs, or while a notification turn
+        // is still owed, ends only that turn: the follow-up runs on this same
+        // process, so stdin stays open (Ctrl-C can still interrupt) and no
+        // exit timer starts. The turn ends at the first result with no task
+        // running and no notification turn owed.
+        if (this.backgroundTasks === 0 && this.notificationTurns.size === 0) {
           this.answered = true;
           this.endInput();
         }
@@ -216,6 +258,11 @@ export default function activate(ctx: ExtensionContext): void {
   const models = Array.isArray(settings.models) && settings.models.length > 0
     ? settings.models.filter((m): m is string => typeof m === "string")
     : DEFAULT_MODELS;
+  // Like models: the setting limits the list; without one, the last list
+  // Claude Code reported (init's agents), [] before the first query.
+  const agents = Array.isArray(settings.agents) && settings.agents.length > 0
+    ? settings.agents.filter((a): a is string => typeof a === "string")
+    : null;
   let model: string | undefined = typeof settings.model === "string" && settings.model ? settings.model : undefined;
 
   // PTY-tracked cwd from shell-context; falls back when no PTY frontend.
@@ -278,15 +325,20 @@ export default function activate(ctx: ExtensionContext): void {
   };
 
   let active: ClaudeRun | null = null;
-  let sessionId: string | null = null;
-  /** Your prompts in this session, and where the conversation stood before
-   *  each: the session then, and its last chain entry (null: a fresh session).
-   *  Going back forks, so an older turn's entry stays in its own session. */
-  let turns: Array<{ id: string; text: string; session: string | null; before: string | null }> = [];
-  /** The last chain entry seen (an assistant message or a tool result). */
-  let lastEntry: string | null = null;
-  /** Set by going back: the next query resumes the session up to here, as a fork. */
-  let resumeAt: string | null = null;
+  /** One Claude Code session per agent ("" for none): a query resumes,
+   *  records its turn and stores the session id in its own agent's entry. */
+  const sessions = new Map<string, SessionEntry>();
+  const sessionOf = (agent: string): SessionEntry => {
+    let entry = sessions.get(agent);
+    if (!entry) {
+      entry = { sessionId: null, turns: [], lastEntry: null, resumeAt: null };
+      sessions.set(agent, entry);
+    }
+    return entry;
+  };
+  /** The agents Claude Code last reported loading for the folder (init's
+   *  `agents`); [] before the first query. */
+  let lastAgents: string[] = [];
   const listeners: Array<{ event: string; fn: Function; pipe?: boolean }> = [];
 
   const emitIdentity = () => {
@@ -343,6 +395,10 @@ export default function activate(ctx: ExtensionContext): void {
    *  along, and the jail it runs in (null: none). */
   function runArgs(e: SubmitEvent): { args: string[]; jailed: boolean } {
     const restricted = e.readOnly === true || e.terminalOnly === true;
+    const agent = typeof e.agent === "string" && e.agent ? e.agent : undefined;
+    // An agent brings its own instructions and tools, so it needs read-write
+    // or jailed access. agent-sh refuses first; this is the second guard.
+    if (agent && restricted) throw new Error(`agent ${agent} needs rw or j access`);
     const sandbox = e.readOnly === true && e.terminalOnly !== true ? readOnlySandbox() : null;
     const bashSandboxed = sandbox !== null;
 
@@ -374,6 +430,11 @@ export default function activate(ctx: ExtensionContext): void {
       : `--append-system-prompt=${[hostText, modeText, jailInstructions ?? "", e.systemPrompt?.text ?? ""].filter((s) => s.trim()).join("\n\n")}`;
 
     const mcpConfig = { mcpServers: { "agent-sh": { type: "stdio", command: process.execPath, args: [SUGGEST_SERVER] } } };
+    // The session of the agent this query runs as ("" for none): each agent
+    // resumes its own conversation, not another agent's.
+    const entry = sessions.get(agent ?? "");
+    const sessionId = entry?.sessionId ?? null;
+    const resumeAt = entry?.resumeAt ?? null;
     const base = [
       "-p",
       "--output-format=stream-json",
@@ -382,7 +443,11 @@ export default function activate(ctx: ExtensionContext): void {
       "--include-partial-messages",
       systemPrompt,
       "--mcp-config", JSON.stringify(mcpConfig),
-      ...(model ? [`--model=${model}`] : []),
+      ...(agent ? [`--agent=${agent}`] : []),
+      // Checked with claude 2.1.351: --model wins over the `model:` of the
+      // agent file, so an agent run leaves it out and the agent's own model
+      // applies. Runs without an agent keep it.
+      ...(model && !agent ? [`--model=${model}`] : []),
       ...(sessionId ? [`--resume=${sessionId}`] : []),
       ...(sessionId && resumeAt ? [`--resume-session-at=${resumeAt}`, "--fork-session"] : []),
     ];
@@ -478,6 +543,10 @@ export default function activate(ctx: ExtensionContext): void {
       bus.emit("agent:query", { query: userQuery });
       bus.emit("agent:processing-start", {});
 
+      // The session of the agent this query runs as ("" for none).
+      const agent = typeof e.agent === "string" && e.agent ? e.agent : undefined;
+      const entry = sessionOf(agent ?? "");
+
       let fullResponseText = "";
       let streamed = false;
       /** The result message, once it came. */
@@ -526,12 +595,19 @@ export default function activate(ctx: ExtensionContext): void {
         const uuid = message.uuid;
         // Main chain only (parent_tool_use_id null or absent): a subagent's
         // entry must not become the point going back resumes at.
-        if ((message.type === "assistant" || message.type === "user") && typeof uuid === "string" && message.parent_tool_use_id == null) lastEntry = uuid;
+        if ((message.type === "assistant" || message.type === "user") && typeof uuid === "string" && message.parent_tool_use_id == null) entry.lastEntry = uuid;
         switch (message.type) {
           case "system": {
-            // The session this run writes to (a new one when it forks).
-            if (message.subtype === "init" && typeof message.session_id === "string" && message.session_id) {
-              sessionId = message.session_id;
+            if (message.subtype === "init") {
+              // The session this run writes to (a new one when it forks).
+              if (typeof message.session_id === "string" && message.session_id) {
+                entry.sessionId = message.session_id;
+              }
+              // All agents Claude Code loaded for this folder: backend:agents
+              // answers with the last list seen.
+              if (Array.isArray(message.agents)) {
+                lastAgents = message.agents.filter((a: unknown): a is string => typeof a === "string");
+              }
             }
             break;
           }
@@ -661,7 +737,7 @@ export default function activate(ctx: ExtensionContext): void {
           case "result": {
             result = message;
             const sid = message.session_id;
-            if (typeof sid === "string" && sid) sessionId = sid;
+            if (typeof sid === "string" && sid) entry.sessionId = sid;
             break;
           }
         }
@@ -675,8 +751,8 @@ export default function activate(ctx: ExtensionContext): void {
         const run = started.run;
         jail = started.jail;
         active = run;
-        turns.push({ id: `${Date.now().toString(36)}-${turns.length}`, text: userQuery, session: sessionId, before: resumeAt ?? lastEntry });
-        resumeAt = null;
+        entry.turns.push({ id: `${Date.now().toString(36)}-${entry.turns.length}`, text: userQuery, session: entry.sessionId, before: entry.resumeAt ?? entry.lastEntry });
+        entry.resumeAt = null;
         run.prompt(finalPrompt);
 
         const ended = await run.closed;
@@ -729,33 +805,37 @@ export default function activate(ctx: ExtensionContext): void {
     };
 
     const onCancel = () => { active?.interrupt(); };
+    // A fresh conversation: every agent's session goes.
     const onReset = () => {
-      sessionId = null;
-      turns = [];
-      lastEntry = null;
-      resumeAt = null;
+      sessions.clear();
     };
 
-    // Esc on an empty agent prompt: your prompts, and going back to just
-    // before one — the next query resumes a fork of the session there.
-    const onGetPrompts = (acc: { prompts: Array<{ id: string; text: string }> }) =>
-      active ? acc : { ...acc, prompts: turns.map(({ id, text }) => ({ id, text })) };
-    const onRewind = ({ id }: { id: string }) => {
+    // Esc on an empty agent prompt: your prompts in the asking mode's
+    // agent's conversation, and going back to just before one — the next
+    // query resumes a fork of the session there.
+    const onGetPrompts = (acc: { agent?: string; prompts: Array<{ id: string; text: string }> }) =>
+      active ? acc : { ...acc, prompts: (sessions.get(acc.agent ?? "")?.turns ?? []).map(({ id, text }) => ({ id, text })) };
+    const onRewind = ({ id, agent }: { id: string; agent?: string }) => {
       if (active) {
         bus.emit("ui:error", { message: "claude-code: cannot go back while it is answering." });
         return;
       }
-      const at = turns.findIndex((turn) => turn.id === id);
+      const key = agent ?? "";
+      const entry = sessions.get(key);
+      if (!entry) return;
+      const at = entry.turns.findIndex((turn) => turn.id === id);
       if (at < 0) return;
-      const { session, before } = turns[at]!;
+      const { session, before } = entry.turns[at]!;
       if (!session || !before) {
-        onReset();
+        // Back to before this agent's first prompt: its conversation starts
+        // afresh; the other agents' conversations stay.
+        sessions.delete(key);
         return;
       }
-      turns = turns.slice(0, at);
-      sessionId = session;
-      lastEntry = before;
-      resumeAt = before;
+      entry.turns = entry.turns.slice(0, at);
+      entry.sessionId = session;
+      entry.lastEntry = before;
+      entry.resumeAt = before;
     };
 
     // Claude Code takes aliases (opus, sonnet, haiku) and full model ids, so
@@ -810,14 +890,18 @@ export default function activate(ctx: ExtensionContext): void {
   // ── Register as backend ───────────────────────────────────────
   bus.emit("agent:register-backend", {
     name: "claude-code",
-    // Enforced by runArgs(): tool allowlist + PreToolUse hook + bwrap;
+    // Enforced by runArgs(): tool allowlist + PreToolUse hook + bwrap, and
+    // --agent with the rw-or-j guard for an agent run;
     // jail: the whole process in the host's jail, where one can be built.
     capabilities: {
-      readOnly: true, terminalOnly: true, systemPrompt: true,
+      readOnly: true, terminalOnly: true, systemPrompt: true, agent: true,
       get jail() { return jailAvailable(); },
     },
     // What /model offers, also before claude-code was first activated.
     models: () => models.map((id) => ({ id, provider: "claude-code" })),
+    // The agents a key can run as: the setting's list, else the last list
+    // Claude Code reported ([] before the first query).
+    agents: () => agents ?? lastAgents,
     start: async () => {
       wireListeners();
       emitIdentity();

@@ -254,6 +254,17 @@ test("a background subagent: both turns' text reaches the answer, and processing
   assert.deepEqual(b.of("agent:tool-started"), [], "the subagent's tool call is not the answer's");
 });
 
+test("a task that finishes before the main result: stdin stays open until the notification turn's result, and both texts arrive", async () => {
+  const b = await load();
+  await ask(b, { query: "background-early" });
+  const closed = b.records().filter((r) => r.stdinClosed);
+  assert.equal(closed.length, 1, "stdin closed exactly once");
+  assert.equal(closed[0]!.afterBackground, true, "stdin closed only after the notification turn's result, not at the main result");
+  assert.equal(responseText(b), "main turn. second turn. ");
+  assert.deepEqual(b.of("agent:response-done"), [{ response: "main turn. second turn. " }]);
+  assert.deepEqual(b.of("agent:error"), []);
+});
+
 test("going back after a background query resumes at a main-chain entry, never a subagent's", async () => {
   const b = await load();
   await ask(b, { query: "background" });
@@ -337,7 +348,7 @@ test("claude-code declares the restrictions it enforces", async () => {
   const active = b.core.handlers.call("backend:active") as { name: string; capabilities: Record<string, boolean> };
   assert.deepEqual(active, {
     name: "claude-code",
-    capabilities: { readOnly: true, terminalOnly: true, systemPrompt: true, jail: false },
+    capabilities: { readOnly: true, terminalOnly: true, systemPrompt: true, agent: true, jail: false },
   }, "no jail on a host that cannot build one");
   b.core.handlers.define("sandbox:jail-status", () => ({ available: true, web: "pasta" }));
   assert.equal((b.core.handlers.call("backend:capabilities", "claude-code") as { jail: boolean }).jail, true);
@@ -449,6 +460,101 @@ test("mode system prompts append to, or replace, Claude Code's", async () => {
   await ask(b, { query: "q", systemPrompt: { text: "Only this.", mode: "replace" } });
   assert.equal(flag(b.argv(), "--system-prompt"), "Only this.");
   assert.equal(flag(b.argv(), "--append-system-prompt"), undefined);
+});
+
+// ── Agent runs ──────────────────────────────────────────────────────
+
+test("an agent run passes --agent to claude, in rw and in the jail", async () => {
+  const b = await load({ jail: { note: "[jail: .mcp.json moved]" } });
+  await ask(b, { query: "q", agent: "orchestrator" });
+  assert.equal(flag(b.argv(), "--agent"), "orchestrator");
+  assert.equal(b.spawns.length, 0, "no jail asked for a plain rw run");
+  await ask(b, { query: "q", agent: "orchestrator", jail: { web: false } });
+  assert.equal(flag(b.argv(), "--agent"), "orchestrator", "the jailed run carries --agent too");
+  assert.equal(b.spawns.length, 1);
+  assert.equal(flag(b.argv(), "--permission-mode"), "bypassPermissions");
+});
+
+test("an agent run leaves --model out (the agent file's own model applies); a plain run keeps it", async () => {
+  const b = await load({ settings: { model: "haiku" } });
+  await ask(b, { query: "q", agent: "orchestrator" });
+  assert.equal(flag(b.argv(), "--agent"), "orchestrator");
+  assert.equal(flag(b.argv(), "--model"), undefined, "no --model on an agent run, even with a model set");
+  await ask(b, { query: "q" });
+  assert.equal(flag(b.argv(), "--agent"), undefined);
+  assert.equal(flag(b.argv(), "--model"), "haiku", "a run without an agent keeps --model");
+});
+
+test("r and t with an agent are refused before claude starts: agent:error with the message", async () => {
+  const b = await load();
+  await ask(b, { query: "q", agent: "orchestrator", readOnly: true });
+  await ask(b, { query: "q", agent: "orchestrator", terminalOnly: true });
+  assert.deepEqual(b.of("agent:error").map((e) => e.message), [
+    "agent orchestrator needs rw or j access",
+    "agent orchestrator needs rw or j access",
+  ]);
+  assert.deepEqual(b.starts(), [], "no claude started");
+});
+
+test("one session per agent: a query resumes its own agent's session, not another agent's", async () => {
+  const b = await load();
+  await ask(b, { query: "one" });
+  assert.equal(flag(b.argv(), "--resume"), undefined, "the first query starts a session");
+  await ask(b, { query: "two", agent: "orchestrator" });
+  assert.equal(flag(b.argv(), "--resume"), undefined, "the agent's first query starts its own session, fresh");
+  assert.equal(flag(b.argv(), "--agent"), "orchestrator");
+  await ask(b, { query: "three" });
+  assert.equal(flag(b.argv(), "--resume"), "sess-new", "the plain conversation goes on");
+  await ask(b, { query: "four", agent: "orchestrator" });
+  assert.equal(flag(b.argv(), "--resume"), "sess-new-orchestrator", "the agent's conversation goes on");
+});
+
+test("agent:get-prompts and agent:rewind answer per agent; agent:reset-session clears every agent", async () => {
+  const b = await load();
+  await ask(b, { query: "plain one" });
+  await ask(b, { query: "agent one", agent: "orchestrator" });
+  await ask(b, { query: "plain two" });
+  const prompts = (agent?: string) =>
+    b.bus.emitPipe("agent:get-prompts", { prompts: [], ...(agent ? { agent } : {}) }).prompts as Array<{ id: string; text: string }>;
+  assert.deepEqual(prompts().map((p) => p.text), ["plain one", "plain two"]);
+  assert.deepEqual(prompts("orchestrator").map((p) => p.text), ["agent one"]);
+
+  // Going back in the plain conversation leaves the agent's alone.
+  b.bus.emit("agent:rewind", { id: prompts()[1]!.id });
+  assert.deepEqual(prompts().map((p) => p.text), ["plain one"]);
+  assert.deepEqual(prompts("orchestrator").map((p) => p.text), ["agent one"]);
+  await ask(b, { query: "plain two, again" });
+  assert.equal(flag(b.argv(), "--resume"), "sess-new");
+  assert.equal(flag(b.argv(), "--resume-session-at"), "u-plain one");
+  assert.ok(b.argv().includes("--fork-session"), "the old transcript stays as it was");
+
+  // Going back to before the agent's first prompt starts it afresh.
+  b.bus.emit("agent:rewind", { id: prompts("orchestrator")[0]!.id, agent: "orchestrator" });
+  assert.deepEqual(prompts("orchestrator"), []);
+  assert.deepEqual(prompts().map((p) => p.text), ["plain one", "plain two, again"], "the plain conversation is untouched");
+  await ask(b, { query: "agent one, again", agent: "orchestrator" });
+  assert.equal(flag(b.argv(), "--resume"), undefined, "the agent's conversation starts fresh");
+
+  // Reset clears every agent's session.
+  b.bus.emit("agent:reset-session", {});
+  assert.deepEqual(prompts(), []);
+  assert.deepEqual(prompts("orchestrator"), []);
+  await ask(b, { query: "after reset" });
+  assert.equal(flag(b.argv(), "--resume"), undefined);
+});
+
+test("backend:agents is [] before a query and the init's list after one; the setting limits it", async () => {
+  const b = await load();
+  const listed = () => b.core.handlers.call("backend:agents", "claude-code") as string[];
+  assert.deepEqual(listed(), [], "no query yet: no list seen");
+  await ask(b, { query: "q" });
+  assert.deepEqual(listed(), ["claude", "Explore", "general-purpose", "orchestrator", "vibe-coder"], "the init's list");
+
+  const c = await load({ settings: { agents: ["orchestrator"] } });
+  const listedC = () => c.core.handlers.call("backend:agents", "claude-code") as string[];
+  assert.deepEqual(listedC(), ["orchestrator"], "the setting, before any query");
+  await ask(c, { query: "q" });
+  assert.deepEqual(listedC(), ["orchestrator"], "the setting wins over the init's list");
 });
 
 test("config:switch-model sets the model for the next query and announces it", async () => {

@@ -6,11 +6,14 @@
 //   FAKE_CLAUDE_LOG = <file>   append its argv and cwd, then every record it
 //                              receives on stdin, and {"stdinClosed": true,
 //                              "afterBackground": <bool>} when stdin closes
-//                              (afterBackground: the background scenario had
+//                              (afterBackground: a background scenario had
 //                              sent its second result)
 //
 // The session is the one --resume names (forked with --fork-session: its id
-// plus "-fork"), else "sess-new". A prompt's last line says what happens:
+// plus "-fork"), else "sess-new" — with --agent=<name>, "sess-new-<name>".
+// Every init carries the fixed list of agents claude loaded for the folder:
+// ["claude", "Explore", "general-purpose", "orchestrator", "vibe-coder"].
+// A prompt's last line says what happens:
 //   (anything)  streams "echo: <line>" as text
 //   think       streams thinking, then text
 //   tool        runs a Bash tool (ls), then text
@@ -25,6 +28,12 @@
 //               subagent's messages, the emptied task list and a second turn
 //               with its own result. It does not leave on stdin close while
 //               the task is pending; an interrupt ends the turn early
+//   background-early  like background, but the task finishes before the main
+//               result: its task_notification (run_id "run-1", the same id
+//               sent twice) comes first, and the turn it starts follows
+//               ~300 ms later — also if stdin closed meanwhile — ending in a
+//               result whose origin is {kind: "task-notification", runId:
+//               "run-1"}
 // The assistant message of a turn has the uuid "u-<line>" (a second turn:
 // "u-<line>-2"). Main-chain messages have parent_tool_use_id null; the
 // background scenario's subagent messages have it set, with uuids "u-sub-1"
@@ -45,7 +54,11 @@ const flag = (name) => {
   return args[at].includes("=") ? args[at].slice(name.length + 1) : args[at + 1];
 };
 const resumed = flag("--resume");
-const session = resumed ? (args.includes("--fork-session") ? `${resumed}-fork` : resumed) : "sess-new";
+const agent = flag("--agent");
+const session = resumed ? (args.includes("--fork-session") ? `${resumed}-fork` : resumed) : agent ? `sess-new-${agent}` : "sess-new";
+
+// All agents claude loaded for the folder, as every init reports them.
+const AGENTS = ["claude", "Explore", "general-purpose", "orchestrator", "vibe-coder"];
 
 const send = (record) => process.stdout.write(JSON.stringify(record) + "\n");
 const delta = (index, d) => send({ type: "stream_event", event: { type: "content_block_delta", index, delta: d } });
@@ -73,7 +86,7 @@ let stdinClosed = false;
 
 async function answer(content) {
   const line = String(content).trim().split("\n").at(-1);
-  send({ type: "system", subtype: "init", session_id: session, cwd: process.cwd() });
+  send({ type: "system", subtype: "init", session_id: session, cwd: process.cwd(), agents: AGENTS });
   const uuid = `u-${line}`;
   switch (line) {
     case "think":
@@ -136,10 +149,39 @@ async function answer(content) {
       send({ type: "assistant", uuid: "u-sub-1", session_id: session, parent_tool_use_id: "agent-1", message: { role: "assistant", content: [{ type: "text", text: "(subagent message)" }, { type: "tool_use", id: "sub-tool-1", name: "Bash", input: { command: "ls" } }] } });
       send({ type: "user", uuid: "u-sub-2", session_id: session, parent_tool_use_id: "agent-1", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "sub-tool-1", content: "sub output", is_error: false }] } });
       send({ type: "system", subtype: "background_tasks_changed", tasks: [] });
-      send({ type: "system", subtype: "init", session_id: session, cwd: process.cwd() });
+      send({ type: "system", subtype: "init", session_id: session, cwd: process.cwd(), agents: AGENTS });
       text(0, "second turn. ");
       send({ type: "assistant", uuid: `${uuid}-2`, session_id: session, parent_tool_use_id: null, message: { role: "assistant", content: [{ type: "text", text: "(whole message)" }] } });
       result({ origin: { kind: "task-notification", task_id: "task-1" } });
+      backgroundPending = false;
+      backgroundFinished = true;
+      // stdin may have closed meanwhile: leave now, else when it closes (or
+      // after a while, so a client keeping it open cannot hang the test).
+      if (stdinClosed) process.exit(interrupted ? 1 : 0);
+      setTimeout(() => process.exit(interrupted ? 1 : 0), 2000);
+      return;
+    }
+    case "background-early": {
+      // The task finishes before the main turn's result: its notification
+      // comes first, and the turn it starts runs after the main result.
+      send({ type: "system", subtype: "background_tasks_changed", tasks: [{ id: "task-1", tool_use_id: "agent-1", status: "running" }] });
+      text(0, "main turn. ");
+      send({ type: "assistant", uuid, session_id: session, parent_tool_use_id: null, message: { role: "assistant", content: [{ type: "text", text: "(whole message)" }] } });
+      // The task is done before the main result: the emptied list and the
+      // notification of it.
+      send({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+      send({ type: "system", subtype: "task_notification", run_id: "run-1", status: "completed", task_id: "task-1" });
+      result();
+      backgroundPending = true;
+      await sleep(300);
+      // The same run id can come twice; both copies precede the turn's result.
+      send({ type: "system", subtype: "task_notification", run_id: "run-1", status: "completed", task_id: "task-1" });
+      // The turn the notification starts, on this same process — also if
+      // stdin closed meanwhile.
+      send({ type: "system", subtype: "init", session_id: session, cwd: process.cwd(), agents: AGENTS });
+      text(0, "second turn. ");
+      send({ type: "assistant", uuid: `${uuid}-2`, session_id: session, parent_tool_use_id: null, message: { role: "assistant", content: [{ type: "text", text: "(whole message)" }] } });
+      result({ origin: { kind: "task-notification", runId: "run-1", task_id: "task-1" } });
       backgroundPending = false;
       backgroundFinished = true;
       // stdin may have closed meanwhile: leave now, else when it closes (or
