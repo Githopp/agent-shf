@@ -192,7 +192,7 @@ test("a tool that really ran still draws its ✓", () => {
 // ── Output modes (clean) ─────────────────────────────────────────
 
 /** Start settings from `mode` on disk; the renderer reads it when it activates. */
-function startIn(mode: "clean" | "normal" | "full"): void {
+function startIn(mode: "clean" | "think" | "normal" | "full"): void {
   writeFileSync(join(TEST_HOME, "settings.json"), JSON.stringify({ outputMode: mode }), "utf8");
   reloadSettings();
 }
@@ -236,6 +236,85 @@ test("clean still draws a staged command at your prompt", () => {
   assert.match(staged[0]!, /at your prompt:.*ls -la/);
   assert.doesNotMatch(h.written.join(""), /✓/);
   h.bus.emit("agent:processing-done", {});
+  h.kill();
+  startIn("normal");
+});
+
+/** What was drawn, without colours or the spinner's carriage returns. */
+function plain(drawn: string): string {
+  return drawn.replace(/\x1b\[[\d;?]*[A-Za-z]/g, "").replace(/\r/g, "");
+}
+
+/** A hidden tool call in clean or think: started and done. */
+function hiddenTool(h: Harness, id: string): void {
+  h.bus.emit("agent:tool-started", { title: "bash", name: "bash", toolCallId: id, kind: "execute", rawInput: { command: "echo hi" } });
+  h.bus.emit("agent:tool-output-chunk", { toolCallId: id, chunk: "hello from the command\n" });
+  h.bus.emit("agent:tool-output", { toolCallId: id });
+  h.bus.emit("agent:tool-completed", { toolCallId: id, exitCode: 0 });
+}
+
+test("think draws the query box, the thinking and the answer, nothing about the tools or the usage", () => {
+  startIn("think");
+  const h = harness();
+  h.bus.emit("agent:query", { query: "what changed" });
+  h.bus.emit("agent:thinking-chunk", { text: "let me look at the files" });
+  hiddenTool(h, "call-1");
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "the answer" }] });
+  h.bus.emit("agent:usage", { prompt_tokens: 1234, completion_tokens: 56 });
+  h.bus.emit("agent:response-done", { response: "the answer" });
+  h.bus.emit("agent:processing-done", {});
+
+  const drawn = plain(h.written.join(""));
+  assert.match(drawn, /what changed/, "the query box");
+  assert.match(drawn, /let me look at the files\n *─+\n *the answer/, `the thinking, a rule, the answer:\n${drawn}`);
+  assert.doesNotMatch(drawn, /bash|echo hi|✓/, "no tool line");
+  assert.doesNotMatch(drawn, /hello from the command/, "no tool output");
+  assert.doesNotMatch(drawn, /⬆|ctx:/, "no usage line");
+  h.kill();
+  startIn("normal");
+});
+
+test("after a hidden tool, clean and think start what comes next on a new paragraph", () => {
+  startIn("clean");
+  let h = harness();
+  h.bus.emit("agent:query", { query: "what changed" });
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "Let me check the config." }] });
+  hiddenTool(h, "call-1");
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "The answer." }] });
+  h.bus.emit("agent:processing-done", {});
+  let drawn = plain(h.written.join(""));
+  assert.match(drawn, /Let me check the config\.\n *\n *The answer\./, `clean: two paragraphs:\n${drawn}`);
+  h.kill();
+
+  startIn("think");
+  h = harness();
+  h.bus.emit("agent:query", { query: "what changed" });
+  hiddenTool(h, "call-1");
+  h.bus.emit("agent:thinking-chunk", { text: "first I think" });
+  hiddenTool(h, "call-2");
+  h.bus.emit("agent:thinking-chunk", { text: "then I think more\n\n" });
+  hiddenTool(h, "call-3");
+  h.bus.emit("agent:thinking-chunk", { text: "and once more" });
+  h.bus.emit("agent:processing-done", {});
+  drawn = plain(h.written.join(""));
+  assert.match(drawn, /─+\n *first I think\n/, `think: no blank line before the first thought:\n${drawn}`);
+  assert.match(drawn, /first I think\n *\n *then I think more\n *\n *and once more/, `think: one blank line between thoughts:\n${drawn}`);
+  h.kill();
+  startIn("normal");
+});
+
+test("leaving think mid-thought ends the thinking under its rule", () => {
+  startIn("think");
+  const h = harness();
+  h.bus.emit("agent:query", { query: "what changed" });
+  h.bus.emit("agent:thinking-chunk", { text: "half a thought" });
+  h.bus.emit("output:mode", { mode: "clean" });
+  h.bus.emit("agent:thinking-chunk", { text: " and the rest of it" });
+  h.bus.emit("agent:response-chunk", { blocks: [{ type: "text", text: "the answer" }] });
+  h.bus.emit("agent:processing-done", {});
+  const drawn = plain(h.written.join(""));
+  assert.match(drawn, /half a thought\n *─+\n *the answer/, `the rule between:\n${drawn}`);
+  assert.doesNotMatch(drawn, /the rest of it/, "clean draws no more thinking");
   h.kill();
   startIn("normal");
 });

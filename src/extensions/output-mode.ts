@@ -1,10 +1,11 @@
 /**
  * Output modes: how much of a turn is drawn (`outputMode` in settings).
  *
- * `/output clean|normal|full|focus` picks one and saves it, like `/theme`;
- * `/output` alone says the current mode. The `output` and `focus` sections
- * of `/settings` set the same two settings from menus. Ctrl-O cycles normal → clean → focus →
- * full → normal. `/focus` toggles focus and picks how its frame moves
+ * `/output clean|think|normal|full|focus` picks one and saves it, like
+ * `/theme`; `/output` alone says the current mode. The `output` and `focus`
+ * sections of `/settings` set the same two settings from menus. Ctrl-O cycles
+ * normal → think → clean → focus → full → normal. `/focus` toggles focus and
+ * picks how its frame moves
  * (`focusAnimation` in settings). The renderer draws from `output:mode` and
  * `output:focus-animation` (and the settings at startup); this extension only
  * owns the choice.
@@ -12,11 +13,11 @@
 import type { ExtensionContext } from "../shell/host-types.js";
 import { getSettings, updateSettings } from "../core/settings.js";
 
-/** `clean`: the query box, the answer and errors; `normal`: everything;
- *  `full`: like normal, with thinking text; `focus`: while the agent works
- *  only the question's box, its frame animated, and the prompt, then the
- *  answer in one piece. */
-export type OutputMode = "clean" | "normal" | "full" | "focus";
+/** `clean`: the query box, the answer and errors; `think`: like clean, with
+ *  the thinking text streamed; `normal`: everything; `full`: like normal,
+ *  with thinking text; `focus`: while the agent works only the question's
+ *  box, its frame animated, and the prompt, then the answer in one piece. */
+export type OutputMode = "clean" | "think" | "normal" | "full" | "focus";
 
 /** How the frame of the question's box moves in focus while the agent works:
  *  `light` a light runs around the frame, `pulse` the whole frame slowly
@@ -32,17 +33,19 @@ declare module "../core/event-bus.js" {
   }
 }
 
-const MODES: OutputMode[] = ["clean", "normal", "full", "focus"];
+const MODES: OutputMode[] = ["clean", "think", "normal", "full", "focus"];
 
 /** The order Ctrl-O walks, from the most drawn to the least and round again:
- *  full → normal → clean → focus → full. It goes on from the saved mode. */
-const CYCLE: OutputMode[] = ["full", "normal", "clean", "focus"];
+ *  full → normal → think → clean → focus → full. It goes on from the saved
+ *  mode. */
+const CYCLE: OutputMode[] = ["full", "normal", "think", "clean", "focus"];
 
 const ANIMATIONS: FocusAnimation[] = ["light", "pulse", "off"];
 
 /** Each mode in a few words, for the /settings output menu. */
 const MODE_TEXT: Record<OutputMode, string> = {
   clean: "your question and the answer only",
+  think: "your question, the agent's thinking and the answer",
   normal: "the agent's work too, long output cut",
   full: "nothing cut: thinking, each call's arguments, whole output",
   focus: "only your question while the agent works, then the answer",
@@ -162,7 +165,7 @@ export default function activate(ctx: ExtensionContext): void {
     },
   });
 
-  // Modes complete (/output c → /output clean; all four after a space) and so
+  // Modes complete (/output c → /output clean; all five after a space) and so
   // do the focus animations once a prefix is typed (/focus p → /focus pulse),
   // the active one marked.
   bus.onPipe("autocomplete:request", (payload) => {

@@ -17,7 +17,7 @@ const { default: activateOutputMode } = await import("../../src/extensions/outpu
 const { reloadSettings } = await import("../../src/core/settings.js");
 type AppConfig = import("../../src/shell/host-types.js").AppConfig;
 
-type Mode = "clean" | "normal" | "full" | "focus";
+type Mode = "clean" | "think" | "normal" | "full" | "focus";
 
 /** A core with /output and /focus loaded, starting from `mode` on disk. */
 function setup(mode: Mode = "normal", more: Record<string, unknown> = {}) {
@@ -53,28 +53,41 @@ test("/output clean saves the mode and announces it", () => {
   assert.deepEqual(s.errors, []);
 });
 
+test("/output think saves the mode and announces it", () => {
+  const s = setup();
+  s.run("think");
+  assert.equal(saved(), "think");
+  assert.deepEqual(s.modes, ["think"], "the renderer hears about it");
+  assert.deepEqual(s.infos, ["Output: think (saved as default)"]);
+  assert.deepEqual(s.errors, []);
+});
+
 test("/output alone says the current mode and the options", () => {
   const s = setup("full");
   s.run("");
-  assert.deepEqual(s.infos, ["Output: full. Modes: clean, normal, full, focus"]);
+  assert.deepEqual(s.infos, ["Output: full. Modes: clean, think, normal, full, focus"]);
   assert.deepEqual(s.modes, [], "saying it changes nothing");
 });
 
-test("Ctrl-O cycles normal → clean → focus → full → normal, saving each", () => {
+test("Ctrl-O cycles normal → think → clean → focus → full → normal, saving each", () => {
   const s = setup("normal");
   s.key("\x0f");
-  assert.deepEqual(s.modes, ["clean"]);
+  assert.deepEqual(s.modes, ["think"]);
+  assert.equal(saved(), "think");
+  s.key("\x0f");
+  assert.deepEqual(s.modes, ["think", "clean"]);
   assert.equal(saved(), "clean");
   s.key("\x0f");
-  assert.deepEqual(s.modes, ["clean", "focus"]);
+  assert.deepEqual(s.modes, ["think", "clean", "focus"]);
   assert.equal(saved(), "focus");
   s.key("\x0f");
-  assert.deepEqual(s.modes, ["clean", "focus", "full"]);
+  assert.deepEqual(s.modes, ["think", "clean", "focus", "full"]);
   assert.equal(saved(), "full");
   s.key("\x0f");
-  assert.deepEqual(s.modes, ["clean", "focus", "full", "normal"]);
+  assert.deepEqual(s.modes, ["think", "clean", "focus", "full", "normal"]);
   assert.equal(saved(), "normal");
   assert.deepEqual(s.infos, [
+    "Output: think (saved as default)",
     "Output: clean (saved as default)",
     "Output: focus (saved as default)",
     "Output: full (saved as default)",
@@ -82,7 +95,7 @@ test("Ctrl-O cycles normal → clean → focus → full → normal, saving each"
   ]);
   // Another key leaves the mode alone.
   s.key("\x14");
-  assert.deepEqual(s.modes, ["clean", "focus", "full", "normal"]);
+  assert.deepEqual(s.modes, ["think", "clean", "focus", "full", "normal"]);
 });
 
 test("Ctrl-O goes on from the saved mode", () => {
@@ -95,7 +108,7 @@ test("Ctrl-O goes on from the saved mode", () => {
 test("an unknown mode is refused and nothing is saved", () => {
   const s = setup("normal");
   s.run("loud");
-  assert.deepEqual(s.errors, ["Unknown output mode: loud. Modes: clean, normal, full, focus"]);
+  assert.deepEqual(s.errors, ["Unknown output mode: loud. Modes: clean, think, normal, full, focus"]);
   assert.equal(saved(), "normal");
   assert.deepEqual(s.modes, []);
 });
@@ -104,9 +117,10 @@ test("the modes complete once typed, the active one marked", () => {
   const s = setup("normal");
   const ask = (args: string) => s.bus.emitPipe("autocomplete:request", { buffer: `/output ${args}`, command: "/output", commandArgs: args, items: [] }).items as { name: string; active?: boolean }[];
   const all = ask("");
-  assert.deepEqual(all.map((i) => i.name), ["/output clean", "/output normal", "/output full", "/output focus"]);
+  assert.deepEqual(all.map((i) => i.name), ["/output clean", "/output think", "/output normal", "/output full", "/output focus"]);
   assert.deepEqual(all.filter((i) => i.active).map((i) => i.name), ["/output normal"]);
   assert.deepEqual(ask("c").map((i) => i.name), ["/output clean"]);
+  assert.deepEqual(ask("t").map((i) => i.name), ["/output think"]);
   assert.deepEqual(ask("x"), []);
 });
 
@@ -209,9 +223,10 @@ test("/settings output lists the modes with what each draws; a pick sets and sav
   }).items as { name: string; description?: string; active?: boolean }[];
   assert.equal(ask("").find((i) => i.name === "/settings output")?.description, "normal — how much of a turn is drawn (Ctrl-O cycles it)");
   const rows = ask("output ");
-  assert.deepEqual(rows.map((i) => i.name), ["/settings output clean", "/settings output normal", "/settings output full", "/settings output focus"]);
+  assert.deepEqual(rows.map((i) => i.name), ["/settings output clean", "/settings output think", "/settings output normal", "/settings output full", "/settings output focus"]);
   assert.deepEqual(rows.filter((i) => i.active).map((i) => i.name), ["/settings output normal"]);
   assert.match(rows[0]!.description!, /^your question and the answer only/);
+  assert.match(rows[1]!.description!, /^your question, the agent.s thinking and the answer/);
   s.bus.emit("command:execute", { name: "/settings", args: "output full" });
   assert.equal(saved(), "full");
   assert.deepEqual(s.modes, ["full"]);

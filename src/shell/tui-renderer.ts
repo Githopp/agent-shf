@@ -78,6 +78,11 @@ interface RenderState {
   hadToolCalls: boolean;
   /** Tracks the last content kind rendered for gap injection. */
   lastContentKind: "text" | "tool" | "diff" | "code" | "info" | null;
+  /** Where the response's text stands against the steps clean and think
+   *  hide: `fresh` nothing drawn since the response began, `drawn` text or
+   *  thinking drawn, `break` a hidden tool ran after it — what comes next
+   *  starts a new paragraph instead of running on from the text before. */
+  paragraph: "fresh" | "drawn" | "break";
 
   // ── Spinner ──
   spinner: SpinnerState | null;
@@ -169,6 +174,7 @@ function createRenderState(): RenderState {
     renderer: null,
     hadToolCalls: false,
     lastContentKind: null,
+    paragraph: "fresh",
     spinner: null,
     spinnerLabel: "",
     spinnerOpts: {},
@@ -217,12 +223,15 @@ export default function activate(ctx: ExtensionContext): void {
 
   /** How much of a turn is drawn (the `outputMode` setting): `clean` keeps
    *  the query box, the answer with its code blocks, errors and staged
-   *  commands; `full` is `normal` with the thinking text shown. The
-   *  output-mode extension picks it and announces it on the bus. */
+   *  commands; `think` is `clean` with the thinking text shown; `full` is
+   *  `normal` with the thinking text shown. The output-mode extension picks
+   *  it and announces it on the bus. */
   let outputMode: OutputMode = getSettings().outputMode ?? "normal";
-  /** `s.showThinkingText` before `full` took it over. */
-  let thinkingBeforeFull = s.showThinkingText;
-  if (outputMode === "full") s.showThinkingText = true;
+  /** The modes that show the thinking text whatever Ctrl-T last said. */
+  function showsThinking(mode: OutputMode): boolean { return mode === "full" || mode === "think"; }
+  /** `s.showThinkingText` before `full` or `think` took it over. */
+  let thinkingBeforeShown = s.showThinkingText;
+  if (showsThinking(outputMode)) s.showThinkingText = true;
   bus.on("output:mode", ({ mode }) => setOutputMode(mode));
 
   /** The time the drawing code sees: Date.now(), except while a focus
@@ -238,14 +247,20 @@ export default function activate(ctx: ExtensionContext): void {
 
   function setOutputMode(mode: OutputMode): void {
     if (mode === outputMode) return;
-    const wasFull = outputMode === "full";
+    const wasShown = showsThinking(outputMode);
     const wasFocus = outputMode === "focus";
     outputMode = mode;
-    if (mode === "full") {
-      thinkingBeforeFull = s.showThinkingText;
+    if (showsThinking(mode)) {
+      if (!wasShown) thinkingBeforeShown = s.showThinkingText;
       s.showThinkingText = true;
-    } else if (wasFull) {
-      s.showThinkingText = thinkingBeforeFull;
+    } else if (wasShown) {
+      // Thinking that was streaming ends under its rule here: the answer
+      // must not run on from its last line.
+      if (s.showThinkingText && !thinkingBeforeShown && s.isThinking) {
+        closeThinkingText();
+        startThinkingSpinner();
+      }
+      s.showThinkingText = thinkingBeforeShown;
     }
     // Focus takes effect at once, mid-turn too — but only with a footer to
     // show the question in; without one it keeps drawing like clean, as today.
@@ -261,8 +276,13 @@ export default function activate(ctx: ExtensionContext): void {
   /** `clean` hides the agent's work: no thinking, no tool lines, no tool
    *  output, no diffs, no usage. `focus` draws exactly like it wherever there
    *  is no footer to show the question in (a headless renderer, a redirected
-   *  stream, a session whose dock never opened). */
-  function hidesWork(): boolean { return outputMode === "clean" || outputMode === "focus"; }
+   *  stream, a session whose dock never opened). `think` hides the same,
+   *  except the thinking (see hidesThinking). */
+  function hidesWork(): boolean { return outputMode === "clean" || outputMode === "focus" || outputMode === "think"; }
+
+  /** `clean` and `focus` draw no thinking at all: neither the text nor the
+   *  spinner's "thought" line. */
+  function hidesThinking(): boolean { return outputMode === "clean" || outputMode === "focus"; }
 
   /** How the focus frame moves (`focusAnimation` in settings): `/focus
    *  light|pulse|off` announces the new one on the bus. */
@@ -454,7 +474,7 @@ export default function activate(ctx: ExtensionContext): void {
     }
     // clean draws no thinking at all: neither the text nor the spinner's
     // "thought" line (the spinner started with the query keeps running).
-    if (hidesWork()) return;
+    if (hidesThinking()) return;
     s.thinkingPending = true;
     if (!s.isThinking) {
       s.isThinking = true;
@@ -465,6 +485,7 @@ export default function activate(ctx: ExtensionContext): void {
       if (!s.renderer) startAgentResponse();
       if (e.text) {
         s.thinkingPending = false;
+        breakAfterHiddenStep();
         // Wrap each sub-line so dim survives \n boundaries in the renderer.
         const wrapped = `${p.dim}${e.text.replace(/\n/g, `${p.reset}\n${p.dim}`)}${p.reset}`;
         s.renderer!.push(wrapped);
@@ -638,12 +659,18 @@ export default function activate(ctx: ExtensionContext): void {
       s.renderer!.flush();
       s.renderer!.writeLine(stagedCommandLine(command));
       drain();
+      s.paragraph = "drawn";
       startThinkingSpinner();
       return;
     }
 
-    // clean draws no tool lines: the spinner keeps going as it was.
-    if (hidesWork()) return;
+    // clean and think draw no tool lines: the spinner runs while the tool
+    // does, and what is drawn next starts a new paragraph.
+    if (hidesWork()) {
+      if (s.paragraph === "drawn") s.paragraph = "break";
+      if (!s.spinner) startThinkingSpinner();
+      return;
+    }
 
     if (e.title === "user_shell") {
       stopCurrentSpinner();
@@ -927,6 +954,7 @@ export default function activate(ctx: ExtensionContext): void {
   function startAgentResponse(): void {
     s.renderer = new MarkdownRenderer(cappedW(), contentCap());
     s.hadToolCalls = false;
+    s.paragraph = "fresh";
     const border: string | null = ctx.call("tui:response-border", "top", cappedW());
     if (border) s.renderer.writeLine(border);
     drain();
@@ -940,19 +968,36 @@ export default function activate(ctx: ExtensionContext): void {
    */
   let lastEmittedLineBlank = false;
 
-  function contentGap(kind: "text" | "tool" | "diff" | "code" | "info"): void {
+  /** True when it wrote a gap. */
+  function contentGap(kind: "text" | "tool" | "diff" | "code" | "info"): boolean {
+    let wrote = false;
     if (s.lastContentKind) {
       const gap: string | null = ctx.call("tui:render-content-gap", s.lastContentKind, kind);
       if (gap) {
         if (s.renderer) { s.renderer.flush(); drain(); }
         out().write(gap);
+        wrote = true;
       }
     }
     s.lastContentKind = kind;
+    return wrote;
+  }
+
+  /** In clean and think a hidden tool ran since text or thinking was last
+   *  drawn: what comes next starts a new paragraph, or it would run on from
+   *  the line before the tool ("…the config.The answer"). The renderer drops
+   *  the blank line when the text before already ended with one. */
+  function breakAfterHiddenStep(): void {
+    if (s.paragraph === "break" && s.renderer) {
+      s.renderer.flush();
+      s.renderer.writeLine("");
+      drain();
+    }
+    s.paragraph = "drawn";
   }
 
   function showCollapsedThinking(): void {
-    if (hidesWork()) return;   // clean draws no thinking at all
+    if (hidesThinking()) return;   // clean draws no thinking at all
     if (s.thinkingPending && !s.showThinkingText) {
       // Just clear the pending flag — the spinner already indicates thinking.
       // No need for a separate "… thinking" label that clutters the output.
@@ -1005,19 +1050,26 @@ export default function activate(ctx: ExtensionContext): void {
     s.hadToolCalls = false;
     if (s.isThinking) {
       s.isThinking = false;
-      if (s.showThinkingText && s.renderer) {
-        s.renderer.flush();
-        const w = Math.min(80, out().columns);
-        s.renderer.writeLine(`${p.dim}${"─".repeat(w)}${p.reset}`);
-        drain();
-      }
+      if (s.showThinkingText) closeThinkingText();
     }
     showCollapsedThinking();
     stopCurrentSpinner();
     if (!s.renderer) startAgentResponse();
-    contentGap("text");
+    if (contentGap("text")) s.paragraph = "drawn";
+    breakAfterHiddenStep();
     s.renderer!.push(text);
     drain();
+  }
+
+  /** End the streamed thinking text under a thin rule: what comes next does
+   *  not run on from its last line, and needs no paragraph break of its own. */
+  function closeThinkingText(): void {
+    if (!s.renderer) return;
+    s.renderer.flush();
+    const w = Math.min(80, out().columns);
+    s.renderer.writeLine(`${p.dim}${"─".repeat(w)}${p.reset}`);
+    drain();
+    s.paragraph = "drawn";
   }
 
   define("render:code-block", (language: string, code: string, width: number) => {
@@ -1831,12 +1883,7 @@ export default function activate(ctx: ExtensionContext): void {
       s.renderer!.writeLine(`${p.dim}Thinking (ctrl+t to collapse)${p.reset}`);
       drain();
     } else {
-      if (s.renderer) {
-        s.renderer.flush();
-        const w = Math.min(80, out().columns);
-        s.renderer.writeLine(`${p.dim}${"─".repeat(w)}${p.reset}`);
-        drain();
-      }
+      closeThinkingText();
       startThinkingSpinner();
     }
   }
