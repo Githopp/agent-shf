@@ -121,8 +121,9 @@ usual.
 .TP
 .B Ctrl-O
 Cycle how much of a turn is drawn, at the shell prompt, in an agent prompt and
-while an agent works: \fBnormal\fR, \fBclean\fR (the question and the answer
-only), \fBfocus\fR (while the agent works, only your question in a box whose
+while an agent works: \fBnormal\fR, \fBthink\fR (the question, the thinking
+text as it streams, dimmed, and the answer; no tool lines), \fBclean\fR (the
+question and the answer only), \fBfocus\fR (while the agent works, only your question in a box whose
 frame keeps moving, and the prompt line under it; the turn is drawn in one
 piece when it ends, the box keeping the time it took), \fBfull\fR (everything:
 the thinking text, each tool call's exact arguments under its line, every line
@@ -140,7 +141,7 @@ disables it in the provider's \fBmodels\fR setting), \fB/settings\fR (menus for
 the keys, your backend, the theme, the output mode, the focus animation and
 the fetched models, see \fBMODES AND PRESETS\fR), \fB/backend\fR (switch your
 backend, as \fB/settings backend\fR does), \fB/output\fR (how much of a turn is drawn:
-\fBclean\fR, \fBnormal\fR, \fBfull\fR or \fBfocus\fR; alone it says which, with a
+\fBclean\fR, \fBthink\fR, \fBnormal\fR, \fBfull\fR or \fBfocus\fR; alone it says which, with a
 mode it sets and saves it), \fB/focus\fR (alone it turns \fBfocus\fR on and off;
 with \fBlight\fR, \fBpulse\fR or \fBoff\fR it picks how the frame of the
 question's box moves, saved as the \fBfocusAnimation\fR setting, and turns focus

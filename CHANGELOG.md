@@ -406,6 +406,15 @@ Releases before this file are recorded in the git tags and GitHub releases.
   the end; out of it, what the agent did while hidden is drawn at once in the
   new mode, with its real times, and the turn goes on live. A turn without a
   footer (not asked from a mode) draws `focus` like `clean`.
+- Output mode `think`: `clean` with the agent's thinking. `/output think`,
+  `/settings output` and Ctrl-O (now `normal` → `think` → `clean` → `focus`
+  → `full` → `normal`) pick it. It draws the question, the thinking text as
+  the backend streams it (dimmed, as in `full`), the text the agent writes
+  between steps and the answer under a thin rule; no tool lines, tool output,
+  diffs or usage line. A hidden tool call between two stretches of thinking
+  leaves a blank line, and the spinner runs while the tool does. Ctrl-T
+  still collapses the thinking; leaving `think` puts it back as it was, and
+  leaving it while the agent thinks ends the thinking under its rule.
 
 ### Changed
 
@@ -515,6 +524,11 @@ Releases before this file are recorded in the git tags and GitHub releases.
   protected files.
 
 ### Fixed
+
+- `clean` no longer glues the agent's text across a tool call it hides: what
+  it wrote before the call and after it ran on in one line ("…the
+  config.The answer."); now the text after starts a new paragraph, and the
+  spinner runs while the hidden tool does (it stopped once text was drawn).
 
 - claude-code: the bridge waits for its background subagents. Claude Code runs
   the subagents it starts in the background; the main turn ends while they

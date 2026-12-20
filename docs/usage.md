@@ -754,16 +754,31 @@ session, an overlay — has no footer and draws as before.
 |---|---|
 | `normal` | the default, as before: the query box, the thinking, the tool lines and their output, the answer, the usage line (tokens, context, and the time the turn took: `⬆ 1234  ⬇ 56  ctx: 1.2k/128k (1%) · 12s`; a backend that reports no usage, such as a bridge, gets the time alone). Its caps stay: tool output cut to `maxCommandOutputLines` lines, read output to `readOutputMaxLines`, diffs to `diffMaxLines`, and five members of a read or search batch |
 | `clean` | the question and the answer only: no thinking, no tool lines or tool output, no usage line; a staged command still shows |
+| `think` | `clean` with the thinking: the question, the agent's thinking text as it streams (dimmed), the text it writes between steps, and the answer under a thin rule; no tool lines or tool output, no usage line; a staged command still shows. It shows what the backend streams as thinking: ash's model, Claude Code, pi or an ACP agent such as Vibe |
 | `full` | everything, nothing cut: the thinking text, each tool call's exact arguments under its line (pretty-printed JSON; a lone command as `$ <command>`), every line of the tool's output (no `… more lines`), whole diffs and every member of a read or search batch; long lines wrap instead of being cut |
 | `focus` | while the agent works, nothing of the turn: your question in a box, framed in the colour of the key you asked with, and under it the prompt line you type in. When the turn ends it is drawn in one piece, as `clean` is: the question's box (with the time the turn took), the final answer, the commands it staged (`→ at your prompt: …`), errors and `(cancelled)` |
 
-`/output clean`, `/output normal`, `/output full` and `/output focus` set it
-and save it to `settings.json`; `/output` alone says which one is on. Ctrl-O
-cycles them without a command — `normal` → `clean` → `focus` → `full` →
-`normal`, going on from the saved mode — at the shell prompt, in an agent
-prompt and while an agent works.
-Ctrl-T still toggles just the thinking text; `full` turns it on, and leaving
-`full` puts it back as it was.
+`/output clean`, `/output think`, `/output normal`, `/output full` and
+`/output focus` set it and save it to `settings.json`; `/output` alone says
+which one is on. Ctrl-O cycles them without a command — `normal` → `think` →
+`clean` → `focus` → `full` → `normal`, going on from the saved mode — at the
+shell prompt, in an agent prompt and while an agent works.
+Ctrl-T still toggles just the thinking text; `full` and `think` turn it on,
+and leaving them puts it back as it was.
+
+`clean` and `think` hide the tool calls, so what comes after one starts on a
+new paragraph rather than running on from the text before it, and the spinner
+runs while the tool does:
+
+```
+  Let me check the config.
+
+  then I think more            (dimmed: thinking, in think)
+
+  and once more
+  ──────────────────────────
+  The answer.
+```
 
 In `focus` a turn asked from a mode draws nothing while the agent works: no
 thinking, no tool lines or their output, no diffs, no usage line, no streamed
@@ -802,7 +817,8 @@ the question's box; when the turn ends, the answer comes as above, without the
 question's box again. Out of `focus`, the footer shows the spinner again, and
 what the agent did while hidden is drawn at once, as the new mode draws it,
 with the times it really took; then the turn goes on live. Switching between
-`normal`, `full` and `clean` changes what is drawn from then on. A turn that
+`normal`, `think`, `full` and `clean` changes what is drawn from then on;
+leaving `think` while the agent thinks ends the thinking under its rule. A turn that
 is over stays as it was drawn. A turn with no footer, not asked from a mode,
 draws `focus` like `clean`.
 
@@ -1419,7 +1435,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `skillPaths` | `[]` | Extra directories to scan for skills (supports `~` expansion) |
 | `diagnose` | `false` | Enable the `diagnose` tool — lets the agent evaluate JS expressions against its own runtime state (introspection; agent already has bash, so this is convenience, not new capability) |
 | `startupBanner` | `true` | Show the startup banner (backend / model / extensions / skills) on launch |
-| `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before, tool output cut to its caps), `clean` (the question and the answer only: no thinking, no tool lines or their output, no usage line), `focus` (while the agent works only your question, in a framed box with the prompt line under it) or `full` (nothing cut: the thinking text, each tool call's exact arguments under its line, every line of its output, whole diffs and every batch member, long lines wrapped). `/output` and `/settings output` set it and save it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
+| `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before, tool output cut to its caps), `clean` (the question and the answer only: no thinking, no tool lines or their output, no usage line), `think` (`clean` with the thinking text streamed, dimmed, between the question and the answer), `focus` (while the agent works only your question, in a framed box with the prompt line under it) or `full` (nothing cut: the thinking text, each tool call's exact arguments under its line, every line of its output, whole diffs and every batch member, long lines wrapped). `/output` and `/settings output` set it and save it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
 | `focusAnimation` | `"light"` | How the frame of `focus` moves: `"light"` (a light runs around the frame, about one lap every 2.4 s), `"pulse"` (the whole frame slowly brightens and dims, every 2 s) or `"off"` (a still frame). `/focus light\|pulse\|off` sets it, saves it and turns focus on; `/settings focus` only sets and saves it. |
 | `promptIndicator` | `true` | Mark the terminal's title with `ash` (`✳ ash` while the agent works), name the open mode in it, and let the shell show the folder there: `ash ? history · fish ~/projects` while a mode's prompt is open or its turn runs (`✳` in front while it works), `ash · fish ~/projects` at the plain shell prompt. The sign is the one the prompt shows, and the label is left out when it is only `agent <key>` |
 | `agentModes` | `>` and `?` (explain) | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); `false` turns a built-in key off. `/settings keys` writes it for you; see [Agent modes and presets](#agent-modes-and-presets). |
@@ -1462,7 +1478,7 @@ This means you can run a failing command, then type `> fix this` and the agent k
 | `/backend [name]` | Switch your backend and save it as `defaultBackend`, as `/settings backend` does; alone, a menu of the installed backends |
 | `/theme [name]` | Switch the colour theme and save it: alone, to the next one (with `default` and `vibe`, a toggle); with a name, to that one |
 | `/thinking [level]` | Pick a reasoning effort from a menu, or set one directly (off, low, medium, high) |
-| `/output [clean\|normal\|full\|focus]` | How much of a turn is drawn; alone, the mode that is on. With a mode it is set and saved as `outputMode`; Ctrl-O cycles them |
+| `/output [clean\|think\|normal\|full\|focus]` | How much of a turn is drawn; alone, the mode that is on. With a mode it is set and saved as `outputMode`; Ctrl-O cycles them |
 | `/focus [light\|pulse\|off]` | Hide the agent's work while it runs: only your question, in a framed box, and the prompt line under it. Alone it turns `focus` on and off (off goes back to the mode that was on before); with an animation it sets and saves `focusAnimation` and turns focus on |
 | `/side [question]` | On ash, ask on the side in a panel over the terminal while main keeps working: the side runs read-only from the last finished answer, Enter in the panel asks a follow-up, Ctrl-C stops the side, Esc hides the panel; alone, an empty panel to type the question in. See [/side](#side-ask-on-the-side-in-a-panel-ash) |
 | `/compact` | Fire the compaction handler (a no-op stock — no strategy installed; active only with an installed `conversation:compact` advisor) |
