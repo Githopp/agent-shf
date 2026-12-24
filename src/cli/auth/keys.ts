@@ -2,6 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { CONFIG_DIR, getSettings, resolveSecret } from "../../core/settings.js";
+import { TokenStore } from "../../agent/extensions/codex-provider/auth.js";
 
 export const KEYS_PATH = path.join(CONFIG_DIR, "keys.json");
 
@@ -10,6 +11,8 @@ export interface ProviderAuthInfo {
   label: string;
   /** Conventional env var. Absent for user-declared providers. */
   envVar?: string;
+  /** Another name for the same key, read when `envVar` is unset. */
+  altEnvVar?: string;
   /** True for entries declared in settings.json (vs. a built-in). */
   custom?: boolean;
   /** True for ids only present in keys.json — likely owned by an extension
@@ -23,7 +26,9 @@ export const KNOWN_PROVIDERS: ProviderAuthInfo[] = [
   { id: "openai",          label: "OpenAI",          envVar: "OPENAI_API_KEY" },
   { id: "openrouter",      label: "OpenRouter",      envVar: "OPENROUTER_API_KEY" },
   { id: "deepseek",        label: "DeepSeek",        envVar: "DEEPSEEK_API_KEY" },
-  { id: "zai-coding-plan", label: "Z.AI Coding Plan", envVar: "ZAI_API_KEY" },
+  { id: "zai-coding-plan", label: "Z.AI Coding Plan", envVar: "ZAI_API_KEY", altEnvVar: "ZHIPU_API_KEY" },
+  { id: "opencode",        label: "OpenCode",        envVar: "OPENCODE_API_KEY" },
+  { id: "ollama-cloud",    label: "Ollama Cloud",    envVar: "OLLAMA_API_KEY" },
 ];
 
 /** Built-ins + settings + keys.json. Sync, no extension load. */
@@ -80,6 +85,8 @@ export type KeySource = "settings" | "keys-file" | "env" | "none";
 export interface ResolvedKey {
   key: string | null;
   source: KeySource;
+  /** The variable the key came from, when `source` is "env". */
+  envVar?: string;
 }
 
 type KeysFile = Record<string, string>;
@@ -131,16 +138,23 @@ export function resolveApiKey(providerId: string): ResolvedKey {
   if (typeof fileKey === "string" && fileKey) return { key: fileKey, source: "keys-file" };
 
   const info = KNOWN_PROVIDERS.find((p) => p.id === providerId);
-  if (info?.envVar) {
-    const envKey = process.env[info.envVar];
-    if (envKey) return { key: envKey, source: "env" };
+  for (const envVar of [info?.envVar, info?.altEnvVar]) {
+    const envKey = envVar && process.env[envVar];
+    if (envKey) return { key: envKey, source: "env", envVar };
   }
 
   return { key: null, source: "none" };
 }
 
+/** A ChatGPT sign-in (/codex-login) is a provider without a key here: the
+ *  codex-provider extension registers it at startup from this same file. */
+function codexSignedIn(): boolean {
+  if (getSettings().disabledBuiltins.includes("codex-provider")) return false;
+  return new TokenStore(path.join(CONFIG_DIR, "codex-provider", "auth.json")).load() !== null;
+}
+
 export function anyProviderConfigured(): boolean {
   // openai-compatible activates on OPENAI_BASE_URL alone (keyless local servers).
   if (process.env.OPENAI_BASE_URL) return true;
-  return listAllProviders().some((p) => resolveApiKey(p.id).key);
+  return listAllProviders().some((p) => resolveApiKey(p.id).key) || codexSignedIn();
 }

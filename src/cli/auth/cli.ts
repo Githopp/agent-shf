@@ -9,6 +9,7 @@ import {
   listAllProvidersWithDiscovery,
   findProvider as findProviderById,
   type ProviderAuthInfo,
+  type ResolvedKey,
 } from "./keys.js";
 
 export async function runAuth(args: string[]): Promise<void> {
@@ -89,7 +90,7 @@ async function runLogin(providerArg: string | undefined): Promise<void> {
   console.log(`${p.success}✓${p.reset} Saved ${provider.label} key to ${KEYS_PATH}`);
   if (resolved.source !== "keys-file") {
     console.log(
-      `${p.warning}Note:${p.reset} an existing ${sourceLabel(resolved.source, provider)} entry ` +
+      `${p.warning}Note:${p.reset} an existing ${sourceLabel(resolved)} entry ` +
       `takes precedence; the stored key is shadowed until you remove it.`,
     );
   }
@@ -124,7 +125,7 @@ async function runList(): Promise<void> {
       ? `  ${p.dim}unattached${p.reset}`
       : "";
     if (resolved.key) {
-      console.log(`  ${p.success}●${p.reset} ${padded}  ${p.dim}(${sourceLabel(resolved.source, info)})${p.reset}${marker}`);
+      console.log(`  ${p.success}●${p.reset} ${padded}  ${p.dim}(${sourceLabel(resolved)})${p.reset}${marker}`);
     } else if (info.noAuth) {
       console.log(`  ${p.success}●${p.reset} ${padded}  ${p.dim}(no auth required)${p.reset}${marker}`);
     } else {
@@ -145,7 +146,7 @@ async function pickProvider(): Promise<ProviderAuthInfo | null> {
   providers.forEach((info, i) => {
     const resolved = resolveApiKey(info.id);
     const tag = resolved.key
-      ? `${p.dim}(currently from ${sourceLabel(resolved.source, info)})${p.reset}`
+      ? `${p.dim}(currently from ${sourceLabel(resolved)})${p.reset}`
       : info.noAuth
       ? `${p.dim}(no auth required)${p.reset}`
       : `${p.dim}(not configured)${p.reset}`;
@@ -234,11 +235,11 @@ function promptSecret(question: string): Promise<string> {
   });
 }
 
-function sourceLabel(source: string, info?: ProviderAuthInfo): string {
+function sourceLabel({ source, envVar }: ResolvedKey): string {
   switch (source) {
     case "settings": return "settings.json";
     case "keys-file": return "keys.json";
-    case "env": return info ? `$${info.envVar}` : "env var";
+    case "env": return `$${envVar}`;
     default: return source;
   }
 }

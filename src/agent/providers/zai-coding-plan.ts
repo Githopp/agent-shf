@@ -28,7 +28,7 @@ export default function activate(ctx: AgentContext): void {
   ctx.agent.providers.register({
     id: ID,
     // Getter: re-read on each provider refresh so key changes apply without restart.
-    get apiKey() { return resolveApiKey(ID).key ?? process.env.ZAI_API_KEY ?? process.env.ZHIPU_API_KEY; },
+    get apiKey() { return resolveApiKey(ID).key ?? undefined; },
     baseURL: BASE_URL,
     defaultModel: DEFAULT_MODELS[0].id,
     models: DEFAULT_MODELS,

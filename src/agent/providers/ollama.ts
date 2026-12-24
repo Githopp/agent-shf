@@ -16,14 +16,14 @@ const ECHO_REASONING_PATTERNS: RegExp[] = [/deepseek/i];
 const REASONING_LEVELS = ["off", "low", "medium", "high"];
 
 export default function activate(ctx: AgentContext): void {
-  const cloudKey = resolveApiKey("ollama-cloud").key ?? process.env.OLLAMA_API_KEY;
+  const cloudKey = resolveApiKey("ollama-cloud").key;
   const host = cloudKey
     ? "https://ollama.com"
     : (process.env.OLLAMA_HOST ?? "http://localhost:11434").replace(/\/$/, "");
   const id = cloudKey ? "ollama-cloud" : "ollama";
 
   // Cloud mode is fixed at activation; its key is re-read on each provider refresh.
-  const currentKey = () => cloudKey ? resolveApiKey("ollama-cloud").key ?? process.env.OLLAMA_API_KEY : "no-key";
+  const currentKey = () => cloudKey ? resolveApiKey("ollama-cloud").key ?? undefined : "no-key";
   const noAuth = !cloudKey;
   const baseURL = `${host}/v1`;
   const headers: Record<string, string> = {};

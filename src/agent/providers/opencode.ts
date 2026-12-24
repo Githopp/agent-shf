@@ -79,7 +79,7 @@ const REASONING_LEVELS = ["off", "low", "medium", "high"];
 
 export default function activate(ctx: AgentContext): void {
   // Re-read on each provider refresh so key changes apply without restart.
-  const currentKey = () => process.env.OPENCODE_API_KEY ?? resolveApiKey("opencode").key ?? undefined;
+  const currentKey = () => resolveApiKey("opencode").key ?? undefined;
   const apiKey = currentKey();
 
   ctx.agent.providers.configure("opencode", { reasoningParams });
