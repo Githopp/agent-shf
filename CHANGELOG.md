@@ -522,9 +522,27 @@ Releases before this file are recorded in the git tags and GitHub releases.
   used. The `opencode` and `opencode-go` model providers for ash (OpenCode
   Zen) stay, and so do `opencode.json` and `.opencode` in the jail's
   protected files.
+- The settings `historyMaxBytes`, `historyStartupEntries` and `diagnose`,
+  which nothing read any more. The dormant `rolling-history` has its own:
+  `"rolling-history": { "maxBytes", "prefetchEntries" }`.
+- Exports nothing used, from the public `agent-sh/utils/*`: `file-watcher`,
+  `ref-counter`, the colour constants in `ansi`, `renderDiffAsync`,
+  `dedupeToolResults`, `findToolCallIds`, `stubToolResults`,
+  `isQuietCommand` and `renderToolResult`.
 
 ### Fixed
 
+- ash starts with any built-in provider's key: with only `OPENCODE_API_KEY`,
+  `OLLAMA_API_KEY`, `ZHIPU_API_KEY` or a ChatGPT sign-in (`/codex-login`)
+  it said `no LLM provider configured` and refused. `agent-sh auth` lists
+  opencode and ollama-cloud, and a key in `settings.json` or `keys.json`
+  now goes before `OPENCODE_API_KEY`, as for the other providers.
+- ash-mcp-bridge stops its MCP servers when you leave agent-sh, and on
+  `/reload`, which used to start each one again next to the old one.
+- The docs told you to copy `interactive-prompts.ts` to
+  `~/.agent-sh/extensions/` for permission prompts. It cannot load from
+  there, so tools kept running without asking; name the file under
+  `extensions` in `settings.json` instead.
 - `clean` no longer glues the agent's text across a tool call it hides: what
   it wrote before the call and after it ran on in one line ("…the
   config.The answer."); now the text after starts a new paragraph, and the
