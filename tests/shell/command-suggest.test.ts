@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventBus } from "../../src/core/event-bus.js";
 import { activateCommandSuggest } from "../../src/extensions/command-suggest.js";
+import activateExample from "../../examples/extensions/command-suggest.js";
 import type { ToolDefinition } from "../../src/agent/types.js";
 
 function host(existing?: ToolDefinition) {
@@ -32,6 +33,15 @@ test("command suggestions are queued for the shell prompt instead of run by the 
 
   await tool!.execute({ command: "   " }, undefined, undefined);
   assert.deepEqual(queued, ["systemctl restart demo --now", ""]);
+});
+
+test("the example extension tells the model the same as the built-in it replaces", () => {
+  const builtin = host();
+  const example = host();
+  activateCommandSuggest(builtin.ctx as never);
+  activateExample(example.ctx as never);
+  assert.equal(example.tools[0]!.description, builtin.tools[0]!.description);
+  assert.deepEqual(example.tools[0]!.input_schema, builtin.tools[0]!.input_schema);
 });
 
 test("activating twice (or alongside the example extension) does not duplicate the tool", () => {
