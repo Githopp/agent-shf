@@ -4,9 +4,9 @@ import type { AppConfig } from "../shell/host-types.js";
 const HELP_TEXT = `agent-sh — a shell-first terminal where AI is one keystroke away
 
 Usage: agent-sh [options]
-       agent-sh init [--force]            Scaffold ~/.agent-sh/ (settings, examples, AGENTS.md)
+       agent-sh init [--force]            Scaffold ~/.agent-sh/ (settings.json, an example of it, extensions/)
        agent-sh install <spec> [--force] [--sync-deps] [--dev]
-                                          Install an extension (bundled name, file:, npm:, github:)
+                                          Install an extension (bundled name, or file:<path>)
                                           --sync-deps rewrites a stale agent-sh pin to the host version
                                           --dev links the extension against the running host's core (local development)
        agent-sh uninstall <name>          Remove an installed extension
@@ -30,7 +30,8 @@ Direct LLM API:
 
 General Options:
   --backend <name>    Agent backend to launch (e.g. ash, pi); overrides settings.defaultBackend for this session
-  --shell <path>      Shell to use (default: $SHELL or /bin/bash)
+  --shell <path>      Shell to use (default: the one agent-sh is started from,
+                      else $SHELL, else /bin/bash)
   --silent            Start without the banner; inside a running session, end
                       quietly (exit 1) instead of saying agent-sh already runs
   -p, --print [text]  Run one prompt without the shell/TUI, print the reply, and exit.

@@ -1409,7 +1409,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `--no-stdin` | — | With `-p`: don't read stdin |
 | `--silent` | — | Start without the startup banner; inside a running agent-sh session, exit 1 without the "already running" message. Warnings and errors are still printed |
 
-**Precedence** (highest to lowest): CLI flags → environment variables → provider profile in settings.json → defaults.
+**Precedence** (highest to lowest): CLI flags → provider profile in settings.json → `keys.json` (API keys stored by `agent-sh auth login`) → environment variables → defaults.
 
 ### General Settings
 
@@ -1430,6 +1430,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `maxCommandOutputLines` | `3` | Max tool output lines shown inline in TUI |
 | `readOutputMaxLines` | `10` | Max read tool output lines shown inline (0 = hidden) |
 | `diffMaxLines` | `Infinity` | Max diff lines rendered in the TUI. Defaults to no limit |
+| `newFilePreviewLines` | `5` | Lines shown of a file the agent creates |
 | `skillPaths` | `[]` | Extra directories to scan for skills (supports `~` expansion) |
 | `startupBanner` | `true` | Show the startup banner (backend / model / extensions / skills) on launch |
 | `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before, tool output cut to its caps), `clean` (the question and the answer only: no thinking, no tool lines or their output, no usage line), `think` (`clean` with the thinking text streamed, dimmed, between the question and the answer), `focus` (while the agent works only your question, in a framed box with the prompt line under it) or `full` (nothing cut: the thinking text, each tool call's exact arguments under its line, every line of its output, whole diffs and every batch member, long lines wrapped). `/output` and `/settings output` set it and save it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
@@ -1438,8 +1439,9 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `agentModes` | `>` and `?` (explain) | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); `false` turns a built-in key off. `/settings keys` writes it for you; see [Agent modes and presets](#agent-modes-and-presets). |
 | `agentPresets` | `[]` | Backend/model choices cycled with ↑/↓ in agent modes (history moves to Ctrl-P/Ctrl-N); see [Agent modes and presets](#agent-modes-and-presets). |
 | `toolMode` | `"api"` | How tools are presented to the LLM. `"api"` sends all tool schemas. `"deferred"` bundles extension tools behind a `use_extension(name, args)` meta-tool (saves prompt tokens, loses schema fidelity). `"deferred-lookup"` keeps extension schemas dormant until the model calls `load_tool(names[])` — loaded tools then become first-class on the next turn with full schemas. `"inline"` describes tools as text. |
+| `coreTools` | `[]` | With `toolMode` `"deferred"` or `"deferred-lookup"`: extension tools to send with their full schema all the same, like the built-in ones |
 | `disabledExtensions` | `[]` | Names of user extensions in `~/.agent-sh/extensions/` to skip when auto-discovering. Match by basename without extension for files (`"peer-mesh"` matches `peer-mesh.ts`) or by directory name for dir-style extensions (`"superash"` matches `superash/index.ts`). Avoids having to rename files to `.disabled`. |
-| `disabledBuiltins` | `[]` | Names of loader-managed built-in extensions to disable (`slash-commands`, `theme`, `file-autocomplete`, `codex-provider`). Note: `rolling-history` is dormant stock — no backend activates it, so it can't be "disabled" (or enabled) via settings |
+| `disabledBuiltins` | `[]` | Names of loader-managed built-in extensions to disable (`slash-commands`, `theme`, `output-mode`, `file-autocomplete`, `codex-provider`). Note: `rolling-history` is dormant stock — no backend activates it, so it can't be "disabled" (or enabled) via settings |
 
 ## Startup Banner
 

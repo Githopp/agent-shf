@@ -215,7 +215,7 @@ function forgetOldBridgeVersions(name: string): void {
 export async function runInstall(spec: string, opts: InstallOpts = {}): Promise<void> {
   if (!spec) {
     console.error(
-      "Usage: agent-sh install <name|file:|npm:|github:> [--force] [--sync-deps] [--dev]\n\n" +
+      "Usage: agent-sh install <name|file:path> [--force] [--sync-deps] [--dev]\n\n" +
         "Bundled extensions:\n" +
         listBundled()
           .map((n) => `  ${n}`)

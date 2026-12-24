@@ -129,10 +129,11 @@ Every level can be typed too: `/settings keys ? backend claude-code`, `/settings
 The ← picker, in an agent mode with the cursor at the start of the input:
   ←         h:on  rw  ash (strata/swift)  [think:high] ↕ ● ❯   ↑↓  thinking level (when the backend has one)
   ← ←       h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
+            on claude-code (rw or j), agent sits left of the model:  h:on  rw  [agent:none]  claude-code (opus) ↕ ● ❯   ↑↓  none → the agents
   ← ← ←     h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j → t   read-only, jailed, terminal only
             in j, w comes first:  h:on  j  [w:on]  ash … ◐ ❯   ↑↓  the jail's web on ⇄ off
   ← ← ← ←   [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
-  type  with the model highlighted: search the models (deeps → every deepseek)
+  type  with the model or the agent highlighted: search (deeps → every deepseek)
   →  back to the right (past the model: back to typing)
   ⏎  show the mode card · Esc  undo every change · changes are saved to settings.json
 ```
@@ -224,7 +225,7 @@ agent-sh auth login          # picks a provider interactively
 agent-sh                     # launches with the saved key
 ```
 
-Keys are written to `~/.agent-sh/keys.json` (chmod 0600). Resolution order is `settings.json` → `keys.json` → env var, so an env var or settings entry will still win when present. `auth login` also accepts any provider you declare under `providers` in `settings.json` — useful for custom OpenAI-compatible endpoints where the URL is committable but the key shouldn't be.
+Keys are written to `~/.agent-sh/keys.json` (chmod 0600). The first of `settings.json` → `keys.json` → env var that has a key wins, so a stored key is used even when the env var is set too. `auth login` also accepts any provider you declare under `providers` in `settings.json` — useful for custom OpenAI-compatible endpoints where the URL is committable but the key shouldn't be.
 
 Or export the env var directly:
 
@@ -272,7 +273,7 @@ If you already use pi or claude-code, agent-sh can host it as the backend instea
 
 The built-in agent (`ash`) is the default, but agent-sh can host a different coding agent as its backend — same terminal, same `>` entry point, same shell-context wiring. Three bridges ship in the box:
 
-- **[pi-bridge](examples/extensions/pi-bridge/)** — runs the [pi](https://github.com/badlogic/pi-mono) you have installed as a process of its own (`pi --mode rpc`). Pi brings its own models, tools, settings, auth and extensions (`~/.pi/agent`).
+- **[pi-bridge](examples/extensions/pi-bridge/)** — runs the [pi](https://github.com/earendil-works/pi-mono) you have installed as a process of its own (`pi --mode rpc`). Pi brings its own models, tools, settings, auth and extensions (`~/.pi/agent`).
 
   ```bash
   agent-sh install pi-bridge

@@ -10,6 +10,9 @@ agent-sh \- a shell with an AI agent one keystroke away
 .B agent-sh
 \fBinit\fR | \fBinstall\fR \fIname\fR | \fBuninstall\fR \fIname\fR | \fBlist\fR | \fBauth\fR ...
 .br
+.B agent-sh run
+\fIfile\fR [\fB\-\-dry\-run\fR] [\fB\-\-resume\fR [\fIid\fR]] [\fIargs\fR] | \fB\-\-status\fR [\fIid\fR]
+.br
 .B agent-sh \-p
 \fIprompt\fR
 .SH DESCRIPTION
@@ -190,6 +193,12 @@ What \fB/settings\fR changes is saved and applies at once. After editing
 \fI~/.agent-sh/settings.json\fR by hand, leave agent-sh and start it again.
 Starting \fBagent-sh\fR inside a running session is refused (nested sessions are not supported).
 With \fB\-\-silent\fR it is refused without a message (exit status 1).
+.SH WORKFLOWS
+\fBagent-sh run\fR \fIfile\fR runs a workflow file without the shell, with the
+setup the file declares in \fBconfig\fR. \fB\-\-dry\-run\fR goes through it
+without asking a model, \fB\-\-resume\fR goes on with a run (the file's newest
+without an \fIid\fR), \fB\-\-status\fR lists a run's subagents, and
+\fBagent-sh run\fR \fIfile\fR \fB\-\-help\fR the file's own arguments.
 .SH OPTIONS
 .TP
 .BI \-\-backend " name"
@@ -201,6 +210,12 @@ Provider from settings.json.
 .BI \-\-model " name"
 Model to start with.
 .TP
+.BI \-\-api\-key " key"
+API key for an OpenAI-compatible provider, before any stored one.
+.TP
+.BI \-\-base\-url " url"
+Base URL of that provider's API.
+.TP
 .BI \-\-shell " path"
 Shell to run (default: the shell that launched agent-sh, else \fB$SHELL\fR).
 .TP
@@ -211,12 +226,22 @@ already runs. Warnings and errors are still printed.
 .TP
 .BR \-p ", " \-\-print " \fIprompt\fR"
 Answer one prompt without the shell and exit. Piped stdin is appended.
+\fB\-\-print=\fR\fItext\fR takes a prompt that starts with "\-".
+.TP
+.BI \-\-output " format"
+With \fB\-p\fR: \fBtext\fR (default) or \fBjson\fR (one event object per line).
+.TP
+.B \-\-no\-stdin
+With \fB\-p\fR: do not read stdin, even when it is piped.
 .TP
 .BR \-e ", " \-\-extensions " \fIlist\fR"
 Extra extensions to load.
 .TP
 .BR \-h ", " \-\-help
 Show help.
+.TP
+.BR \-V ", " \-\-version
+Print the version.
 .SH MODES AND PRESETS
 Two settings in \fI~/.agent-sh/settings.json\fR shape the agent prompt.
 .PP

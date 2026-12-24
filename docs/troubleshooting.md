@@ -14,7 +14,7 @@
 
 **Problem**: "context overflow" or response cut off
 
-**Solution**: The conversation is too long. Use `/compact` to manually free up space, or the agent will auto-compact after the error.
+**Solution**: The conversation is too long for the model. Press Esc on the empty agent prompt and go back to an earlier prompt (what came after it is forgotten), switch to a model with a larger context window, or leave agent-sh and start it again for a new conversation. `/compact` frees nothing by itself: agent-sh ships without a compaction strategy, an extension has to add one (see [Context Management](context-management.md)).
 
 **Problem**: Tool calls not working (agent responds but doesn't use tools)
 
