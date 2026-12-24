@@ -7,8 +7,6 @@
  *
  * Nuclear entries are the currency of Tier 2 and Tier 3.
  */
-import type { ChatCompletionMessageParam } from "./llm-client.js";
-
 // ── Types ─────────────────────────────────────────────────────────
 
 export interface NuclearEntry {
@@ -42,20 +40,6 @@ export interface NuclearEntry {
    * walk a single path on resume.
    */
   parentSeq?: number;
-}
-
-/**
- * Create a session-start marker entry. Markers use seq=0 by default —
- * they are not part of the nuclear sequence and should not advance the
- * sequence counter when read back from disk.
- */
-export function createSessionMarker(iid: string, seq: number = 0): NuclearEntry {
-  return { seq, ts: Date.now(), iid, kind: "session", sum: "session start" };
-}
-
-/** Check if an entry is a session-start marker. */
-export function isSessionMarker(entry: NuclearEntry): boolean {
-  return entry.kind === "session";
 }
 
 // ── Tool classification ───────────────────────────────────────────
@@ -184,74 +168,6 @@ function buildToolBody(toolName: string, args: Record<string, unknown>, result: 
   return `$ ${argStr}\n${truncated}`;
 }
 
-// ── Nuclear entry generation ──────────────────────────────────────
-
-/**
- * Generate nuclear entries from a logical turn (a sequence of messages
- * starting with a user message, followed by assistant + tool messages).
- */
-export function toNuclearEntries(
-  messages: ChatCompletionMessageParam[],
-  startSeq: number,
-  instanceId: string,
-): NuclearEntry[] {
-  const entries: NuclearEntry[] = [];
-  let seq = startSeq;
-  const ts = Date.now();
-
-  for (const msg of messages) {
-    if (msg.role === "user") {
-      const text = typeof msg.content === "string" ? msg.content : "";
-      // Skip compaction markers
-      if (text.startsWith("[")) continue;
-      entries.push({
-        seq: seq++, ts, iid: instanceId,
-        kind: "user",
-        sum: `user: "${truncate(text, 80)}"`,
-      });
-    } else if (msg.role === "assistant") {
-      // Process tool calls
-      if ("tool_calls" in msg && msg.tool_calls) {
-        for (const tc of msg.tool_calls) {
-          if (!("function" in tc)) continue;
-          const name = tc.function.name;
-          let args: Record<string, unknown> = {};
-          try { args = JSON.parse(tc.function.arguments); } catch {}
-
-          // Store the tool call — we'll enrich it when we see the result
-          entries.push({
-            seq: seq++, ts, iid: instanceId,
-            kind: "tool",
-            tool: name,
-            sum: summarizeToolCall(name, args),
-          });
-        }
-      } else if (typeof msg.content === "string" && msg.content) {
-        entries.push({
-          seq: seq++, ts, iid: instanceId,
-          kind: "agent",
-          sum: `agent: "${truncate(msg.content, 60)}"`,
-        });
-      }
-    } else if (msg.role === "tool") {
-      // Enrich the most recent tool entry with result info
-      const content = typeof msg.content === "string" ? msg.content : "";
-      const lastTool = findLastTool(entries);
-      if (lastTool) {
-        const isError = content.startsWith("Error:");
-        if (isError) {
-          lastTool.kind = "error";
-          lastTool.sum = `error: ${lastTool.tool} ${truncate(content.slice(7).trim(), 80)}`;
-        } else {
-          lastTool.sum = enrichWithResult(lastTool.tool ?? "", lastTool.sum, content);
-        }
-      }
-    }
-  }
-
-  return entries;
-}
-
 // ── Formatting ────────────────────────────────────────────────────
 
 /** Format a nuclear entry as a display line (for in-context injection). */
@@ -265,11 +181,6 @@ export function formatNuclearLine(entry: NuclearEntry): string {
 }
 
 // ── Serialization (JSONL for history file) ────────────────────────
-
-/** Serialize a nuclear entry to a JSONL line. */
-export function serializeEntry(entry: NuclearEntry): string {
-  return JSON.stringify(entry);
-}
 
 /** Deserialize a JSONL line to a nuclear entry. Returns null on parse failure. */
 export function deserializeEntry(line: string): NuclearEntry | null {
@@ -325,13 +236,6 @@ export function matchEntry(entry: NuclearEntry, re: RegExp): { entry: NuclearEnt
 function truncate(text: string, maxLen: number): string {
   const oneLine = text.replace(/\n/g, " ").trim();
   return oneLine.length > maxLen ? oneLine.slice(0, maxLen) + "..." : oneLine;
-}
-
-function findLastTool(entries: NuclearEntry[]): NuclearEntry | undefined {
-  for (let i = entries.length - 1; i >= 0; i--) {
-    if (entries[i]!.kind === "tool") return entries[i];
-  }
-  return undefined;
 }
 
 function summarizeToolCall(name: string, args: Record<string, unknown>): string {

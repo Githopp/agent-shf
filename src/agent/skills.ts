@@ -173,10 +173,6 @@ export function discoverGlobalSkills(): Skill[] {
   return skills;
 }
 
-export function invalidateGlobalSkillsCache(): void {
-  _cachedGlobalSkills = null;
-}
-
 /**
  * Discover project-level skills from .agents/skills/ in cwd hierarchy.
  * Walks from cwd up to $HOME (or filesystem root if cwd is outside HOME).

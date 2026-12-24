@@ -4,7 +4,6 @@
  * Follows the render(width) -> string[] protocol for completed tools.
  * Also provides a spinner/timer component for in-progress tools.
  */
-import * as path from "node:path";
 import * as os from "node:os";
 import { visibleLen } from "./ansi.js";
 import { palette as p } from "./palette.js";
@@ -29,40 +28,6 @@ export interface ToolCallRender {
   rawInput?: unknown;
   /** Pre-formatted display detail from tool's formatCall(). Takes precedence over rawInput extraction. */
   displayDetail?: string;
-}
-
-export interface ToolResultRender {
-  exitCode: number | null;
-  /** Output lines from the tool. */
-  outputLines?: string[];
-  /** Maximum output lines to show. Default 10. */
-  maxOutputLines?: number;
-}
-
-// ── Quiet command detection ──────────────────────────────────────
-
-const QUIET_PATTERNS = [
-  /^cd\b/,
-  /^mkdir\b/,
-  /^touch\b/,
-  /^rm\b/,
-  /^cp\b/,
-  /^mv\b/,
-  /^ln\b/,
-  /^chmod\b/,
-  /^chown\b/,
-  /^git\s+(add|checkout|branch|switch|stash|tag|config)\b/,
-  /^npm\s+(install|ci|uninstall)\b/,
-  /^yarn\s+(add|remove|install)\b/,
-  /^pnpm\s+(add|remove|install)\b/,
-  /^export\b/,
-  /^source\b/,
-  /^\.\s/,
-];
-
-export function isQuietCommand(command: string): boolean {
-  const trimmed = command.trim();
-  return QUIET_PATTERNS.some((p) => p.test(trimmed));
 }
 
 // ── Mode selection ───────────────────────────────────────────────
@@ -299,46 +264,6 @@ function jsonStringLines(text: string, indent: number): string[] {
   const parts = text.split("\n").map((part) => JSON.stringify(part).slice(1, -1));
   const lines = parts.map((part, i) => (i === 0 ? `"${part}` : `${pad}${part}`));
   lines[lines.length - 1] += "\"";
-  return lines;
-}
-
-// ── Tool result rendering ────────────────────────────────────────
-
-export function renderToolResult(
-  result: ToolResultRender,
-  width: number,
-): string[] {
-  const mode = selectToolDisplayMode(width);
-  const lines: string[] = [];
-
-  // Status indicator
-  if (result.exitCode === null) {
-    lines.push(`  ${p.muted}(timed out)${p.reset}`);
-  } else if (result.exitCode === 0) {
-    lines.push(`  ${p.success}✓${p.reset}`);
-  } else {
-    lines.push(`  ${p.error}✗ exit ${result.exitCode}${p.reset}`);
-  }
-
-  // Output preview (full mode only)
-  if (mode === "full" && result.outputLines && result.outputLines.length > 0) {
-    const maxLines = result.maxOutputLines ?? 10;
-    const total = result.outputLines.length;
-    const shown = result.outputLines.slice(0, maxLines);
-    const maxTextW = Math.max(1, width - 6);
-
-    for (const line of shown) {
-      const text = line.length > maxTextW
-        ? line.slice(0, maxTextW - 1) + "…"
-        : line;
-      lines.push(`  ${p.dim}  ${text}${p.reset}`);
-    }
-
-    if (total > maxLines) {
-      lines.push(`  ${p.dim}  … ${total - maxLines} more lines${p.reset}`);
-    }
-  }
-
   return lines;
 }
 

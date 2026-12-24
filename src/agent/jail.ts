@@ -363,11 +363,6 @@ export function getJailTools(): JailTools | null {
   return tools;
 }
 
-/** For tests: probe again. */
-export function resetJailTools(): void {
-  tools = undefined;
-}
-
 // ── The command ────────────────────────────────────────────────────
 
 /** How a jailed process reaches the network. */

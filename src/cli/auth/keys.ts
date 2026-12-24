@@ -122,10 +122,6 @@ export function saveKeysFile(keys: KeysFile): void {
   cached = { ...keys };
 }
 
-export function reloadKeysFile(): void {
-  cached = null;
-}
-
 export function resolveApiKey(providerId: string): ResolvedKey {
   const settingsKey = getSettings().providers?.[providerId]?.apiKey;
   if (settingsKey) {

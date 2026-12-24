@@ -630,49 +630,6 @@ function buildSplitRows(hunk: DiffHunk): SplitRow[] {
   return rows;
 }
 
-// ── Async variants (yield between hunks) ──────────────────────────
-
-/** Optional hook called between hunks to yield to the event loop. */
-type YieldFn = () => Promise<void>;
-
-async function renderUnifiedAsync(
-  diff: DiffResult,
-  opts: DiffRenderOptions,
-  yieldFn: YieldFn,
-): Promise<string[]> {
-  const layout = unifiedLayout(diff, opts);
-  const output: string[] = [];
-  for (let hunkIdx = 0; hunkIdx < diff.hunks.length; hunkIdx++) {
-    if (hunkIdx > 0) await yieldFn();
-    if (hunkIdx > 0) output.push(`  ${p.dim}⋯${p.reset}`);
-    output.push(...renderUnifiedHunk(diff.hunks[hunkIdx], layout));
-  }
-  return output;
-}
-
-async function renderSplitAsync(
-  diff: DiffResult,
-  opts: DiffRenderOptions,
-  yieldFn: YieldFn,
-): Promise<string[]> {
-  const layout = splitLayout(diff, opts);
-  const output: string[] = [];
-
-  const leftHeader = padToWidth(`${p.dim}${"─".repeat(layout.colWidth)}${p.reset}`, layout.colWidth);
-  const rightHeader = padToWidth(`${p.dim}${"─".repeat(layout.colWidth)}${p.reset}`, layout.colWidth);
-  output.push(`${leftHeader} ${p.dim}│${p.reset} ${rightHeader}`);
-
-  for (let hunkIdx = 0; hunkIdx < diff.hunks.length; hunkIdx++) {
-    if (hunkIdx > 0) await yieldFn();
-    if (hunkIdx > 0) {
-      output.push(`${p.dim}${" ".repeat(layout.colWidth)} │ ${" ".repeat(layout.colWidth)}${p.reset}`);
-      output.push(`${p.dim}${"·".repeat(layout.colWidth)} │ ${"·".repeat(layout.colWidth)}${p.reset}`);
-    }
-    output.push(...renderSplitHunk(diff.hunks[hunkIdx], layout));
-  }
-  return output;
-}
-
 // ── Utilities ────────────────────────────────────────────────────
 
 /**
@@ -837,57 +794,4 @@ export function renderDiff(diff: DiffResult, opts: DiffRenderOptions): string[] 
   }
 
   return [header, ...bodyLines];
-}
-
-/**
- * Async variant of renderDiff that yields to the event loop between hunks.
- * Use when rendering in a context where a spinner or other UI needs to stay
- * responsive (e.g. showing a large diff during a permission prompt).
- *
- * @param onLines - Callback invoked with each batch of rendered lines as they
- *                  are produced. Allows progressive/streaming display.
- */
-export async function renderDiffAsync(
-  diff: DiffResult,
-  opts: DiffRenderOptions,
-  onLines: (lines: string[]) => void,
-): Promise<void> {
-  if (diff.isIdentical) {
-    onLines([`${p.dim}(no changes)${p.reset}`]);
-    return;
-  }
-
-  const mode = opts.mode ?? selectMode(opts.width);
-  const maxLines = opts.maxLines ?? 50;
-
-  const header = buildHeader(diff, opts.filePath);
-
-  if (mode === "summary") {
-    onLines([header, ...renderSummary(diff)]);
-    return;
-  }
-
-  // Trim context lines from hunks if the diff would exceed the budget
-  const trimmed: DiffResult = { ...diff, hunks: trimHunksToFit(expandHunkTabs(diff.hunks), maxLines) };
-
-  const yieldFn: YieldFn = () => new Promise<void>(r => setImmediate(r));
-
-  let bodyLines: string[];
-  switch (mode) {
-    case "split":
-      bodyLines = await renderSplitAsync(trimmed, opts, yieldFn);
-      break;
-    case "unified":
-      bodyLines = await renderUnifiedAsync(trimmed, opts, yieldFn);
-      break;
-  }
-
-  // Final safety net — if still over budget, simple tail truncation.
-  if (bodyLines.length > maxLines) {
-    const overflow = bodyLines.length - maxLines;
-    bodyLines = bodyLines.slice(0, maxLines);
-    bodyLines.push(`${p.dim}… ${overflow} more lines${p.reset}`);
-  }
-
-  onLines([header, ...bodyLines]);
 }
