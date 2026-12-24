@@ -4,18 +4,20 @@ agent-sh is a composable agent runtime: a pure kernel that any frontend can driv
 
 ## Design Philosophy: Pure Kernel + Everything Is an Extension
 
-The core (`createCore()`) is a frontend-agnostic kernel — it wires up the EventBus, HandlerRegistry, and Compositor with zero knowledge of terminals, PTYs, LLMs, shells, or rendering. **The core has no agent, no LLM client, and no shell coupling.** The built-in agent backend, shell tracking, provider management, TUI rendering, and all other features are loaded as extensions.
+The core (`createCore()`) is a frontend-agnostic kernel — it wires up the EventBus, the HandlerRegistry and the backend registry with zero knowledge of terminals, PTYs, LLMs, shells, or rendering. **The core has no agent, no LLM client, and no shell coupling.** The built-in agent backend, shell tracking, provider management, TUI rendering, and all other features are loaded as extensions.
 
 ```
 createCore() — pure kernel:
   │     EventBus          — typed pub/sub + transform pipelines
   │     HandlerRegistry   — named function registry (define/advise/call)
-  │     Compositor        — routes named render streams to surfaces
   │     Multi-backend     — coordinates which agent backend is active
   │     Default `cwd` handler returning `process.cwd()`
   │
 index.ts — interactive terminal frontend:
   │     Shell             — PTY lifecycle (delegates to InputHandler + OutputParser)
+  │     Compositor        — routes named render streams to surfaces
+  │     shell-context     — PTY exchange tracking, cwd advisor, <cwd>/<shell_events> producer
+  │     tui-renderer      — markdown rendering, inline diffs, thinking display, spinner
   │
   ├── Agent host (always activated via activateAgent(ctx) before built-ins load):
   │     ash backend       — provider resolution, LlmClient, lazy AgentLoop
@@ -26,11 +28,11 @@ index.ts — interactive terminal frontend:
   │     core.activateBackend() — picks the named/persisted/first backend and calls its start()
   │
   ├── Built-in extensions (loaded via declarative manifest, individually disableable):
-  │     shell-context     — PTY exchange tracking, cwd advisor, <cwd>/<shell_events> producer
-  │     tui-renderer      — markdown rendering, inline diffs, thinking display, spinner
   │     slash-commands    — /help, /model, /thinking, /backend, /settings, /reload (the ash backend adds /compact, /context)
   │     theme             — the theme setting and /theme
+  │     output-mode       — how much of a turn is drawn: /output, /focus, Ctrl-O
   │     file-autocomplete — @ file path completion
+  │     codex-provider    — a ChatGPT subscription as an ash provider
   │
   ├── Shared utilities:
   │     palette           — semantic color system (accent, success, warning, error, muted)
@@ -46,13 +48,13 @@ index.ts — interactive terminal frontend:
 
 All components communicate exclusively through typed bus events. The backend has no reference to Shell — it emits lifecycle events and the TUI subscribes. Input flows the same way: any frontend emits `agent:submit` and the backend handles it.
 
-Built-in extensions are loaded from a declarative manifest and can be individually disabled via the `disabledBuiltins` setting in `~/.agent-sh/settings.json`. This means even the built-in agent can be disabled (e.g., for users who only use extension backends like Claude Code).
+Built-in extensions are loaded from a declarative manifest and can be individually disabled via the `disabledBuiltins` setting in `~/.agent-sh/settings.json`. The built-in agent is not one of them: it is always registered, and ash also answers for a backend that cannot enforce what a mode asks for. To use another backend, pick it with `/backend` or `defaultBackend`.
 
 **The core works without any frontend.** See [Library](library.md) for embedding agent-sh in your own apps.
 
 ## How It Works
 
-1. agent-sh spawns a real PTY running your shell (zsh or bash, with your full rc config) and sets up raw stdin passthrough
+1. agent-sh spawns a real PTY running your shell (bash, zsh or fish, with your full rc config) and sets up raw stdin passthrough
 2. Built-in extensions load (including the agent backend, which registers via `agent:register-backend`), then user extensions
 3. `activateBackend()` wires the chosen backend to bus events
 4. All keyboard input goes directly to the PTY — zero latency, full terminal compatibility
@@ -110,7 +112,7 @@ The extension system provides several composable primitives for customizing agen
 - **[Named Handlers](extensions.md#named-handlers-advice-system)** — `define`/`advise`/`call` registry for wrapping processing steps (e.g. code block rendering)
 - **[Content Transform Pipeline](extensions.md#content-transform-pipeline)** — typed content blocks (`text`, `code-block`, `image`, `raw`) flow through parsers and post-transforms before rendering
 - **[Custom Input Modes](extensions.md#custom-input-modes)** — register trigger characters (`?`, `>`, etc.) with custom `onSubmit` handlers
-- **[Terminal Buffer & Floating Panel](extensions.md#terminal-buffer--floating-panel)** — headless xterm.js terminal mirror + composited overlay with handler-based rendering customization
+- **[Terminal Buffer](extensions.md#terminal-buffer) & [FloatingPanel](extensions.md#floatingpanel)** — headless xterm.js terminal mirror + composited overlay with handler-based rendering customization
 - **[Theming](extensions.md#theming)** — semantic color palette overrides via `setPalette()`
 
 ## Project Structure
@@ -157,10 +159,14 @@ agent-sh/
 │   │   ├── skills.ts, subagent.ts
 │   │   └── tools/            # Built-in tool implementations (bash, read/write/edit, grep, glob, ls, ...)
 │   │
+│   ├── runtime/              # agent-sh/runtime: headless hosts with callable runs (see library.md)
+│   │
 │   ├── extensions/           # Cross-cutting built-ins (loaded via manifest)
 │   │   ├── index.ts          # Declarative manifest + loader
 │   │   ├── slash-commands/   # /reload, /quit, command dispatch; events.ts ships command:* events
 │   │   ├── theme.ts          # theme setting, /theme
+│   │   ├── output-mode.ts    # outputMode setting, /output, /focus
+│   │   ├── command-suggest.ts # suggest_command tool (loaded by the CLI)
 │   │   └── file-autocomplete.ts
 │   │
 │   └── utils/                # Shared primitives

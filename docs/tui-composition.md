@@ -147,7 +147,8 @@ The overlay agent redirects *all* render streams to a floating panel when active
 import { FloatingPanel } from "agent-sh/utils/floating-panel";
 
 export default function activate(ctx: ExtensionContext): void {
-  const { bus, compositor } = ctx;
+  const { bus } = ctx;
+  const { compositor } = ctx.shell;
   const terminalBuffer = ctx.call("terminal-buffer");
 
   const panel = new FloatingPanel(bus, { trigger: "\x1c", terminalBuffer: terminalBuffer ?? undefined });
@@ -181,7 +182,8 @@ An extension that captures just diff output into a separate panel:
 import { FloatingPanel } from "agent-sh/utils/floating-panel";
 
 export default function activate(ctx: ExtensionContext): void {
-  const { bus, compositor } = ctx;
+  const { bus } = ctx;
+  const { compositor } = ctx.shell;
   const terminalBuffer = ctx.call("terminal-buffer");
 
   const panel = new FloatingPanel(bus, { trigger: "\x04", terminalBuffer: terminalBuffer ?? undefined });
@@ -219,11 +221,11 @@ function onSubagentSpawn(id: string, ctx: ExtensionContext): void {
 
 ## How tui-renderer uses the compositor
 
-The tui-renderer gets the compositor from `ExtensionContext` and writes to named streams instead of stdout directly:
+The tui-renderer gets the compositor from `ctx.shell` and writes to named streams instead of stdout directly:
 
 ```typescript
 export default function activate(ctx: ExtensionContext): void {
-  const { compositor } = ctx;
+  const { compositor } = ctx.shell;
 
   // Shorthand — get the current agent surface
   function out(): RenderSurface {
@@ -267,7 +269,7 @@ Use the compositor directly only when you need fine-grained control — e.g. red
 
 ## Observing writes (`compositor:write`)
 
-When the core creates the compositor with an `EventBus` attached, every surface write emits a `compositor:write` event:
+The shell frontend creates the compositor with the `EventBus` attached, so every surface write emits a `compositor:write` event:
 
 ```typescript
 bus.on("compositor:write", ({ stream, text }) => {
