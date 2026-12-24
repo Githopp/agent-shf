@@ -3,3 +3,6 @@ dist/
 *.tsbuildinfo
 *.org
 __pycache__/
+# `nix build` leaves these links to the store
+result
+result-*
