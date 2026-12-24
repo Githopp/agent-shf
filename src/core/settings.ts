@@ -136,7 +136,7 @@ export interface AgentModeConfig {
    * Terminal history (default true): your recent commands and their output
    * reach the agent, which acts as a terminal helper. `false` makes the mode
    * a folder agent: a coding agent in the current directory that sees no
-   * shell history. Toggled for the session with ← in the prompt (`h`).
+   * shell history. Changed with ← in the prompt (`h`), and saved here.
    */
   history?: boolean;
   /** Thinking level for this key's queries (one of the backend's levels,
@@ -218,7 +218,8 @@ export interface Settings {
   defaultProvider?: string;
   /** Preferred agent backend (extension name, e.g. "pi", "claude-code"). */
   defaultBackend?: string;
-  /** Default thinking/reasoning effort level for new sessions ("off"|"low"|"medium"|"high"). */
+  /** Default thinking level for new sessions, from off/minimal/low/medium/high/xhigh/max.
+   *  Each model uses the nearest level it accepts. */
   thinkingLevel?: string;
 
   // ── Shell output spill ────────────────────────────────────
@@ -238,15 +239,11 @@ export interface Settings {
   shellHistoryWindow?: number;
 
   // ── History ──────────────────────────────────────────────
-  /** Max history file size in bytes (default: 102400 = 100KB). */
-  historyMaxBytes?: number;
-  /** Number of prior history entries to load on startup (default: 50). */
-  historyStartupEntries?: number;
   /**
-   * Override the history file path. Defaults to `~/.agent-sh/history`.
-   * The `AGENT_SH_HISTORY_FILE` env var takes precedence over this setting.
-   * Use a per-project path to keep sessions isolated (e.g. embedding apps
-   * that boot agent-sh as a library against a specific working tree).
+   * The old history file that the dormant rolling-history extension migrates
+   * into its own store, once, when a host activates it. Default:
+   * `~/.agent-sh/history`. The store's own options are under
+   * `"rolling-history"` (maxBytes, prefetchEntries).
    */
   historyFilePath?: string;
   autoCompact?: boolean;
@@ -305,15 +302,6 @@ export interface Settings {
   coreTools?: string[];
   /** Additional directories to scan for skills (supports ~ expansion). */
   skillPaths?: string[];
-  /**
-   * Enable the "diagnose" tool — lets the agent evaluate JavaScript
-   * expressions against its own runtime state. Powerful for introspection
-   * (e.g. this.conversation.turns.length) but grants arbitrary code
-   * execution within the agent process. Off by default because the
-   * agent already has unrestricted bash access — this is a convenience,
-   * not a new capability.
-   */
-  diagnose?: boolean;
 
   // ── Identity & startup ───────────────────────────────────
   /** Show a startup banner when agent-sh launches. */
@@ -322,16 +310,16 @@ export interface Settings {
   promptIndicator?: boolean;
   /**
    * Agent activation triggers, keyed by the character typed at an empty
-   * prompt. Omitted -> `{ ">": {} }`. If a map is given, `>` stays available
-   * unless it is set to `false`. A string value aliases another trigger
+   * prompt. `>` (the agent) and `?` (explain) are built in and stay available
+   * unless an entry replaces them or is `false`. A string value aliases another trigger
    * (`"#": ">"` opens the `>` mode with `#`). Only the keys in
    * SAFE_TRIGGERS (src/shell/agent-modes.ts) are accepted.
    */
   agentModes?: Record<string, AgentModeSetting>;
   /**
    * Backend/model combinations to choose from with ↑/↓ in an agent mode
-   * (history moves to Ctrl-P/Ctrl-N). The choice applies on submit, lasts for
-   * the session, and is not saved.
+   * (history moves to Ctrl-P/Ctrl-N). The choice applies on submit; one kept
+   * in the ← picker is saved as that key's `preset`.
    */
   agentPresets?: AgentPreset[];
   /**
@@ -370,8 +358,6 @@ const DEFAULTS: Required<Settings> = {
   shellTailLines: 10,
   shellTerminalOnlyLines: 1000,
   shellHistoryWindow: 10,
-  historyMaxBytes: 104857600, // 100MB — history is only accessed via search/expand, never loaded wholesale
-  historyStartupEntries: 100,
   historyFilePath: undefined as unknown as string,
   autoCompact: true,
   autoCompactThreshold: 0.5,
@@ -385,7 +371,6 @@ const DEFAULTS: Required<Settings> = {
   diffMaxLines: Infinity,
   newFilePreviewLines: 5,
   skillPaths: [],
-  diagnose: false,
   startupBanner: true,
   promptIndicator: true,
   agentModes: { ">": {} } as Record<string, AgentModeSetting>,
