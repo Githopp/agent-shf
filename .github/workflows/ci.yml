@@ -63,7 +63,7 @@ jobs:
         shell: bash
         run: |
           node --input-type=module -e "
-            import { executeArgv } from './dist/executor.js';
+            import { executeArgv } from './dist/utils/executor.js';
             import { resolveRgPath } from './dist/utils/ripgrep-path.js';
             const rg = resolveRgPath();
             const { session, done } = executeArgv({ file: rg, args: ['--files', '--glob', '*.json', '.'], cwd: process.cwd(), timeout: 10000 });
