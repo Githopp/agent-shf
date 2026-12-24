@@ -15,30 +15,21 @@ import { bashStrategy } from "../../src/shell/strategies/bash.js";
 import { zshStrategy } from "../../src/shell/strategies/zsh.js";
 import { fishStrategy } from "../../src/shell/strategies/fish.js";
 import type { ShellStrategy } from "../../src/shell/strategies/index.js";
+import { findShell } from "../fixtures/find-shell.js";
 
 interface Spec {
   strategy: ShellStrategy;
-  candidates: string[];
   rcFilename: string;
 }
 
 const SHELLS: Spec[] = [
-  { strategy: bashStrategy, rcFilename: ".bashrc",   candidates: ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"] },
-  { strategy: zshStrategy,  rcFilename: ".zshrc",    candidates: ["/bin/zsh",  "/usr/bin/zsh",  "/usr/local/bin/zsh",  "/opt/homebrew/bin/zsh"] },
-  { strategy: fishStrategy, rcFilename: "init.fish", candidates: ["/usr/bin/fish", "/usr/local/bin/fish", "/opt/homebrew/bin/fish"] },
+  { strategy: bashStrategy, rcFilename: ".bashrc" },
+  { strategy: zshStrategy,  rcFilename: ".zshrc" },
+  { strategy: fishStrategy, rcFilename: "init.fish" },
 ];
 
-function findBinary(candidates: string[]): string | null {
-  for (const c of candidates) {
-    try {
-      if (fs.statSync(c).isFile()) return c;
-    } catch { /* try next */ }
-  }
-  return null;
-}
-
 for (const spec of SHELLS) {
-  const bin = findBinary(spec.candidates);
+  const bin = findShell(spec.strategy.name);
   const skipReason = bin === null ? `${spec.strategy.name} not installed on this host` : false;
 
   test(`${spec.strategy.name}: generated rc passes \`${spec.strategy.name} -n\` syntax check`, { skip: skipReason }, () => {

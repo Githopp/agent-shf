@@ -18,6 +18,7 @@ import * as os from "node:os";
 import { EventBus } from "../../src/core/event-bus.js";
 import { Shell, type ShellHandlers } from "../../src/shell/shell.js";
 import type { Terminal } from "../../src/shell/terminal.js";
+import { findShell } from "../fixtures/find-shell.js";
 
 interface Recording {
   writes: string[];
@@ -59,14 +60,7 @@ function makeHandlers(): ShellHandlers {
   };
 }
 
-function findBash(): string | null {
-  for (const p of ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"]) {
-    try { if (fs.statSync(p).isFile()) return p; } catch { /* try next */ }
-  }
-  return null;
-}
-
-const bash = findBash();
+const bash = findShell("bash");
 const skipReason = bash === null ? "bash not installed" : false;
 
 test("Shell routes PTY output to terminal.write, never to process.stdout", { timeout: 10000, skip: skipReason }, async () => {

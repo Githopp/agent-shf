@@ -18,31 +18,14 @@ import { bashStrategy } from "../../src/shell/strategies/bash.js";
 import { zshStrategy } from "../../src/shell/strategies/zsh.js";
 import { fishStrategy } from "../../src/shell/strategies/fish.js";
 import type { ShellStrategy } from "../../src/shell/strategies/index.js";
+import { findShell } from "../fixtures/find-shell.js";
 
-interface Spec {
-  strategy: ShellStrategy;
-  candidates: string[];
-}
-
-const SHELLS: Spec[] = [
-  { strategy: bashStrategy, candidates: ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash", "/run/current-system/sw/bin/bash"] },
-  { strategy: zshStrategy,  candidates: ["/bin/zsh",  "/usr/bin/zsh",  "/usr/local/bin/zsh",  "/opt/homebrew/bin/zsh",  "/run/current-system/sw/bin/zsh"] },
-  { strategy: fishStrategy, candidates: ["/usr/bin/fish", "/usr/local/bin/fish", "/opt/homebrew/bin/fish", "/run/current-system/sw/bin/fish"] },
-];
+const SHELLS = [bashStrategy, zshStrategy, fishStrategy].map((strategy: ShellStrategy) => ({ strategy }));
 
 // Kill the whole group: a surviving subshell holds the pty open and hangs the run.
 function killGroup(term: pty.IPty): void {
   try { process.kill(-term.pid, "SIGKILL"); } catch { /* already gone */ }
   try { term.kill(); } catch { /* noop */ }
-}
-
-function findBinary(candidates: string[]): string | null {
-  for (const c of candidates) {
-    try {
-      if (fs.statSync(c).isFile()) return c;
-    } catch { /* try next */ }
-  }
-  return null;
 }
 
 interface SmokeResult {
@@ -124,7 +107,7 @@ function smokeRun(shellBin: string, strategy: ShellStrategy, timeoutMs: number, 
 }
 
 for (const spec of SHELLS) {
-  const bin = findBinary(spec.candidates);
+  const bin = findShell(spec.strategy.name);
   const skipReason = bin === null ? `${spec.strategy.name} not installed on this host` : false;
 
   test(`${spec.strategy.name}: live PTY emits PROMPT, PREEXEC, and READY markers`, { timeout: 20000, skip: skipReason }, async () => {
@@ -248,7 +231,7 @@ function preexecCountRun(shellBin: string, strategy: ShellStrategy, timeoutMs: n
  * `__agent_sh_save_status`, or starship's hook) as a command the user ran.
  */
 for (const spec of SHELLS) {
-  const bin = findBinary(spec.candidates);
+  const bin = findShell(spec.strategy.name);
   test(`${spec.strategy.name}: Enter on an empty line reports no command`, { timeout: 20000, skip: bin === null ? `${spec.strategy.name} not installed on this host` : false }, async () => {
     const data = await emptyEnterRun(bin!, spec.strategy, 15000);
     const preexecs = data.match(/\x1b\]9997;id=empty;[^\x07]*\x07/g) ?? [];
