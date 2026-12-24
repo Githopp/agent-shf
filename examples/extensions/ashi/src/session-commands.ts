@@ -22,7 +22,6 @@ export function registerSessionCommands(
 
   ctx.registerCommand("new", "Start a fresh session (discards in-memory context)", async () => {
     const s = getStore().newSession();
-    ctx.call("conversation:reset-for-session", 1);
     ctx.call("conversation:replace-messages", []);
     capture.resetTo([]);
     await deps.rebuildChat();
@@ -72,6 +71,5 @@ export function resumeSession(
   id: string,
 ): void {
   getStore().openSession(id);
-  ctx.call("conversation:reset-for-session", 1);
   applyBranchMessages(ctx, getStore, capture);
 }
