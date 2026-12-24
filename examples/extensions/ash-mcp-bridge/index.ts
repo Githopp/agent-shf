@@ -76,13 +76,23 @@ export default async function activate(ctx: any): Promise<void> {
     return e;
   });
 
-  // Clean up on exit
-  bus.on("app:quit", () => {
-    for (const server of connected) {
+  // Leaving agent-sh: nothing async runs in an exit handler, so signal the
+  // servers instead of the transport's polite close.
+  const killServers = () => {
+    for (const { transport } of connected) {
       try {
-        server.transport.close();
-      } catch {}
+        if (transport.pid) process.kill(transport.pid);
+      } catch {
+        // already gone
+      }
     }
+  };
+  process.on("exit", killServers);
+
+  // /reload activates this again: stop these servers, or each one runs twice.
+  ctx.onDispose(async () => {
+    process.off("exit", killServers);
+    await Promise.all(connected.map(({ transport }) => transport.close()));
   });
 }
 
