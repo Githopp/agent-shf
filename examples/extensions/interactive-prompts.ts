@@ -8,8 +8,9 @@
  * Usage:
  *   agent-sh -e ./examples/extensions/interactive-prompts.ts
  *
- *   # Or copy to ~/.agent-sh/extensions/ for permanent use:
- *   cp examples/extensions/interactive-prompts.ts ~/.agent-sh/extensions/
+ * To keep it, name this file in ~/.agent-sh/settings.json ("extensions": ["/path/to/this/file"]).
+ * A copy in ~/.agent-sh/extensions/ does not load: the agent-sh imports below
+ * are not found from there.
  */
 import * as fs from "node:fs/promises";
 import * as path from "node:path";

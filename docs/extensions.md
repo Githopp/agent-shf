@@ -120,7 +120,7 @@ Attached by `activateAgent(ctx)` (called from `src/cli/index.ts` and from librar
 | Property | Type | Description |
 |---|---|---|
 | `llm` | `LlmInterface` | Backend-agnostic LLM facade — `llm.ask({query, system?, maxTokens?})` for one-shot, `llm.session({system?}).send(msg)` for multi-turn, `llm.available` to check |
-| `providers` | `{ register, unregister, configure }` | Register/unregister provider catalogs (id, apiKey, baseURL, defaultModel, models, supportsReasoningEffort, noAuth); `configure` sets provider-specific hooks (reasoning params). See [Providers](#providers) below |
+| `providers` | `{ register, unregister, configure }` | Register/unregister provider catalogs (id, apiKey, baseURL, defaultModel, models, supportsReasoningEffort, noAuth); `configure` sets provider-specific hooks (reasoning params). See [Providers](#custom-providers) below |
 | `registerTool` | `(tool: ToolDefinition) => void` | Register a tool with the active agent backend. See [Internal Agent: Tool interface](agent.md#tool-interface) |
 | `unregisterTool` | `(name: string) => void` | Remove a previously registered tool |
 | `adviseTool` | `(name, advisor) => () => void` | Wrap a tool's execute function (gating, logging, transforms) |
@@ -323,7 +323,7 @@ export default function activate({ bus }: ExtensionContext): void {
 
 ### Capabilities and the jail
 
-A mode's restrictions reach a backend only if it declares that it enforces them; a query needing one it does not declare goes to ash instead, never runs unrestricted:
+A mode's restrictions reach a backend only if it declares that it enforces them; a query needing one it does not declare goes to ash instead, never runs unrestricted. The one other capability, `agent` (runs a query as a named agent, listed by the backend's `agents()`), is refused rather than sent to ash:
 
 ```typescript
 bus.emit("agent:register-backend", {
@@ -348,7 +348,7 @@ A backend listens for input events and emits output events. The TUI and all exte
 
 | Event | Payload | Description |
 |---|---|---|
-| `agent:submit` | `{ query, images?, readOnly?, terminalOnly?, jail?, systemPrompt? }` | User submitted a query. `readOnly` restricts the run to non-mutating tools and, where available, an OS read-only shell sandbox; `jail` asks for a jailed run (`true` or the jail's options), and with `readOnly` gives the options of the jail a backend may hold read-only with. A backend only receives what its `capabilities` declare (below) |
+| `agent:submit` | `{ query, images?, readOnly?, terminalOnly?, jail?, systemPrompt?, thinking?, agent?, key? }` | User submitted a query. `readOnly` restricts the run to non-mutating tools and, where available, an OS read-only shell sandbox; `jail` asks for a jailed run (`true` or the jail's options), and with `readOnly` gives the options of the jail a backend may hold read-only with. `thinking` is a level for this run only, `agent` the agent it runs as, `key` the mode's key it was typed in. An agent mode only sends a backend what its `capabilities` declare (above) |
 | `agent:steer` | `{ text, images?, id? }` | Message for the turn already running — injected before its next set of tool calls. Falls back to `agent:submit` when idle. Re-sending a pending `id` edits that message in place. Backends that can't inject mid-turn may treat it as a queued query |
 | `agent:steer-cancel` | `{ id? }` | Drop the pending steering message with this `id`, or the most recent one when `id` is omitted |
 | `agent:cancel-request` | `{ silent? }` | User requested cancellation |
@@ -548,7 +548,7 @@ export default function activate(ctx: AgentContext): void {
 | `supportsReasoningEffort` | Whether `/thinking` levels apply to this provider |
 | `noAuth` | `true` for local daemons that don't require an API key — appears as "(no auth required)" in `auth list` |
 
-Settings overlay registered providers: `providers.<id>.apiKey/baseURL/defaultModel/models/modelCapabilities` in `~/.agent-sh/settings.json` wins over the extension's payload, so users can pin keys, endpoints, and per-model overrides without touching extension code.
+Settings overlay registered providers: `providers.<id>.apiKey/baseURL/defaultModel/models` in `~/.agent-sh/settings.json` wins over the extension's payload, so users can pin keys, endpoints, and per-model overrides (object entries in `models`) without touching extension code.
 
 Re-register to refresh (e.g. after fetching a catalog asynchronously); listeners are notified via `agent:providers:changed` and `agent:models-changed`. To configure provider hooks like custom reasoning-effort encoding, use `ctx.agent.providers.configure(id, { reasoningParams })`.
 
@@ -600,11 +600,11 @@ These are registered by AgentLoop (constructed when the ash backend's `start()` 
 
 | Handler | Signature | Description |
 |---|---|---|
-| `system-prompt:build` | `() → string` | Assemble the cached system prompt. Advise to append identity blocks, memory files, learned lessons, etc. Rebuilt on cwd change, not every query. |
+| `system-prompt:build` | `() → string` | Assemble the system prompt. Advise to append identity blocks, memory files, learned lessons, etc. Called once per query (again after a compaction or when the agent's folder changes), not for every LLM call; keep the output the same between queries, or the provider's prompt cache is lost. |
 | `dynamic-context:build` | `() → string` | Per-request signal block. Fires on every LLM call (including each tool-loop iteration). Output is wrapped in `<dynamic_context>` and ephemerally prepended to the trailing message at request time. Default: `""`. Advisors append; extensions usually go through `ctx.agent.registerContextProducer(name, fn)` instead of advising directly. |
 | `query-context:build` | `() → string` | Per-query signal block. Fires once at user-query start in `handleQuery`. Output is wrapped in `<query_context>` and frozen into the user message. Built-in: an advisor that emits `<shell_events>` from the shell-event cursor. Default: `""`. Reach via `ctx.agent.registerContextProducer(name, fn, { mode: "per-query" })`. |
 | `conversation:prepare` | `(messages[]) → messages[]` | Transform the full message array before it's sent to the LLM. Default: pass through. |
-| `conversation:compact` | `({target, keepRecent, force}) → { before, after, evictedCount } \| null` | Compaction strategy (returns null when nothing is compacted). Default: pins the first turn + the last `keepRecent` turns and evicts the middle by priority × recency. Advise for richer strategies (topic pinning, LLM summarization). |
+| `conversation:compact` | `({target, keepRecent, force, strategy}) → { before, after, evictedCount } \| null` | Compaction strategy (returns null when nothing is compacted). Default: only the explicit `strategy` kinds `rewind` and `replace`; for auto-compaction and `/compact` it returns null, so stock nothing is compacted. Advise it to install a strategy (evicting old turns, topic pinning, LLM summarization). |
 | `conversation:get-messages` | `() → messages[]` | Read the current in-memory messages array. Used by compaction advisors to compute a replacement. |
 | `conversation:replace-messages` | `(messages[]) → void` | Install a replacement messages array. The corresponding mutate-side of the compaction pattern. |
 | `conversation:estimate-tokens` | `() → number` | Local chars/4 estimate of the conversation size. |
@@ -775,7 +775,7 @@ agent-sh -e ./examples/extensions/latex-images.ts
 
 Input modes change what happens when the user types and presses Enter. Each mode binds a trigger character (typed at the start of an empty line) to a custom `onSubmit` handler. The built-in mode (`>` for agent) is registered this way — it's not special.
 
-The flow: user types trigger → prompt changes to show the mode → user types their input → presses Enter → `onSubmit` fires → your handler emits `agent:submit`. To steer the agent for this mode, build your instruction into the `query` string before emitting — `agent:submit` carries only `query` (and optional `images`).
+The flow: user types trigger → prompt changes to show the mode → user types their input → presses Enter → `onSubmit` fires → your handler emits `agent:submit`. To steer the agent for this mode, build your instruction into the `query` string before emitting. `agent:submit` also takes the options of an agent mode (`readOnly`, `systemPrompt`, …; see [Event protocol](#event-protocol)), but your handler then has to check that the active backend enforces them (`ctx.call("backend:active").capabilities`). For a mode that only needs those options, no extension is needed: [`agentModes`](usage.md#agent-modes-and-presets) sets them.
 
 ```typescript
 bus.emit("input-mode:register", {
@@ -801,7 +801,7 @@ bus.emit("input-mode:register", {
 | `label` | `string` | Shown in the prompt area |
 | `promptIcon` | `string` | Chevron/icon character in the prompt |
 | `indicator` | `string` | Status indicator before the icon |
-| `onSubmit` | `(query, bus) => void` | Called on Enter. Emits `agent:submit` with `query` (build any mode instruction into the `query` string yourself) |
+| `onSubmit` | `(query, bus) => void` | Called on Enter. Usually emits `agent:submit` with `query` |
 | `returnToSelf` | `boolean` | Re-enter this mode after the agent finishes |
 
 Each trigger character can only be claimed by one mode. Slash commands and readline keybindings work in every mode.
@@ -987,9 +987,12 @@ By default, agent-sh runs in **yolo mode** — all tool calls and file writes ar
 
 ```bash
 agent-sh -e ./examples/extensions/interactive-prompts.ts
+```
 
-# Or install permanently:
-cp examples/extensions/interactive-prompts.ts ~/.agent-sh/extensions/
+To keep it, name the file where it is in `~/.agent-sh/settings.json`. A copy in `~/.agent-sh/extensions/` does not load, because the file imports agent-sh's own modules, which are not found from there:
+
+```json
+{ "extensions": ["/path/to/agent-sh/examples/extensions/interactive-prompts.ts"] }
 ```
 
 ## Theming

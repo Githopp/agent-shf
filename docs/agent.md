@@ -41,7 +41,7 @@ Compaction is pluggable: the stock `conversation:compact` handler ships without 
 
 ## System Prompt
 
-The system prompt is assembled once per `cwd` — the agent's folder — and cached (invalidated when that folder changes), so the prefix is stable for provider-side prompt caching. It includes:
+The system prompt is assembled at the start of each query and reused for all of that query's LLM calls (assembled again after a compaction, or when the agent's folder changes). It only depends on that folder, your files and the loaded extensions, so it is the same from query to query and the prefix stays stable for provider-side prompt caching. It includes:
 
 1. **Identity** — "You are ash, an AI coding assistant running inside agent-sh..." (advisable via `system-prompt:identity`)
 2. **Frontend surface** — the active frontend's self-description, placed right after the identity (advisable via `system-prompt:frontend`; omitted when none)
@@ -63,17 +63,17 @@ Extensions populate either via `ctx.agent.registerContextProducer(name, fn, { mo
 
 ## Project Conventions
 
-The agent automatically loads `CLAUDE.md`, `AGENTS.md` or `AGENT.md` files from your working directory hierarchy. These are included in the system prompt on every query, so the agent respects project-specific conventions without being told each time.
+The agent automatically loads `CLAUDE.md`, `AGENTS.md` or `AGENT.md` files from the agent's folder and the folders above it. These are included in the system prompt on every query, so the agent respects project-specific conventions without being told each time.
 
-The agent scans from your current directory upward to the filesystem root. In each directory it checks for `CLAUDE.md` first, then `AGENTS.md` (the name pi, codex and opencode read), then `AGENT.md` (only one per directory). Files are included root-first, so more specific project conventions appear last and take precedence.
+The agent scans from its folder upward to the filesystem root. In each directory it checks for `CLAUDE.md` first, then `AGENTS.md` (the name pi, codex and opencode read), then `AGENT.md` (only one per directory). Files are included root-first, so more specific project conventions appear last and take precedence.
 
 ```
-~/projects/myapp/src/        ← cwd
+~/projects/myapp/            ← the agent's folder (the git root)
 ~/projects/myapp/CLAUDE.md   ← included (project-level)
 ~/CLAUDE.md                  ← included first (global conventions)
 ```
 
-Since the system prompt is rebuilt on every query, `cd`-ing to a new project picks up its conventions automatically.
+An edit to one of these files applies from your next query. The agent's folder stays where it was while a mode is open (see [Which folder the agent works in](usage.md#which-folder-the-agent-works-in)), so after a `cd` to another project, open the mode again to pick up that project's conventions.
 
 This follows the same convention as Claude Code — if you already have `CLAUDE.md` files, they work out of the box.
 
@@ -361,7 +361,7 @@ Stock, no compaction strategy is installed: the handler runs, no advisor answers
 
 The user can also trigger compaction manually with `/compact`.
 
-**Note**: reasoning/thinking tokens from the LLM stream are emitted as `agent:thinking-chunk` events for display but are **not stored in conversation state**. They're ephemeral — the LLM doesn't see its own reasoning on the next turn.
+**Note**: reasoning/thinking tokens from the LLM stream are emitted as `agent:thinking-chunk` events for display and, by default, **not stored in conversation state**: the LLM doesn't see its own reasoning on the next turn. A model marked `echoReasoning` is the exception: its reasoning is kept on the assistant message and sent back, for APIs that expect it.
 
 ## Provider Profiles & Model Switching
 
@@ -391,7 +391,7 @@ The credentials and provider-shape transforms needed to actually call a model �
 
 ### Switching
 
-- **`/model`** — show the current model
+- **`/model`** — pick a model from a menu
 - **`/model <name>`** — switch to a specific model (may cross providers; credentials and base URL are reconfigured automatically)
 
 The current model is shown in the TUI prompt. Switching mid-conversation preserves the conversation state — only the LLM endpoint changes.
