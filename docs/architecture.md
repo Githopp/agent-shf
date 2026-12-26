@@ -28,7 +28,7 @@ index.ts — interactive terminal frontend:
   │     core.activateBackend() — picks the named/persisted/first backend and calls its start()
   │
   ├── Built-in extensions (loaded via declarative manifest, individually disableable):
-  │     slash-commands    — /help, /model, /thinking, /backend, /settings, /reload (the ash backend adds /compact, /context)
+  │     slash-commands    — /help, /model, /thinking, /backend, /settings, /reload (the ash backend adds /compact, /context; the shell adds /new, /prompt, /system-prompt, /side)
   │     theme             — the theme setting and /theme
   │     output-mode       — how much of a turn is drawn: /output, /focus, Ctrl-O
   │     file-autocomplete — @ file path completion

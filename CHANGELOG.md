@@ -10,6 +10,20 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- `/new` starts a new conversation on the backend of the key you are in;
+  `/clean` and `/fresh` are the same. The other backends keep theirs. On ash
+  the old one stays saved: Esc on the fresh prompt lists it.
+
+- `/system-prompt` opens `~/.agent-sh/AGENTS.md`, what ash is told in every
+  conversation, in an editor, and `/prompt` a prompt file for a key from
+  `~/.agent-sh/prompts` (a menu of them, `new <name>` for another). Both are
+  sections of `/settings` too, and `/settings keys <key> prompt edit` opens the
+  key's own file. The editor is vim, or the new `editor` setting (`"nvim"`,
+  `"code --wait"`); without vim `$VISUAL`, `$EDITOR`, `vi` or `nano`. It runs at
+  the shell prompt, the agent does not see it, and the agent prompt comes back
+  when it closes. `AGENTS.md` is read on every question now, so an edit always
+  counts from the next one.
+
 - A key in `agentModes` can run as a Claude Code agent: `"+": { "label":
   "orchestrator", "backend": "claude-code", "agent": "orchestrator" }` runs its
   queries like `claude --agent orchestrator`, with the prompt, tools and model

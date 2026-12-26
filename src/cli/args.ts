@@ -65,6 +65,8 @@ Inside the shell:
   > <query>           Ask the AI agent (it decides how to help)
   ? <question>        Explain what the terminal shows (it sees only its text)
   > /settings         Set up the keys, your backend, the theme, the output …
+  > /new              Start a new conversation (also /clean, /fresh)
+  > /system-prompt    Edit your standing instructions; /prompt a key's prompt file
   > /help             Show available slash commands
   > /side <question>  Ask on the side in a panel while main keeps working (ash)
   > !<command>        Run the command in your shell

@@ -416,6 +416,8 @@ ash (strata/swift-1.5) ● ❯ /settings
 |---|---|---|
 | `keys` | the keys that open agent modes, below (`agentModes`) | `/<key>`, below |
 | `backend` | **your backend**: the one agent-sh starts on and keys without a backend of their own ask (`defaultBackend`) | `/backend` |
+| `prompt` | opens a prompt file for the keys in the editor, see [Editing the prompts](#editing-the-prompts) | `/prompt` |
+| `system-prompt` | opens `~/.agent-sh/AGENTS.md`, what ash is told in every conversation, in the editor | `/system-prompt` |
 | `theme` | the colour theme (`theme`) | `/theme` |
 | `output` | how much of a turn is drawn (`outputMode`), see [Output modes](#output-modes-how-much-of-a-turn-is-drawn) | `/output`, Ctrl-O |
 | `focus` | how the frame of `focus` moves (`focusAnimation`); unlike `/focus <animation>` it does not turn focus on | `/focus` |
@@ -428,6 +430,25 @@ clean`, `/settings keys ? access r`. Alone, outside the shell's menus (ashi,
 here: each key has its own, set with ← in its prompt or in its menu below.
 Extensions can add sections of their own (see
 [Extensions](extensions.md#settings-sections)).
+
+##### Editing the prompts
+
+`/system-prompt` opens `~/.agent-sh/AGENTS.md`: your standing instructions,
+which ash gets in every conversation (the other backends read their own files,
+such as `~/.claude/CLAUDE.md`). `/prompt` lists the prompt files in
+`~/.agent-sh/prompts`: pick one, or `new` and type a name (`/prompt new
+tutor.md`); a path opens any other file. `/settings keys ? prompt edit` opens
+the prompt file the key `?` has.
+
+The editor runs at the shell prompt, and the agent prompt comes back when you
+close it. A saved change counts from your next question. The agent does not see
+the editor among your commands, and fish leaves it out of its history (bash and
+zsh when they ignore commands that start with a space).
+
+The editor is **vim**. Another one goes into `settings.json` as a shell command:
+`"editor": "nvim"`, `"editor": "code --wait"`. Where vim is not installed it is
+`$VISUAL`, then `$EDITOR`, then `vi` or `nano`. (vim comes before the variables
+because NixOS sets `EDITOR=nano` unless you change it.)
 
 ##### `keys`: set up the keys
 
@@ -473,7 +494,7 @@ on the key's menu closes it.
 | `web` | only with access `j`: `on`, `off` (the key's own `jail.web`) or `default` (the `jail` section's) |
 | `history` | `on`, `off` (a folder agent) |
 | `color` | `default` (the key's own colour), a colour name (`red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray` (or `grey`), `bright-red`, `bright-green`, `bright-yellow`, `bright-blue`, `bright-magenta`, `bright-cyan`, `orange`, `pink`, `purple`; each listed with a ■ swatch in it), or `hex`: Enter leaves `/settings keys ? color hex ` in the input to type `#rrggbb` (or `#rgb`), saved as `color`. The key's line in `/settings keys` says `colour <name>` when it has one |
-| `prompt` | `default` (the terminal helper or explainer agent-sh adds, or with history off the backend's own), a file from `~/.agent-sh/prompts` (each is listed; a path names any other file, saved as `systemPromptFile`), or `text`: Enter leaves `/settings keys ? prompt text ` in the input to type the instructions on one line (saved as `systemPrompt`). The key's line in `/settings keys` names its prompt file |
+| `prompt` | `default` (the terminal helper or explainer agent-sh adds, or with history off the backend's own), a file from `~/.agent-sh/prompts` (each is listed; a path names any other file, saved as `systemPromptFile`), `edit` once the key has such a file (opens it in the [editor](#editing-the-prompts)), or `text`: Enter leaves `/settings keys ? prompt text ` in the input to type the instructions on one line (saved as `systemPrompt`). The key's line in `/settings keys` names its prompt file |
 | `prompt-mode` | only once the key has a prompt of its own: `append` (added to the backend's own instructions) or `replace` (sent instead of them; the access rules stay), as `systemPromptMode` |
 | `label` | Enter leaves `/settings keys ? label ` in the input: type the name |
 | `remove` | takes the key away; a built-in key (`?`) is turned off (`"?": false`), and the aliases of a removed key go with it. `>` stays |
@@ -1432,6 +1453,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `diffMaxLines` | `Infinity` | Max diff lines rendered in the TUI. Defaults to no limit |
 | `newFilePreviewLines` | `5` | Lines shown of a file the agent creates |
 | `skillPaths` | `[]` | Extra directories to scan for skills (supports `~` expansion) |
+| `editor` | vim | The editor `/system-prompt` and `/prompt` open files in, as a shell command (`"nvim"`, `"code --wait"`); see [Editing the prompts](#editing-the-prompts) |
 | `startupBanner` | `true` | Show the startup banner (backend / model / extensions / skills) on launch |
 | `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before, tool output cut to its caps), `clean` (the question and the answer only: no thinking, no tool lines or their output, no usage line), `think` (`clean` with the thinking text streamed, dimmed, between the question and the answer), `focus` (while the agent works only your question, in a framed box with the prompt line under it) or `full` (nothing cut: the thinking text, each tool call's exact arguments under its line, every line of its output, whole diffs and every batch member, long lines wrapped). `/output` and `/settings output` set it and save it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
 | `focusAnimation` | `"light"` | How the frame of `focus` moves: `"light"` (a light runs around the frame, about one lap every 2.4 s), `"pulse"` (the whole frame slowly brightens and dims, every 2 s) or `"off"` (a still frame). `/focus light\|pulse\|off` sets it, saves it and turns focus on; `/settings focus` only sets and saves it. |
@@ -1473,8 +1495,11 @@ This means you can run a failing command, then type `> fix this` and the agent k
 | `/help` | Show available commands |
 | `/model [name]` | Pick a model from a menu; with a name, switch to it directly |
 | `/models [provider [model]]` | The models a `fetchModels` provider's API lists, each enabled or disabled; picking one (or naming it) switches it on or off in the provider's `models` setting. See [Fetching the model list from the API](#fetching-the-model-list-from-the-api) |
-| `/settings [section …]` | Set agent-sh up from menus, saved and live: the `keys` (backend, model, access, history, prompt, label; new keys, remove), your `backend`, the `theme`, the `output` mode, the `focus` animation, the `models` a provider fetches; see [`/settings`](#settings-set-it-up-from-menus) |
+| `/settings [section …]` | Set agent-sh up from menus, saved and live: the `keys` (backend, model, access, history, prompt, label; new keys, remove), your `backend`, the `prompt` files, the `system-prompt`, the `theme`, the `output` mode, the `focus` animation, the `models` a provider fetches; see [`/settings`](#settings-set-it-up-from-menus) |
 | `/backend [name]` | Switch your backend and save it as `defaultBackend`, as `/settings backend` does; alone, a menu of the installed backends |
+| `/new`, `/clean`, `/fresh` | Start a new conversation on the backend of the key you are in; the others keep theirs. It starts with your recent commands, as every new conversation does (history on). On ash the old one is saved: Esc on the fresh prompt lists it |
+| `/system-prompt` | Edit `~/.agent-sh/AGENTS.md`, what ash is told in every conversation; see [Editing the prompts](#editing-the-prompts) |
+| `/prompt [file]` | Edit a prompt file for a key, from `~/.agent-sh/prompts`; alone, a menu of them and `new` |
 | `/theme [name]` | Switch the colour theme and save it: alone, to the next one (with `default` and `vibe`, a toggle); with a name, to that one |
 | `/thinking [level]` | Pick a reasoning effort from a menu, or set one directly (off, low, medium, high) |
 | `/output [clean\|think\|normal\|full\|focus]` | How much of a turn is drawn; alone, the mode that is on. With a mode it is set and saved as `outputMode`; Ctrl-O cycles them |

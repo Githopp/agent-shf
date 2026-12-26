@@ -14,7 +14,7 @@ When you use a shell, you never think about "sessions." You run commands, switch
 
 agent-sh adopts this mental model. The consequences shape everything below:
 
-1. **No sessions.** There's no new-chat button and no `/clear`. History is continuous and append-only, like `.zsh_history`.
+1. **No sessions.** You never have to start a new chat (`/new` does it when you want one). History is continuous and append-only, like `.zsh_history`.
 2. **No workflow guessing.** We don't try to detect topic changes or time gaps — any heuristic that guesses user intent will be wrong often enough to annoy. The only reason to evict content is mechanical: the window filled up.
 3. **Two streams.** Shell activity and agent reasoning are fundamentally different kinds of information; they deserve different mechanisms.
 4. **Model-aware where it matters.** Compaction triggers adapt to the model's real context window, not a hardcoded threshold.
@@ -170,7 +170,7 @@ Common override patterns: LLM-summarized compaction (summarize evicted turns bef
 | `/context` | Show context budget usage (active tokens, total tokens, budget) |
 | `/history [on\|off\|status]` | Pause/resume writes to the rolling-history store for this session. Recall stays available; the tool and instruction stay registered, so toggling doesn't perturb the tools array or system prompt (LLM prompt cache is preserved). |
 
-There's no `/clear` — history is continuous by design. Both `/history` and the `/compact` behavior above only exist with an active strategy; stock (extension dormant) they report nothing to do.
+History is continuous by design; `/new` (or `/clean`, `/fresh`) starts a new conversation when you want one. Both `/history` and the `/compact` behavior above only exist with an active strategy; stock (extension dormant) they report nothing to do.
 
 ## Configuration
 

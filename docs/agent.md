@@ -46,7 +46,7 @@ The system prompt is assembled at the start of each query and reused for all of 
 1. **Identity** — "You are ash, an AI coding assistant running inside agent-sh..." (advisable via `system-prompt:identity`)
 2. **Frontend surface** — the active frontend's self-description, placed right after the identity (advisable via `system-prompt:frontend`; omitted when none)
 3. **Static guide** — agent-sh's own code map (paths to `docs/`, `src/`, `examples/extensions/`), generic tool guidance, and the `<query_context>`/`<dynamic_context>` envelope contract
-4. **Global memory** — `~/.agent-sh/AGENTS.md`, if present
+4. **Global memory** — `~/.agent-sh/AGENTS.md`, if present (`/system-prompt` edits it)
 5. **Global skills** — discovered global skills (cwd-stable)
 6. **Project conventions + skills** — `CLAUDE.md`/`AGENTS.md`/`AGENT.md` walked from cwd to root, plus discovered project skills (cwd-stable; see next section)
 7. **Extension instructions** — blocks registered by extensions via `registerInstruction()` (e.g. per-extension usage hints)

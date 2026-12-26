@@ -113,13 +113,13 @@ More in [Make it yours](#make-it-yours) and [Agent modes and presets](docs/usage
 
 ### 9. `/settings`: set it up from menus
 
-`> /settings` lists what can be set from the prompt, each with its value now: `keys`, your `backend`, the `theme`, the `output` mode, the `focus` animation and the `models` a provider fetches. Pick one, then a value: it is saved to `settings.json` and works at once, no restart.
+`> /settings` lists what can be set from the prompt, each with its value now: `keys`, your `backend`, the `prompt` files and the `system-prompt` (both open in vim), the `theme`, the `output` mode, the `focus` animation and the `models` a provider fetches. Pick one, then a value: it is saved to `settings.json` and works at once, no restart.
 
 `keys` lists every key with what it asks and may do, then `new` for the free ones. Pick a key, then a field (backend, model, access, history, color, prompt, label, remove), then a value. Here `new → @ → access → r` made `@` a read-only key, and the menu, opened again, lists it:
 
 ![/settings keys after @ was set up: the saved line, then each key and new for the free ones](assets/tour/settings.svg)
 
-Every level can be typed too: `/settings keys ? backend claude-code`, `/settings keys @ model opus`, `/settings theme vibe`. The short commands stay: `/backend`, `/theme`, `/output`, `/focus`, `/models`. Each key also has a command of its own: `/?` switches into the `?` mode from any other, `/? access r` sets a field as `/settings keys ? access r` does, `/- claude-code` picks the key's backend, and `/# print` shows the key whole, its card and its `settings.json` entry. See [`/settings`](docs/usage.md#settings-set-it-up-from-menus).
+Every level can be typed too: `/settings keys ? backend claude-code`, `/settings keys @ model opus`, `/settings theme vibe`. The short commands stay: `/backend`, `/prompt`, `/system-prompt`, `/theme`, `/output`, `/focus`, `/models`. Each key also has a command of its own: `/?` switches into the `?` mode from any other, `/? access r` sets a field as `/settings keys ? access r` does, `/- claude-code` picks the key's backend, and `/# print` shows the key whole, its card and its `settings.json` entry. See [`/settings`](docs/usage.md#settings-set-it-up-from-menus).
 
 ### The keys at a glance
 
