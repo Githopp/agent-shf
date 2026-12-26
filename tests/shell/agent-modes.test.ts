@@ -919,6 +919,33 @@ test("a switch and a folder change in the same query: one reset, and the folder 
   assert.deepEqual(infos, ["(new conversation in /b)"], "and the info line for the folder change");
 });
 
+test("/new resets the backend a mode asks: at once when it is the active one, else with its next query", async () => {
+  const h = withBackends({ active: "ash" });
+  const [agent, claude] = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "-": { label: "claude", backend: "claude-code" }, "?": false },
+  }), { presets: [], call: h.call });
+
+  agent!.onSubmit("one", h.bus);
+  await flush();
+  agent!.newConversation!();
+  assert.deepEqual(h.history, ["submit", "reset"]);
+
+  // claude-code does not hear a reset now: nothing is said to ash instead.
+  claude!.newConversation!();
+  assert.deepEqual(h.history, ["submit", "reset"]);
+  agent!.onSubmit("two", h.bus);
+  await flush();
+  assert.deepEqual(h.history, ["submit", "reset", "submit"], "ash keeps its conversation");
+
+  claude!.onSubmit("three", h.bus);
+  await flush();
+  assert.equal(h.active, "claude-code");
+  assert.deepEqual(h.history.slice(3), ["reset", "submit"]);
+  claude!.onSubmit("four", h.bus);
+  await flush();
+  assert.deepEqual(h.history.slice(5), ["submit"], "once");
+});
+
 test("no registry: nothing knows the folder, so no reset and no crash", async () => {
   const h = captureModes();
   const resets: string[] = [];

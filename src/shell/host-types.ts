@@ -83,6 +83,9 @@ export interface InputModeConfig {
   /** Take the conversation back to just before prompt `id` (it and all
    *  after it are forgotten). False when that could not be done. */
   rewind?(id: string): boolean;
+  /** `/new`: the next query starts a new conversation on the backend this
+   *  mode asks. */
+  newConversation?(): void;
   /** The quest tree of the conversation this mode's queries go to, oldest
    *  first (main, then its sidequests). Esc on an empty prompt shows it
    *  instead of the flat list. Undefined when the backend does not answer

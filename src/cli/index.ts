@@ -13,6 +13,7 @@ import { resolveShellPath } from "./shell-detect.js";
 import { captureShellEnvAsync, mergeShellEnv } from "./shell-env.js";
 import { mountAgentModes, resolveAgentModes, resolveAgentPresets, SAFE_TRIGGERS } from "../shell/agent-modes.js";
 import { registerKeySetup } from "../shell/key-setup.js";
+import { registerShellCommands } from "../shell/shell-commands.js";
 import { triggerColour } from "../shell/mode-style.js";
 import { activateCommandSuggest } from "../extensions/command-suggest.js";
 import { loadAllExtensions, requireBackends } from "./boot.js";
@@ -260,6 +261,7 @@ async function main(): Promise<void> {
     modes: mountedModes,
     modelLabels: () => modeSettings().modelLabels,
   });
+  registerShellCommands({ bus, call: extCtx.call });
 
   // ── Terminal lifecycle ────────────────────────────────────────
   process.on("SIGTERM", cleanup);

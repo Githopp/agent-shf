@@ -395,6 +395,9 @@ export interface AgentModeMemory {
   /** The folder each backend's last query worked in: asked from another one,
    *  it gets a new conversation. */
   folders: Map<string, string>;
+  /** Backends `/new` was typed for while another one was active: their next
+   *  query starts a new conversation. */
+  fresh: Set<string>;
 }
 
 /** The registered modes, and how to take them all back. */
@@ -547,7 +550,7 @@ export function registerAgentModes(
   };
 
   const memory: AgentModeMemory = deps.memory
-    ?? { identity: null, identities: new Map(), home: null, folders: new Map() };
+    ?? { identity: null, identities: new Map(), home: null, folders: new Map(), fresh: new Set() };
   if (deps.initialIdentity && !memory.identity) memory.identity = deps.initialIdentity;
   const identities = memory.identities;
   if (memory.identity && !identities.has(memory.identity.name)) identities.set(memory.identity.name, memory.identity);
@@ -1194,8 +1197,10 @@ export function registerAgentModes(
         const moved = folder !== undefined && was !== undefined && was !== folder;
         const switched = (sentHistory !== null && sentHistory !== state.history)
           || (sentTerminalOnly !== null && sentTerminalOnly !== state.terminalOnly);
+        // `/new` was typed for it while another backend was the active one.
+        const fresh = backend !== undefined && memory.fresh.delete(backend);
         // One reset per query: a switch and a move leave one conversation behind.
-        if (moved || switched) b.emit("agent:reset-session", {});
+        if (moved || switched || fresh) b.emit("agent:reset-session", {});
         if (moved) b.emit("ui:info", { message: `(new conversation in ${shownFolder(folder!)})` });
         if (backend && folder) folders.set(backend, folder);
         sentHistory = state.history;
@@ -1322,6 +1327,13 @@ export function registerAgentModes(
       bus.emit("agent:rewind", { id, ...(state.agent ? { agent: state.agent } : {}) });
       return true;
     };
+    /** `/new`: the backend this mode asks forgets its conversation. Only the
+     *  active backend hears a reset; another one gets it with its next query. */
+    config.newConversation = () => {
+      const backend = route().backend;
+      if (ownConversation() || !backend) bus.emit("agent:reset-session", {});
+      else memory.fresh.add(backend);
+    };
     /** The quest tree (Esc shows it): only while this mode's backend is the
      *  active one, and only when it answers agent:get-quests (ash) — an
      *  unanswered pipe keeps its empty list, and that means no quests. */
@@ -1440,7 +1452,7 @@ export function mountAgentModes(
   first?: { modes: ResolvedAgentMode[]; presets: AgentPreset[] },
 ): MountedAgentModes {
   const memory: AgentModeMemory = {
-    identity: deps.initialIdentity ?? null, identities: new Map(), home: null, folders: new Map(),
+    identity: deps.initialIdentity ?? null, identities: new Map(), home: null, folders: new Map(), fresh: new Set(),
   };
   let resolved: ResolvedAgentMode[] = [];
   let current: AgentModeRegistration | null = null;

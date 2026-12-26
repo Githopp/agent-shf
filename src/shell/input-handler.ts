@@ -234,6 +234,8 @@ export class InputHandler {
    *  shell:prompt-ready is the one that brings the mode back. */
   private shellCommandEnded = false;
   private shellCommandTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The mode whose `/command` is running now (commands run inside the emit). */
+  private slashCommand: { mode: InputModeConfig } | null = null;
   private modes = new Map<string, InputModeConfig>();
   private modesById = new Map<string, InputModeConfig>();
   /** Per mode id: takes its submit handler back (input-mode:unregister). */
@@ -306,6 +308,14 @@ export class InputHandler {
       }
       const { quests } = this.bus.emitPipe("agent:get-quests", { quests: [] });
       return Array.isArray(quests) && quests.length > 0 ? quests : undefined;
+    });
+
+    // `/new`: a new conversation on the backend of the mode it was typed in
+    // (keys may ask different backends). With no mode behind it, the active one.
+    this.handlers.define("input:new-conversation", (): void => {
+      const mode = this.slashCommand?.mode ?? this.activeMode;
+      if (mode?.newConversation) mode.newConversation();
+      else this.bus.emit("agent:reset-session", {});
     });
 
     this.bus.on("config:changed", () => {
@@ -955,7 +965,12 @@ export class InputHandler {
       const spaceIdx = query.indexOf(" ");
       const name = spaceIdx === -1 ? query : query.slice(0, spaceIdx);
       const args = spaceIdx === -1 ? "" : query.slice(spaceIdx + 1).trim();
-      this.bus.emit("command:execute", { name, args });
+      this.slashCommand = { mode: currentMode };
+      try {
+        this.bus.emit("command:execute", { name, args });
+      } finally {
+        this.slashCommand = null;
+      }
       // The command may have registered the mode again (/settings keys changing a
       // key) or taken it away: return to it by id.
       const again = currentMode.returnToSelf ? this.modesById.get(currentMode.id) : undefined;
