@@ -16,7 +16,7 @@ export function formatSkillsBlock(skills: Skill[]): string {
 }
 
 import { CONFIG_DIR } from "../core/settings.js";
-const GLOBAL_AGENTS_MD = path.join(CONFIG_DIR, "AGENTS.md");
+export const GLOBAL_AGENTS_MD = path.join(CONFIG_DIR, "AGENTS.md");
 
 // ── File caches ─────────────────────────────────────────────────────
 // Convention files (CLAUDE.md/AGENT.md) are walked synchronously from
@@ -30,21 +30,11 @@ const CACHE_TTL_MS = 5_000;
 /** TTL cache for convention files, keyed by resolved CWD. */
 let conventionCache: { cwd: string; result: string[]; expiry: number } | null = null;
 
-/** TTL cache for global AGENTS.md — changes extremely rarely. */
-let agentsMdCache: { result: string | null; expiry: number } | null = null;
-
+/** Read on every query, uncached: /system-prompt edits it between two. */
 export function loadGlobalAgentsMd(): string | null {
-  const now = Date.now();
-  if (agentsMdCache && now < agentsMdCache.expiry) {
-    return agentsMdCache.result;
-  }
   try {
-    const content = fs.readFileSync(GLOBAL_AGENTS_MD, "utf-8").trim();
-    const result = content || null;
-    agentsMdCache = { result, expiry: now + CACHE_TTL_MS };
-    return result;
+    return fs.readFileSync(GLOBAL_AGENTS_MD, "utf-8").trim() || null;
   } catch {
-    agentsMdCache = { result: null, expiry: now + CACHE_TTL_MS };
     return null;
   }
 }

@@ -261,7 +261,7 @@ async function main(): Promise<void> {
     modes: mountedModes,
     modelLabels: () => modeSettings().modelLabels,
   });
-  registerShellCommands({ bus, call: extCtx.call });
+  registerShellCommands({ bus, call: extCtx.call, settings: core.settings });
 
   // ── Terminal lifecycle ────────────────────────────────────────
   process.on("SIGTERM", cleanup);

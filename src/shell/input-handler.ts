@@ -229,13 +229,14 @@ export class InputHandler {
   private queuedQueries: string[] = [];
   /** The mode to open again once a `!command` typed in it is done: its id
    *  and the key it was opened with (see reopenAfterShellCommand). */
-  private afterShellCommand: { id: string; key: string } | null = null;
+  private afterShellCommand: { id: string; key: string; editor?: boolean } | null = null;
   /** A shell:command-done was seen since afterShellCommand was set: the next
    *  shell:prompt-ready is the one that brings the mode back. */
   private shellCommandEnded = false;
   private shellCommandTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The mode whose `/command` is running now (commands run inside the emit). */
-  private slashCommand: { mode: InputModeConfig } | null = null;
+  /** The mode whose `/command` is running now (commands run inside the emit),
+   *  and the editor command it asked for (input:run-editor). */
+  private slashCommand: { mode: InputModeConfig; editor?: string } | null = null;
   private modes = new Map<string, InputModeConfig>();
   private modesById = new Map<string, InputModeConfig>();
   /** Per mode id: takes its submit handler back (input-mode:unregister). */
@@ -318,6 +319,15 @@ export class InputHandler {
       else this.bus.emit("agent:reset-session", {});
     });
 
+    // A `/command` opens a file in an editor: once the command is over, the
+    // editor runs at the shell prompt as a `!command` does, and the mode comes
+    // back when it closes. False when no /command of a mode is running.
+    this.handlers.define("input:run-editor", (command: string): boolean => {
+      if (!this.slashCommand) return false;
+      this.slashCommand.editor = command;
+      return true;
+    });
+
     this.bus.on("config:changed", () => {
       if (this.activeMode) this.drawPrompt();
     });
@@ -358,7 +368,14 @@ export class InputHandler {
     // `!command` from a mode runs at the shell prompt; its end, then the
     // prompt drawn again, bring the mode back (see reopenAfterShellCommand).
     this.bus.on("shell:command-done", () => {
-      if (this.afterShellCommand) this.shellCommandEnded = true;
+      if (!this.afterShellCommand) return;
+      this.shellCommandEnded = true;
+      if (this.afterShellCommand.editor) {
+        // The keys typed meanwhile (arrows, Ctrl-R …) were the editor's, not
+        // the shell's: its line is as empty as before.
+        this.lineUnknown = false;
+        this.metaPending = false;
+      }
     });
 
     this.bus.on("shell:prompt-ready", () => {
@@ -965,11 +982,24 @@ export class InputHandler {
       const spaceIdx = query.indexOf(" ");
       const name = spaceIdx === -1 ? query : query.slice(0, spaceIdx);
       const args = spaceIdx === -1 ? "" : query.slice(spaceIdx + 1).trim();
-      this.slashCommand = { mode: currentMode };
+      const running: { mode: InputModeConfig; editor?: string } = { mode: currentMode };
+      this.slashCommand = running;
       try {
         this.bus.emit("command:execute", { name, args });
       } finally {
         this.slashCommand = null;
+      }
+      if (running.editor) {
+        this.afterShellCommand = currentMode.returnToSelf
+          ? { id: currentMode.id, key: currentKey, editor: true } : null;
+        this.printPrompt();
+        // Not something you ran: the agent does not see it, and the space
+        // keeps it out of the shell's history (fish; bash and zsh when set so).
+        this.bus.emit("shell:user-exec-exclude-next", {});
+        this.ctx.onCommandEntered(running.editor, this.ctx.getCwd());
+        this.ctx.writeToPty(` ${running.editor}\r`);
+        this.syncShownMode();
+        return;
       }
       // The command may have registered the mode again (/settings keys changing a
       // key) or taken it away: return to it by id.

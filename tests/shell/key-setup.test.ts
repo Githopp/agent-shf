@@ -267,6 +267,7 @@ test("prompt: the built-in one, a file from ~/.agent-sh/prompts or typed text; p
   assert.deepEqual(s.keys()["?"], { label: "explain", terminalOnly: true, systemPromptFile: join(prompts, "tone.txt") });
   assert.equal(s.infos.at(-1), `? explain: prompt ${join(prompts, "tone.txt")} (saved)`);
   assert.equal(s.menu("? prompt ").find((i) => i.active)?.name, "? prompt tone.txt");
+  assert.ok(s.menu("? prompt ").some((i) => i.name === "? prompt edit"), "a prompt file can be edited");
   assert.match(s.menu("").find((i) => i.name === "?")!.description, / · prompt tone\.txt$/);
   assert.equal(about()["? prompt-mode"], "append — added to the backend's own instructions");
   assert.deepEqual(s.menu("? prompt-mode ").map((i) => [i.name, !!i.active]), [["? prompt-mode append", true], ["? prompt-mode replace", false]]);
@@ -285,10 +286,12 @@ test("prompt: the built-in one, a file from ~/.agent-sh/prompts or typed text; p
   assert.deepEqual(s.errors, []);
 
   s.run("? prompt nope.md");
+  s.run("? prompt edit");
   s.run("? prompt text");
   s.run("? prompt-mode replace");
   assert.deepEqual(s.errors, [
     `/settings keys ? prompt: no file ${join(prompts, "nope.md")}`,
+    "/settings keys ? prompt edit: only for a key with a prompt file (set one first; /prompt new <name> makes one)",
     "/settings keys ? prompt text: type the instructions after it",
     "/settings keys ? prompt-mode: only for a key with a prompt of its own (set prompt first)",
   ]);

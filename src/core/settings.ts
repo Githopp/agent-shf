@@ -302,6 +302,9 @@ export interface Settings {
   coreTools?: string[];
   /** Additional directories to scan for skills (supports ~ expansion). */
   skillPaths?: string[];
+  /** The editor /system-prompt and /prompt open files in, as a shell command
+   *  ("nvim", "code --wait"). Unset: vim, else $VISUAL, $EDITOR, vi, nano. */
+  editor?: string;
 
   // ── Identity & startup ───────────────────────────────────
   /** Show a startup banner when agent-sh launches. */
@@ -371,6 +374,7 @@ const DEFAULTS: Required<Settings> = {
   diffMaxLines: Infinity,
   newFilePreviewLines: 5,
   skillPaths: [],
+  editor: "",
   startupBanner: true,
   promptIndicator: true,
   agentModes: { ">": {} } as Record<string, AgentModeSetting>,

@@ -31,7 +31,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { expandHome } from "../agent/tools/expand-home.js";
 import type { EventBus } from "../core/event-bus.js";
-import { CONFIG_DIR, JAIL_WEB_DEFAULT, type AgentModeConfig, type AgentModeSetting, type JailSettings, type Settings } from "../core/settings.js";
+import { JAIL_WEB_DEFAULT, type AgentModeConfig, type AgentModeSetting, type JailSettings, type Settings } from "../core/settings.js";
 import type { CommandOption } from "../extensions/slash-commands/events.js";
 import { palette as p } from "../utils/palette.js";
 import { modelDisplayName } from "../utils/model-label.js";
@@ -45,6 +45,7 @@ import {
   shownFolder,
   type MountedAgentModes,
 } from "./agent-modes.js";
+import { editFile, editorName, PROMPTS_DIR, promptFiles } from "./edit-file.js";
 import { COLOUR_NAMES, defaultColourName, modeColour, parseColour } from "./mode-style.js";
 
 /** The command that sets the keys up, as messages name it. */
@@ -53,23 +54,6 @@ const SETUP = "/settings keys";
 /** The fields of a key, in the order its menu lists them. */
 const FIELDS = ["backend", "model", "access", "web", "history", "color", "prompt", "prompt-mode", "label", "remove"] as const;
 type Field = (typeof FIELDS)[number];
-
-/** Where the prompt menu finds prompt files (~/.agent-sh/prompts). */
-const PROMPTS_DIR = path.join(CONFIG_DIR, "prompts");
-
-/** The files in PROMPTS_DIR a menu can offer: no hidden ones, none whose
- *  name has a space or reads as another value of the menu. */
-function promptFiles(): string[] {
-  try {
-    return fs.readdirSync(PROMPTS_DIR, { withFileTypes: true })
-      .filter((entry) => !entry.isDirectory() && !entry.name.startsWith(".") && !/\s/.test(entry.name))
-      .map((entry) => entry.name)
-      .filter((name) => name !== "default" && name !== "text")
-      .sort();
-  } catch {
-    return [];
-  }
-}
 
 /** A key's own prompt text (`systemPrompt`), if it has one. */
 const ownText = (cfg: AgentModeConfig): string | undefined =>
@@ -401,6 +385,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
         if (file && !files.some((name) => path.join(PROMPTS_DIR, name) === shown) && !/\s/.test(file)) {
           rows.push({ value: file, description: "set now", active: true });
         }
+        if (file) rows.push({ value: "edit", description: `open ${path.basename(file)} in ${editorName(settings.get().editor)}` });
         rows.push({
           value: "text",
           description: text ? `"${clip(text, 50)}" — type new instructions` : "type the instructions, on one line",
@@ -524,6 +509,12 @@ export function registerKeySetup(deps: KeySetupDeps): void {
           const files = promptFiles();
           return error(`${SETUP} ${key} prompt: default, text <instructions>, or a file (${
             files.length > 0 ? files.join(", ") : `none in ${shownFolder(PROMPTS_DIR)} yet`})`);
+        }
+        if (value === "edit") {
+          const file = ownFile(before);
+          if (!file) return error(`${SETUP} ${key} prompt edit: only for a key with a prompt file (set one first; /prompt new <name> makes one)`);
+          editFile(deps, path.resolve(expandHome(file)));
+          return;
         }
         if (value === "default") {
           Object.assign(cfg, { systemPrompt: undefined, systemPromptFile: undefined, systemPromptMode: undefined });
