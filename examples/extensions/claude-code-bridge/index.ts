@@ -54,6 +54,9 @@ const RESTRICT_HOOK = fileURLToPath(new URL("./restrict-hook.js", import.meta.ur
 const EXIT_GRACE_MS = 10_000;
 /** After an interrupt, how long it may take to end the turn before it is stopped. */
 const INTERRUPT_GRACE_MS = 5_000;
+/** A wait before the next API try is said from this length on: the first
+ *  tries come within seconds, and saying them would only be noise. */
+const RETRY_NOTICE_MS = 5_000;
 
 interface BridgeSettings extends Record<string, unknown> {
   model?: string;
@@ -111,6 +114,22 @@ export function claudeProgram(configured: unknown): string | null {
     } catch { /* keep looking */ }
   }
   return null;
+}
+
+/**
+ * What to say while `claude` waits before it asks the API again (its
+ * `api_retry` message), or null for a short wait. It tries up to 10 times
+ * with waits of up to about 40 s: unsaid, that looks like a hang.
+ */
+function retryNotice(message: any): string | null {
+  const wait = Number(message.retry_delay_ms);
+  if (!(wait >= RETRY_NOTICE_MS)) return null;
+  const status = message.error_status;
+  const why = status == null ? "no answer from the API"
+    : message.error === "overloaded" ? `the API is overloaded (${status})`
+    : message.error === "rate_limit" ? `the API limits the requests (${status})`
+    : `the API answered with error ${status}`;
+  return `claude-code: ${why}; try ${message.attempt} of ${message.max_retries} in ${Math.round(wait / 1000)} s`;
 }
 
 /** POSIX single-quote one argument. */
@@ -608,6 +627,9 @@ export default function activate(ctx: ExtensionContext): void {
               if (Array.isArray(message.agents)) {
                 lastAgents = message.agents.filter((a: unknown): a is string => typeof a === "string");
               }
+            } else if (message.subtype === "api_retry") {
+              const notice = retryNotice(message);
+              if (notice) bus.emit("ui:info", { message: notice });
             }
             break;
           }
@@ -776,15 +798,17 @@ export default function activate(ctx: ExtensionContext): void {
             const tail = run.stderrTail();
             throw new Error(`claude-code stopped (${ended.signal ?? `exit code ${ended.code}`})${tail ? `:\n${tail}` : ""}`);
           }
-          // An error it answered with (an API or login error, a turn limit):
-          // said, unless its text already was.
-          if (result.is_error && !fullResponseText.trim()) {
+          // An error it answered with (an API or login error, a usage or turn
+          // limit): said, unless its text already was. Text from before the
+          // error does not count: a limit can come in the middle of an answer,
+          // and then its message arrives unstreamed and was not shown.
+          if (result.is_error) {
             const said = typeof result.result === "string" && result.result.trim()
               ? result.result.trim()
               : Array.isArray(result.errors) && result.errors.length > 0
                 ? result.errors.join("\n")
                 : String(result.subtype ?? "error");
-            throw new Error(`claude-code: ${said}`);
+            if (!fullResponseText.includes(said)) throw new Error(`claude-code: ${said}`);
           }
         }
 

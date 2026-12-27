@@ -87,6 +87,8 @@ The session survives backend switches: switching to another backend and back res
 
 Cancelling (Ctrl-C) sends `claude` an interrupt: it ends the turn, keeping what was said so far.
 
+A usage limit or an API error ends the turn with Claude Code's own message, also when it comes in the middle of an answer. When the API is overloaded or cannot be reached, Claude Code tries again by itself, up to 10 times; before each wait of 5 s or more agent-sh says why, which try comes next and when.
+
 Background subagents keep working: Claude Code runs the subagents it starts in the background, the main turn ends while they work, and their results start a new turn. The bridge waits until no background subagent runs and the turns their results start are done — it used to stop `claude` 10 s after the main turn, killing a subagent still at work. Ctrl-C still stops it all.
 
 ## What this bridge is

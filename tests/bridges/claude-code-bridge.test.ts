@@ -304,6 +304,32 @@ test("an error result with no text is said as an error", async () => {
   assert.deepEqual(b.of("agent:error").map((e) => e.message), ["claude-code: Invalid API key · Please run /login"]);
 });
 
+test("a limit reached in the middle of an answer is said: the text so far stays, and the error comes after it", async () => {
+  const b = await load();
+  await ask(b, { query: "limit" });
+  assert.equal(responseText(b), "I will look first.");
+  assert.deepEqual(b.of("agent:error").map((e) => e.message), ["claude-code: You've hit your 5-hour limit · resets 4:30am"]);
+  assert.equal(b.of("agent:processing-done").length, 1);
+});
+
+test("a limit reached before any text is said once, not twice", async () => {
+  const b = await load();
+  await ask(b, { query: "limit-first" });
+  const said = [responseText(b), ...b.of("agent:error").map((e) => e.message)].join("\n");
+  assert.equal(said.split("You've hit your 5-hour limit").length - 1, 1);
+});
+
+test("while claude waits to ask the API again, it says so; short waits stay quiet", async () => {
+  const b = await load();
+  await ask(b, { query: "retry" });
+  assert.deepEqual(b.of("ui:info").map((e) => e.message), [
+    "claude-code: the API is overloaded (529); try 3 of 10 in 10 s",
+    "claude-code: no answer from the API; try 4 of 10 in 39 s",
+  ]);
+  assert.equal(responseText(b), "done after retry");
+  assert.deepEqual(b.of("agent:error"), []);
+});
+
 test("a control request from claude is refused, not left waiting", async () => {
   const b = await load();
   await ask(b, { query: "ask" });

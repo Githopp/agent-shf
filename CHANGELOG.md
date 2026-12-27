@@ -562,6 +562,13 @@ Releases before this file are recorded in the git tags and GitHub releases.
   config.The answer."); now the text after starts a new paragraph, and the
   spinner runs while the hidden tool does (it stopped once text was drawn).
 
+- claude-code: a usage limit reached in the middle of an answer is said
+  (`You've hit your 5-hour limit · resets 4:30am`). The turn used to end
+  without a word, because text from before the limit counted as the answer.
+- claude-code: while Claude Code waits to ask an overloaded or unreachable
+  API again, agent-sh says why, which try comes next and in how many seconds
+  (waits of 5 s and more). It showed only the spinner, for minutes.
+
 - claude-code: the bridge waits for its background subagents. Claude Code runs
   the subagents it starts in the background; the main turn ends while they
   work, and their results start a new turn. The bridge used to stop `claude`

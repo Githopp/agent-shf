@@ -22,6 +22,12 @@
 //   slow        streams "partial" and waits for an interrupt
 //   fail        says "boom: not logged in" on stderr and leaves (exit 2)
 //   apierror    answers with an error result and no text
+//   limit       streams text, then the API refuses the next request (429): a
+//               synthetic assistant message and an error result, both with
+//               the same text (recorded from claude 2.1.358)
+//   limit-first the same, but refused before any text was streamed
+//   retry       the API is overloaded: four api_retry messages with growing
+//               delays (not waited for here), then text
 //   ask         asks the client a control request first
 //   background  runs a subagent in the background: a first result while the
 //               task runs, then — also if stdin closed meanwhile — the
@@ -121,6 +127,20 @@ async function answer(content) {
     case "apierror":
       result({ is_error: true, result: "Invalid API key · Please run /login" });
       return;
+    case "limit":
+    case "limit-first": {
+      if (line === "limit") text(0, "I will look first.");
+      const said = "You've hit your 5-hour limit · resets 4:30am";
+      send({ type: "assistant", uuid, session_id: session, parent_tool_use_id: null, error: "rate_limit", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: said }] } });
+      result({ is_error: true, api_error_status: 429, result: said });
+      return;
+    }
+    case "retry":
+      for (const [i, ms] of [539, 1247, 9857, 38981].entries()) {
+        send({ type: "system", subtype: "api_retry", attempt: i + 1, max_retries: 10, retry_delay_ms: ms, error_status: i < 3 ? 529 : null, error: i < 3 ? "overloaded" : "unknown", session_id: session });
+      }
+      text(0, "done after retry");
+      break;
     case "ask":
       send({ type: "control_request", request_id: "ask-1", request: { subtype: "can_use_tool", tool_name: "Bash", input: {} } });
       await sleep(50);
