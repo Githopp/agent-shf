@@ -2,7 +2,10 @@
 
 ## Status
 
-Draft from the talk on 2026-12-27. Nothing here is implemented.
+Draft from the talk on 2026-12-27. Parts A and B are not implemented.
+
+Fixed on the same day, outside this plan: the claude-code bridge now says when a
+usage limit ends an answer, and when Claude Code waits to ask the API again.
 
 Until part A exists, a note in the owner's `claude-terminal.txt` (the prompt of
 the `-` key) tells Claude where ash saves its conversations.
@@ -54,7 +57,7 @@ the previous agent mean?".
 - One conversation shared by all backends. Each backend keeps its own.
 - Agents that call each other or work on one task together.
 - Sending tool output or thinking of one agent to another.
-- Answers from before agent-sh started (see Open Decisions, 2).
+- Answers from before agent-sh started (see Decisions, 2).
 
 ## Decision
 
@@ -269,22 +272,24 @@ question.
 7. Owner: `jj git push`, then `nix flake update agent-shf` and `rebuild switch`
    in `~/nixos_system_flake`.
 8. In `~/nixos_system_flake`: replace the `<other_agents>` note in
-   `claude-terminal.txt` with one line about `<agent_events>`.
+   `claude-terminal.txt` with one line about `<agent_events>`, and set
+   `"share": false` on `#` in `settings.json`.
 
 Each step is one commit or more that builds and passes its tests.
 
+## Decisions
+
+The owner decided these on 2026-12-27:
+
+1. **Local keys**: all keys share by default, and the local key `#` gets
+   `"share": false`. agent-sh cannot know for sure which provider is local.
+2. **Restart**: answers do not survive a restart of agent-sh. Shell commands do
+   not survive either, and ash conversations can be resumed with Esc.
+3. **No level picked**: the prompt shows `think:default`.
+
 ## Open Decisions
 
-1. **Does a local key share by default?**
-   Recommended: yes for all keys, and the owner sets `"share": false` on `#`.
-   agent-sh cannot know for sure which provider is local.
-2. **Should answers survive a restart of agent-sh?**
-   Recommended: no, not in the first version. Shell commands do not survive
-   either, and ash conversations can be resumed with Esc.
-3. **What shows while no thinking level is picked?**
-   Recommended: `think:default`. The alternative is to always pass a level, for
-   example `high`, which would override Claude Code's own choice.
-4. **How much is sent?**
+1. **How much is sent?**
    Recommended: 3 turns with 2,000 characters each. That is about 1,500 tokens
    at most, and only once for each turn.
 
@@ -300,8 +305,8 @@ Work through the Rollout steps 1 to 6 in order. For each step: write the tests
 first, implement, run the tests of the files you touched, update the docs, and
 commit as CLAUDE.md says. Run the full suite after steps 2 and 5.
 
-The "Open Decisions" use their recommended answers unless the owner says
-otherwise. Facts about Claude Code in the plan were checked with 2.1.358: check
+Follow "Decisions". "Open Decisions" use their recommended answers unless the
+owner says otherwise. Facts about Claude Code in the plan were checked with 2.1.358: check
 them again if `claude --version` is newer. Do not send real prompts to a model in
 the tests; use the fake `claude` of tests/bridges.
 
