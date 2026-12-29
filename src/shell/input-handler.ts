@@ -244,6 +244,9 @@ export class InputHandler {
    *  shell:prompt-ready is the one that brings the mode back. */
   private shellCommandEnded = false;
   private shellCommandTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Inside a bracketed paste in a mode's input: pasted text never opens a
+   *  mode (firstKeyOpens), it is text like any other. */
+  private modeInPaste = false;
   /** The mode whose `/command` is running now (commands run inside the emit),
    *  and the editor command it asked for (input:run-editor). */
   private slashCommand: { mode: InputModeConfig; editor?: string } | null = null;
@@ -743,9 +746,17 @@ export class InputHandler {
   /** Enter during a turn: the draft goes to the agent as a steer. A backend
    *  that takes it (ash) says agent:steer-queued inside the emit; one that
    *  ignores agent:steer leaves the text queued here, asked when the turn
-   *  ends (see handleProcessingDone). */
+   *  ends (see handleProcessingDone). A mode with queueNotSteer never steers:
+   *  only the first of two agents would get it, so the text waits as the next
+   *  question for both. */
   private sendSteer(text: string): void {
     this.steerEditor.clear();
+    const turnMode = this.turnMode ? this.modesById.get(this.turnMode.id) : undefined;
+    if (turnMode?.queueNotSteer) {
+      this.queuedQueries.push(text);
+      this.emitSteerDraft();
+      return;
+    }
     let taken = false;
     const onQueued = (): void => { taken = true; };
     this.bus.on("agent:steer-queued", onQueued);
@@ -907,6 +918,7 @@ export class InputHandler {
     this.modeKey = openedBy;
     this.activeMode = mode;
     this.modeTextBefore = "";
+    this.modeInPaste = false;
     this.picking = null;
     this.settingsMenu = null;
     this.editor.clear();
@@ -1587,6 +1599,11 @@ export class InputHandler {
       this.escapeTimer = null;
     }
 
+    // Track bracketed paste in the mode's input: pasted text is text, never
+    // a key that opens another mode.
+    if (data.includes("\x1b[200~")) this.modeInPaste = true;
+    if (data.includes("\x1b[201~")) this.modeInPaste = false;
+
     // Ctrl-C (also as the kitty protocol reports it) leaves the mode and drops
     // what was typed. With a picker, a menu or the past prompts open it steps
     // back one level instead, as before; Esc steps back either way.
@@ -1655,6 +1672,20 @@ export class InputHandler {
       }
     }
 
+    // A mode's firstKeyOpens: the key typed first into the empty prompt opens
+    // another mode instead of becoming text (> in the > prompt opens >>).
+    // Only a single typed character does this — never pasted text, never an
+    // alias's character, never a key a picker or menu is handling.
+    const opens = this.activeMode?.firstKeyOpens;
+    if (opens && !this.modeInPaste && !this.picking && !this.autocompleteActive
+      && data === opens.key && this.editor.text === "") {
+      const target = this.modesById.get(opens.mode);
+      if (target && target !== this.activeMode) {
+        this.switchModeTo(target, target.trigger);
+        return;
+      }
+    }
+
     this.modeTextBefore = this.editor.text;
     const actions = this.editor.feed(data);
 
@@ -1696,6 +1727,15 @@ export class InputHandler {
           this.conversationsMenu = null;
           const switchMode = firstKey ? this.modes.get(text) : undefined;
           if (switchMode && switchMode !== this.activeMode) {
+            // A mode whose firstKeyOpens opened this one does not take the
+            // key back: > in the >> prompt is text, not a switch back to >.
+            const opens = switchMode.firstKeyOpens;
+            if (opens && opens.key === text && opens.mode === this.activeMode?.id) {
+              this.historyIndex = -1;
+              this.autocompleteIndex = 0;
+              this.renderModeInput();
+              break;
+            }
             this.switchModeTo(switchMode, text);
             break;
           }
@@ -1821,6 +1861,10 @@ export class InputHandler {
             this.editor.clear();
             this.historyIndex = -1;
             this.renderModeInput();
+          } else if (this.activeMode?.plainEscape) {
+            // A mode's plainEscape: Esc on the empty prompt just leaves — no
+            // earlier prompts, no quest tree, no saved conversations.
+            this.exitMode();
           } else if (!this.openRewindMenu()) {
             this.exitMode();
           }
@@ -1828,6 +1872,18 @@ export class InputHandler {
 
         case "delete-empty":
           this.dismissAutocomplete();
+          // A mode's emptyBackspace: Backspace on the empty prompt returns to
+          // another mode and emits an event, instead of leaving to the shell
+          // (the >> prompt goes back to > and ends the comparison).
+          const back = this.activeMode?.emptyBackspace;
+          if (back) {
+            const target = this.modesById.get(back.mode);
+            if (target && target !== this.activeMode) {
+              if (back.event) this.bus.emit(back.event, {});
+              this.switchModeTo(target, this.openedWith.get(target.id) ?? target.trigger);
+              return;
+            }
+          }
           this.exitMode();
           return;
 

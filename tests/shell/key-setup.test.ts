@@ -587,3 +587,57 @@ test("/<key> print of a key without an entry says so; an alias prints its own en
   assert.equal(s.reloads.length, 0, "printing changes nothing");
   assert.deepEqual(s.errors, []);
 });
+
+// ── the >> entry (the compare prompt's second model) ─────────────
+
+test("agent-modes:save with key >> saves the second model; other fields of the entry stay", async () => {
+  const s = await setup({ ">>": { label: "side by side", model: "old" } });
+  s.core.bus.emit("agent-modes:save", {
+    key: ">>",
+    model: { backend: "ash", id: "qwen", provider: "strata" },
+  });
+  assert.deepEqual(s.keys()[">>"], {
+    label: "side by side",
+    backend: "ash",
+    model: "qwen",
+    provider: "strata",
+  }, "the model is saved, the label stays");
+  assert.deepEqual(s.reloads, [], "the live mode has the pick: no reload");
+  assert.deepEqual(s.errors, []);
+});
+
+test("agent-modes:save with key >> and no prior entry creates one", async () => {
+  const s = await setup();
+  s.core.bus.emit("agent-modes:save", {
+    key: ">>",
+    model: { backend: "ash", id: "qwen", provider: "strata" },
+  });
+  assert.deepEqual(s.keys()[">>"], { backend: "ash", model: "qwen", provider: "strata" });
+  assert.deepEqual(s.errors, []);
+});
+
+test("a >> entry does not break /settings keys: no row, no />> command, menus work", async () => {
+  const s = await setup({ ">>": { backend: "ash", model: "qwen", provider: "strata" } });
+
+  // The keys menu lists the same keys as without the entry.
+  const items = s.menu("");
+  assert.deepEqual(items.map((i) => i.name), [">", "?", "new"]);
+  assert.ok(!items.some((i) => i.name.includes(">>")), ">> is not listed");
+
+  // The summary does not name >> either.
+  s.run("");
+  assert.doesNotMatch(strip(s.infos.at(-1)!), />>/);
+
+  // No />> command is registered.
+  const commands = s.commands().map((item) => item.name);
+  assert.ok(!commands.some((name) => name.includes(">>")), "no />> command");
+
+  // /settings keys >> is refused as not a key, without breaking anything.
+  s.run(">> model x");
+  assert.match(s.errors.at(-1)!, /no key ">>"/);
+
+  // The other keys still work.
+  s.run("? access r");
+  assert.deepEqual(s.keys()["?"], { label: "explain", readOnly: true });
+  assert.deepEqual(s.errors.length, 1, "only the >> error");
+});

@@ -11,7 +11,7 @@ import { clearOpost } from "../utils/tty.js";
 import { parseArgs } from "./args.js";
 import { resolveShellPath } from "./shell-detect.js";
 import { captureShellEnvAsync, mergeShellEnv } from "./shell-env.js";
-import { mountAgentModes, resolveAgentModes, resolveAgentPresets, SAFE_TRIGGERS } from "../shell/agent-modes.js";
+import { mountAgentModes, resolveAgentModes, resolveAgentPresets, resolveCompareSetting, SAFE_TRIGGERS } from "../shell/agent-modes.js";
 import { registerKeySetup } from "../shell/key-setup.js";
 import { registerShellCommands } from "../shell/shell-commands.js";
 import { triggerColour } from "../shell/mode-style.js";
@@ -159,6 +159,7 @@ async function main(): Promise<void> {
   const settings = getSettings();
   const agentModes = resolveAgentModes(settings);
   const agentPresets = resolveAgentPresets(settings);
+  const compareSetting = resolveCompareSetting(settings);
   await loadAllExtensions(extCtx, config.extensions);
   // Every mode can stage commands: read-only can be switched on with ←, and
   // the terminal helper (history on) stages its commands at your prompt.
@@ -251,7 +252,7 @@ async function main(): Promise<void> {
     call: extCtx.call,
     initialIdentity: agentInfo,
     modelLabels: () => modeSettings().modelLabels,
-  }, { modes: agentModes, presets: agentPresets });
+  }, { modes: agentModes, presets: agentPresets, compare: compareSetting });
   // /settings keys sets up those keys: backend, model, access … saved and live.
   registerKeySetup({
     bus,

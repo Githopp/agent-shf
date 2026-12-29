@@ -12,6 +12,7 @@ import { llmErrorStatus, type AgentShMessage, type LlmClient } from "./llm-clien
 import { QuestTree, promptIdOf, promptsIn, type QuestInfo } from "./quests.js";
 import { listConversations, loadConversation, saveConversation, type ConversationInfo, type SavedConversation } from "./conversation-store.js";
 import type { SideHost } from "./side-quest.js";
+import { CompareAgent, type CompareTicket } from "./compare.js";
 import type { HandlerFunctions } from "../utils/handler-registry.js";
 import { setMaxListeners } from "node:events";
 import { setTimeout as waitForRetry } from "node:timers/promises";
@@ -42,10 +43,11 @@ import { splitContent } from "./content-parts.js";
 type PendingToolCall = ProtocolPendingToolCall;
 
 /** Run options plus what the bus asks for beyond the contract: a thinking
- *  level for this run only (agent:submit `thinking`), and the agent mode's
- *  key (agent:submit `key`) — remembered when it is the conversation's first
- *  query. */
-type RunOptions = AgentRunOptions & { thinking?: string; key?: string };
+ *  level for this run only (agent:submit `thinking`), the agent mode's key
+ *  (agent:submit `key`) — remembered when it is the conversation's first
+ *  query — and the compare ticket of a `>>` question (agent:submit `compare`),
+ *  handed to the second agent once this run's context is built. */
+type RunOptions = AgentRunOptions & { thinking?: string; key?: string; compareTicket?: CompareTicket };
 
 /** Reject on abort; orphaned `p` keeps running but its result is dropped. */
 function raceAbort<T>(start: () => Promise<T> | T, signal: AbortSignal): Promise<T> {
@@ -170,6 +172,8 @@ export class AgentLoop implements AgentBackend {
   private summaryRun: Promise<unknown> | null = null;
   /** Panel sides, by quest id: each runs on its own child host, read-only. */
   private sides = new Map<string, SideRun>();
+  /** The second agent of a `>>` compare question, on its own child host. */
+  private compare: CompareAgent;
   /** Save the tree to disk after turns and switches (AgentLoopConfig
    *  saveConversations); child hosts leave it off. */
   private saveConversations = false;
@@ -268,6 +272,33 @@ export class AgentLoop implements AgentBackend {
     this.activeModel = config.initialModel ?? { id: config.llmClient.model, provider: "custom" };
     this.activeEndpoint = this.resolveEndpoint(this.activeModel);
 
+    // The second agent of a `>>` compare question. Its services read this
+    // loop's state synchronously at each handover, while the run is current.
+    this.compare = new CompareAgent({
+      bus: this.bus,
+      llmClient: this.llmClient,
+      cwd: () => (this.handlers.call("cwd") as string | undefined) || process.cwd(),
+      toolMode: () => this.settings().toolMode ?? "api",
+      compaction: () => {
+        const { autoCompact, autoCompactThreshold } = this.settings();
+        return { autoCompact, autoCompactThreshold };
+      },
+      models: () => this.pullModels(),
+      endpoint: (model) => this.resolveEndpoint(model),
+      requestBody: (provider) => this.settings().providers?.[provider]?.requestBody,
+      reasoningParams: (model, endpoint, preferred) => this.reasoningParamsFor(model, endpoint, preferred),
+      thinkingLevel: () => this.runState?.options.thinking ?? this.thinkingPreference(),
+      sideAccess: () => {
+        const side = this.sideAccess();
+        return {
+          tools: side.tools,
+          terminalOnly: side.options.terminalOnly === true,
+          ...(side.options.jail ? { jail: side.options.jail } : {}),
+        };
+      },
+      suggestCommand: () => this.findTool("suggest_command"),
+    });
+
     // Tool protocol — controls how tools are presented to the LLM
     const { names: fromExtensions } = this.bus.emitPipe("agent:core-tools:collect", { names: [] });
     const coreTools = Array.from(new Set([...(this.settings().coreTools ?? []), ...fromExtensions]));
@@ -348,7 +379,12 @@ export class AgentLoop implements AgentBackend {
     });
 
 
-    on("agent:submit", ({ query, images, readOnly, terminalOnly, jail, systemPrompt, thinking, key }) => {
+    on("agent:submit", ({ query, images, readOnly, terminalOnly, jail, systemPrompt, thinking, key, compare }) => {
+      // A question without `compare` ends the second agent; one with it owes
+      // exactly one agent:compare-done, whatever happens to the question.
+      let compareTicket: CompareTicket | undefined;
+      if (compare) compareTicket = this.compare.begin(compare);
+      else this.compare.drop();
       // Read-only and terminal-only are stricter than a jail and win.
       let jailed: JailRun | undefined;
       if (jail && !readOnly && !terminalOnly) {
@@ -358,6 +394,7 @@ export class AgentLoop implements AgentBackend {
           this.bus.emit("agent:processing-start", {});
           this.bus.emit("agent:error", { message: `Jail: ${tooBroad} (${root}). cd into a project first; nothing was sent.` });
           this.bus.emit("agent:processing-done", {});
+          compareTicket?.refused();
           return;
         }
         // The `jail` settings section, with what the key asked for on top.
@@ -376,11 +413,15 @@ export class AgentLoop implements AgentBackend {
         ...(jailed ? { jail: jailed } : {}),
         ...(systemPrompt?.mode === "replace" ? { systemPrompt: systemPrompt.text } : {}),
         ...(systemPrompt?.mode === "append" ? { appendSystemPrompt: systemPrompt.text } : {}),
-      }).catch(() => {});
+        ...(compareTicket ? { compareTicket } : {}),
+      }).catch(() => { compareTicket?.refused(); });
     });
     on("agent:cancel-request", (e) => {
       this.abortController?.abort(e.silent ? "silent" : undefined);
+      // Ctrl-C stops the second agent too — also when only it still runs.
+      this.compare.cancel();
     });
+    on("agent:compare-end", () => this.compare.drop());
     on("agent:steer", ({ text, images, id }) => {
       if (!this.abortController) {
         this.startRun(text, { images }, true).catch(() => {});
@@ -509,6 +550,7 @@ export class AgentLoop implements AgentBackend {
       const before = new Set(this.quests.all().map((q) => q.id));
       this.quests = new QuestTree();
       this.dropSidesOutside(before);
+      this.compare.drop();
       this.lastProjectSkillNames.clear();
       // A fresh tree is a new saved conversation.
       this.freshConversation();
@@ -537,6 +579,7 @@ export class AgentLoop implements AgentBackend {
       }
       // A dropped quest's running side is cancelled first, then retired.
       this.dropSidesOutside(before);
+      this.compare.drop();
       this.conversation.replace(kept);
       this.fileReadCache.clear();
     });
@@ -885,19 +928,30 @@ export class AgentLoop implements AgentBackend {
   private async submitLegacy(
     query: string,
     images?: ImageContent[],
-    modeOptions: Pick<RunOptions, "readOnly" | "terminalOnly" | "jail" | "systemPrompt" | "appendSystemPrompt" | "thinking" | "key"> = {},
+    modeOptions: Pick<RunOptions, "readOnly" | "terminalOnly" | "jail" | "systemPrompt" | "appendSystemPrompt" | "thinking" | "key" | "compareTicket"> = {},
   ): Promise<void> {
     const submission = ++this.legacySubmission;
+    const ticket = modeOptions.compareTicket;
     const previous = this.activeRun;
     if (previous) {
       this.cancel();
       await previous;
-      if (submission !== this.legacySubmission || this.disposed) return;
+      // Superseded by a newer submit, or disposed while waiting: the question
+      // never ran, and its compare ticket is settled here.
+      if (submission !== this.legacySubmission) {
+        ticket?.cancelled();
+        return;
+      }
+      if (this.disposed) {
+        ticket?.refused();
+        return;
+      }
     }
     if (this.summaryRun) {
       // A switch is writing a summary; the query is refused, not queued into
       // whatever quest the switch lands on.
       this.bus.emit("ui:error", { message: "Cannot send while a sidequest summary is being written." });
+      ticket?.refused();
       return;
     }
     await this.startRun(query, { images, ...modeOptions }, true);
@@ -925,6 +979,7 @@ export class AgentLoop implements AgentBackend {
     // A restored conversation is a fresh tree: one main, no sidequests.
     this.quests = new QuestTree();
     this.dropSidesOutside(before);
+    this.compare.drop();
     this.fileReadCache.clear();
     this.lastProjectSkillNames.clear();
     this.freshConversation();
@@ -945,6 +1000,9 @@ export class AgentLoop implements AgentBackend {
     // normal access: its child host retires. (A running side is never switched
     // into — questSwitch refuses it.)
     this.retireSide(id);
+    // A quest start or switch replaces the conversation: the second agent of a
+    // compare question goes with it.
+    this.compare.drop();
     return true;
   }
 
@@ -1296,6 +1354,7 @@ export class AgentLoop implements AgentBackend {
     const before = new Set(this.quests.all().map((q) => q.id));
     this.quests = tree;
     this.dropSidesOutside(before);
+    this.compare.drop();
     this.conversation = new LiveView(this.handlers, this.instanceId);
     this.conversation.replaceMessages(structuredClone(tree.active.messages));
     this.fileReadCache.clear();
@@ -1330,10 +1389,12 @@ export class AgentLoop implements AgentBackend {
       sideDisposals.push(side.host.dispose().catch(() => {}));
     }
     this.sides.clear();
+    const compareDisposal = this.compare.dispose();
     this.unwire();
     await this.activeRun;
     await this.summaryRun;
     await Promise.all(sideDisposals);
+    await compareDisposal;
     if (this.usedJail) stopJailWorkers();
   }
 
@@ -1368,17 +1429,27 @@ export class AgentLoop implements AgentBackend {
     return effectiveReasoningLevel(this.runState?.options.thinking ?? this.thinkingPreference(), model.reasoningLevels);
   }
 
-  private reasoningParams(): Record<string, unknown> {
-    const model = this.activeModel;
+  /** Thinking params for `model` on `endpoint` at the preferred level: the
+   *  level fitted to the model's declared levels, built by the endpoint's
+   *  hook when it has one. */
+  private reasoningParamsFor(model: Model, endpoint: ModelEndpoint | undefined, preferred: string): Record<string, unknown> {
     if (model.reasoning === false) return {};
     if (model.supportsReasoningEffort === false) return {};
-    const build = this.activeEndpoint?.buildReasoningParams;
-    const level = this.thinkingLevelFor(model);
+    const build = endpoint?.buildReasoningParams;
+    const level = effectiveReasoningLevel(preferred, model.reasoningLevels);
     if (build) return build(level);
     if (level === "off") return {};
     // Undeclared models keep the old clamp; declared levels are already valid.
     const effort = level === "xhigh" && !model.reasoningLevels ? "high" : level;
     return { reasoning_effort: effort };
+  }
+
+  private reasoningParams(): Record<string, unknown> {
+    return this.reasoningParamsFor(
+      this.activeModel,
+      this.activeEndpoint,
+      this.runState?.options.thinking ?? this.thinkingPreference(),
+    );
   }
 
 
@@ -1916,6 +1987,8 @@ export class AgentLoop implements AgentBackend {
 
     this.queryCount++;
     let responseText = "";
+    const compareTicket = options.compareTicket ?? null;
+    let compareFailure: string | undefined;
 
     try {
       this.bus.emit("agent:query", { query });
@@ -1953,6 +2026,9 @@ export class AgentLoop implements AgentBackend {
         userImages = undefined;
       }
 
+      // The second agent of a compare question starts from this conversation
+      // as it was before the question — snapshot it before the message lands.
+      const compareHistory = compareTicket ? structuredClone(this.conversation.forLLM()) : null;
       this.conversation.addUserMessage(content, userImages);
       // The typed prompt, to go back to it later (agent:get-prompts), and the
       // running turn's mark: a panel side forks before it, not at it.
@@ -1973,16 +2049,40 @@ export class AgentLoop implements AgentBackend {
       options.onMessage?.({ role: "user", content: query });
       this.bus.emit("conversation:message-appended", { role: "user", content: query });
 
+      if (compareTicket && compareHistory) {
+        // Hand over synchronously: the services the second agent reads (this
+        // run's thinking level, its access) are this run's only until the
+        // first await. query-context:build already ran once, here — the
+        // second agent gets the same text and does not build its own.
+        try {
+          this.compare.answer(compareTicket, {
+            history: compareHistory,
+            text: content,
+            systemPrompt: options.systemPrompt ?? (this.handlers.call("system-prompt:build") as string),
+            ...(options.appendSystemPrompt ? { appendSystemPrompt: options.appendSystemPrompt } : {}),
+          });
+        } catch (e) {
+          compareTicket.failed(e instanceof Error ? e.message : String(e));
+        }
+      }
+
       responseText = await this.executeLoop(signal);
     } catch (e) {
       if (!signal.aborted) {
         if (process.env.DEBUG && e instanceof Error) console.error("[agent-sh] query failed:\n" + e.stack);
         const msg = this.formatError(e);
+        compareFailure = msg;
         result.stopReason = "failed";
         result.error = options.rawErrors ? (e instanceof Error ? e.message : String(e)) : msg;
         this.bus.emit("agent:error", { message: msg });
       }
     } finally {
+      // A compare ticket the second agent never took is settled here: the
+      // question was cancelled or failed before its context was built.
+      if (compareTicket?.pending) {
+        if (signal.aborted) compareTicket.cancelled();
+        else compareTicket.failed(compareFailure ?? "The question failed before the second agent could start.");
+      }
       this.acceptingSteer = false;
       options.signal?.removeEventListener("abort", onAbort);
       if (signal.aborted) result.stopReason = "cancelled";

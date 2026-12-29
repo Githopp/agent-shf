@@ -4,7 +4,7 @@
  *  runtime imports the loop, so a static import here would be a cycle. */
 import type { EventBus } from "../core/event-bus.js";
 import type { Settings } from "../core/settings.js";
-import type { AgentShMessage, LlmClient } from "./llm-client.js";
+import type { AgentShMessage, LlmClient, LlmClientConfig } from "./llm-client.js";
 import type { Model, ModelEndpoint } from "./host-types.js";
 import type { JailRun } from "./jail.js";
 import type { ToolDefinition } from "./types.js";
@@ -21,6 +21,13 @@ export interface SideHostOptions {
   /** The side's tools, already filtered read-only by the caller. */
   tools: ToolDefinition[];
   toolMode: NonNullable<Settings["toolMode"]>;
+  /** Extra overrides for the forked client — a compare agent on another
+   *  provider's endpoint needs that endpoint's key and base URL and the
+   *  provider's requestBody, not main's. Main's client is never reconfigured. */
+  forkOverrides?: Partial<LlmClientConfig>;
+  /** Main's compaction settings, for a host whose conversation can get as long
+   *  as main's (a compare agent). Without them nothing is compacted. */
+  compaction?: Pick<Settings, "autoCompact" | "autoCompactThreshold">;
 }
 
 /** What one answer in a side runs with. */
@@ -53,11 +60,11 @@ export interface SideHost {
 export async function createSideHost(options: SideHostOptions): Promise<SideHost> {
   // Real clients own their configuration; lightweight test clients need not fork.
   const client = typeof options.llmClient.fork === "function"
-    ? options.llmClient.fork({ model: options.model.id })
+    ? options.llmClient.fork({ ...options.forkOverrides, model: options.model.id })
     : options.llmClient;
   const host = await createAgentHost({
     cwd: options.cwd,
-    settings: { autoCompact: false, toolMode: options.toolMode },
+    settings: { autoCompact: false, ...options.compaction, toolMode: options.toolMode },
     extensions: [ashEngine({
       client,
       model: options.model,

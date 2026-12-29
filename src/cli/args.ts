@@ -70,6 +70,8 @@ Inside the shell:
   > /help             Show available slash commands
   > /side <question>  Ask on the side in a panel while main keeps working (ash)
   > !<command>        Run the command in your shell
+  > !!<command>       Run it, and let the agent say what happened
+  >> <question>       Ask two ash models side by side (← picks the second)
   ↑ / ↓               In an agent mode: pick a model preset (settings agentPresets);
                       without presets, browse query history
   Ctrl-P / Ctrl-N     In an agent mode: browse query history

@@ -316,7 +316,8 @@ export interface Settings {
    * prompt. `>` (the agent) and `?` (explain) are built in and stay available
    * unless an entry replaces them or is `false`. A string value aliases another trigger
    * (`"#": ">"` opens the `>` mode with `#`). Only the keys in
-   * SAFE_TRIGGERS (src/shell/agent-modes.ts) are accepted.
+   * SAFE_TRIGGERS (src/shell/agent-modes.ts) are accepted, and `>>`: the
+   * second model of the prompt that asks two (`false` turns it off).
    */
   agentModes?: Record<string, AgentModeSetting>;
   /**

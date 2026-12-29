@@ -753,6 +753,54 @@ the picker and the title of the query box:
 "modelLabels": { "strata/swift-1.5": "swift", "deepseek-v4-1-flash-1017": "ds-flash" }
 ```
 
+#### `>>`: ask two models side by side (ash)
+
+Type `>` on the empty `>` prompt and a second agent joins: both get your next
+question, and you compare their answers. The prompt names both models:
+
+```
+ash (strata/swift + mistral/large) ○ ❯❯ why does the build fail?
+ 1 strata/swift ✓ 4s                │ 2 mistral/large ⠼ 9s
+  The linker does not find libssl.  │  Two things are wrong. First, …
+```
+
+While they work, their answers grow next to each other. Under 80 columns they
+are one above the other. When both are done, the columns go away and the whole
+answers stand in your terminal at full width, the first one, then the second
+one, each with its time and tokens.
+
+- **The first agent is `>` itself**, with its model, thinking level and
+  conversation. **The second** starts with a copy of that conversation and then
+  keeps its own: it sees its own answers, not the first one's.
+- **← picks the second model** from ash's models: ↑/↓ steps, typing searches,
+  Enter shows both. It is saved as `">>"` in `agentModes`. Without a pick it is
+  the first ash model that is not the one of `>`.
+- **Both are read-only**, whatever `>` may do, so two agents never change the
+  same files. When `>` is terminal-only, both are.
+- **`!command` and `!!command`** work here too. After `!!make test` both say what
+  happened.
+- **Of the commands they suggest**, the first agent's waits in your prompt. The
+  second's is only shown, as `→ suggests: …`.
+- **Text you send while they work** is the next question for both. Ctrl-C stops
+  both.
+- **Backspace** on the empty prompt goes back to `>`, which continues with the
+  first agent. The second one is forgotten then, and also after `/new`, or when
+  you ask ash something from another key. Esc only leaves for the shell: `>>`
+  goes on with both.
+
+Both models must be on ash, because only one backend runs at a time: when `>`
+asks another one, `>>` says so and asks nothing. Each question costs the tokens
+of two. Only the first agent's conversation is saved.
+
+```json
+"agentModes": {
+  ">>": { "provider": "mistral", "model": "large" }
+}
+```
+
+`">>": false` turns it off, and `>` on the empty prompt is text again. To start
+a question with `>`, paste it or type a space first.
+
 #### Typing while the agent works
 
 While an agent works you can type: nothing of it reaches the shell. Two rows
@@ -1488,7 +1536,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before, tool output cut to its caps), `clean` (the question and the answer only: no thinking, no tool lines or their output, no usage line), `think` (`clean` with the thinking text streamed, dimmed, between the question and the answer), `focus` (while the agent works only your question, in a framed box with the prompt line under it) or `full` (nothing cut: the thinking text, each tool call's exact arguments under its line, every line of its output, whole diffs and every batch member, long lines wrapped). `/output` and `/settings output` set it and save it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
 | `focusAnimation` | `"light"` | How the frame of `focus` moves: `"light"` (a light runs around the frame, about one lap every 2.4 s), `"pulse"` (the whole frame slowly brightens and dims, every 2 s) or `"off"` (a still frame). `/focus light\|pulse\|off` sets it, saves it and turns focus on; `/settings focus` only sets and saves it. |
 | `promptIndicator` | `true` | Mark the terminal's title with `ash` (`✳ ash` while the agent works), name the open mode in it, and let the shell show the folder there: `ash ? history · fish ~/projects` while a mode's prompt is open or its turn runs (`✳` in front while it works), `ash · fish ~/projects` at the plain shell prompt. The sign is the one the prompt shows, and the label is left out when it is only `agent <key>` |
-| `agentModes` | `>` and `?` (explain) | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); `false` turns a built-in key off. `/settings keys` writes it for you; see [Agent modes and presets](#agent-modes-and-presets). |
+| `agentModes` | `>` and `?` (explain) | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); `false` turns a built-in key off. `">>"` is the second model of [`>>`](#-ask-two-models-side-by-side-ash). `/settings keys` writes it for you; see [Agent modes and presets](#agent-modes-and-presets). |
 | `agentPresets` | `[]` | Backend/model choices cycled with ↑/↓ in agent modes (history moves to Ctrl-P/Ctrl-N); see [Agent modes and presets](#agent-modes-and-presets). |
 | `toolMode` | `"api"` | How tools are presented to the LLM. `"api"` sends all tool schemas. `"deferred"` bundles extension tools behind a `use_extension(name, args)` meta-tool (saves prompt tokens, loses schema fidelity). `"deferred-lookup"` keeps extension schemas dormant until the model calls `load_tool(names[])` — loaded tools then become first-class on the next turn with full schemas. `"inline"` describes tools as text. |
 | `coreTools` | `[]` | With `toolMode` `"deferred"` or `"deferred-lookup"`: extension tools to send with their full schema all the same, like the built-in ones |

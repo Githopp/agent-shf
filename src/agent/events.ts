@@ -63,7 +63,27 @@ declare module "../core/event-bus.js" {
        *  Remembered as the key of the conversation's first query: the saved
        *  conversation keeps it, and agent:get-conversations filters by it. */
       key?: string;
+      /** Ask this ash model the same question side by side (the `>>` prompt):
+       *  a second agent, read-only, on its own child host and with its own
+       *  conversation. It starts from this conversation as it is before the
+       *  question and keeps its own from then on, until agent:compare-end, a
+       *  question without `compare`, or anything that replaces or cuts this
+       *  conversation. ash only; other backends ignore it. */
+      compare?: { id: string; provider: string };
     };
+    /** The second agent of a question with `compare` starts to answer: `bus` is
+     *  its child host's own bus (the same one while it is the same agent).
+     *  Emitted before anything of its answer is on that bus. */
+    "agent:compare-started": { bus: EventBus; id: string; provider: string };
+    /** The second agent is done: exactly once for each agent:submit with
+     *  `compare`, whatever happened — also when it could not start (then
+     *  without agent:compare-started) or the question was refused. `error` is
+     *  set when it failed or was cancelled. May come before or after the first
+     *  agent's agent:processing-done. */
+    "agent:compare-done": { error?: string };
+    /** Forget the second agent and its conversation; a running answer of it is
+     *  cancelled. The first agent's conversation is untouched. */
+    "agent:compare-end": Record<string, never>;
     "agent:cancel-request": { silent?: boolean };
     /** Pipe: the prompts of the active backend's conversation, oldest first,
      *  that it can go back to (Esc on an empty agent prompt lists them).

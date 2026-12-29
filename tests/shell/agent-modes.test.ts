@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventBus } from "../../src/core/event-bus.js";
 import type { BusEvents } from "../../src/core/event-bus.js";
-import { mountAgentModes, modeNeeds, registerAgentModes, resolveAgentModes, SAFE_TRIGGERS, TERMINAL_EXPLAINER_PROMPT, TERMINAL_HELPER_PROMPT } from "../../src/shell/agent-modes.js";
+import { mountAgentModes, modeNeeds, registerAgentModes, resolveAgentModes, resolveCompareSetting, SAFE_TRIGGERS, TERMINAL_EXPLAINER_PROMPT, TERMINAL_HELPER_PROMPT, COMPARE_KEY, COMPARE_MODE_ID } from "../../src/shell/agent-modes.js";
 import { modePromptIcon, styledIcon, triggerColour } from "../../src/shell/mode-style.js";
 import { palette as p } from "../../src/utils/palette.js";
 import { visibleLen } from "../../src/utils/ansi.js";
@@ -1118,7 +1118,7 @@ test("mountAgentModes: reload() registers what the settings say now, takes the o
 
   settings = { agentModes: { "-": false, "@": { label: "ro", readOnly: true } } };
   mounted.reload();
-  assert.deepEqual(unregistered, ["agent", "agent-2d", "agent-3f"]);
+  assert.deepEqual(unregistered, ["agent", "agent-compare", "agent-2d", "agent-3f"]);
   assert.deepEqual(mounted.modes().map((m) => m.trigger), [">", "@", "?"]);
 
   // What the modes learnt before the reload is still known: claude-code's model.
@@ -1137,7 +1137,7 @@ test("mountAgentModes: a reload keeps the backend's folder, so a query from anot
   const infos: string[] = [];
   h.bus.on("ui:info", ({ message }) => infos.push(message));
   // Only >: the mode registered last is the one the reload put in place.
-  const mounted = mountAgentModes(h.bus, () => ({ agentModes: { "?": false } }), { call: h.call });
+  const mounted = mountAgentModes(h.bus, () => ({ agentModes: { "?": false, ">>": false } }), { call: h.call });
 
   h.modes.at(-1)!.onSubmit("one, in /a", h.bus);
   await flush();
@@ -1926,4 +1926,305 @@ test("the mode card names the agent, the agent's own model and prompt, and why a
 
   const noCaps = card(",");
   assert.match(noCaps, /agent\s+orchestrator — pi cannot run agents, queries are refused/);
+});
+
+// ── the compare prompt (>>) ──────────────────────────────────────
+
+test("resolveAgentModes skips >> silently: no warning, not a mode, not in SAFE_TRIGGERS", () => {
+  const warnings: string[] = [];
+  const warn = console.warn;
+  console.warn = (msg: string) => { warnings.push(msg); };
+  try {
+    const modes = resolveAgentModes({
+      agentModes: { ">>": { backend: "ash", provider: "mistral-api", model: "zai-glm-5-4" } },
+    });
+    assert.deepEqual(modes.map((m) => m.trigger), [">", "?"], ">> is not a mode");
+    assert.deepEqual(warnings, [], "no warning for >>");
+    assert.ok(!SAFE_TRIGGERS.includes(COMPARE_KEY), ">> is not a safe trigger");
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test("resolveCompareSetting: on without an entry, so ← in the prompt can write it; only false is off; an entry keeps its fields", () => {
+  assert.deepEqual(resolveCompareSetting({}), {}, "no entry: on, no model");
+  assert.equal(resolveCompareSetting({ agentModes: { ">>": false } }), false, "false: off");
+  assert.deepEqual(resolveCompareSetting({ agentModes: { ">>": true } }), {}, "true: on, no model");
+  assert.deepEqual(resolveCompareSetting({ agentModes: { ">>": {} } }), {}, "{}: on, no model");
+  assert.deepEqual(
+    resolveCompareSetting({ agentModes: { ">>": { backend: "ash", provider: "mistral-api", model: "glm" } } }),
+    { backend: "ash", provider: "mistral-api", model: "glm" },
+  );
+  // A provider without a model is kept as is; the mode warns at registration.
+  assert.deepEqual(resolveCompareSetting({ agentModes: { ">>": { provider: "mistral-api" } } }),
+    { provider: "mistral-api" });
+});
+
+test("the compare mode is registered only when >> is enabled; > gets firstKeyOpens", () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+
+  // No setting passed: no compare mode, no firstKeyOpens.
+  const off = registerAgentModes(h.bus, resolveAgentModes({}), { presets: [], call: h.call });
+  assert.deepEqual(off.map((m) => m.id), ["agent", "agent-3f"], "only > and ?");
+  assert.equal(off.find((m) => m.id === "agent")!.firstKeyOpens, undefined);
+
+  // Enabled with an explicit entry.
+  const h2 = withBackends({ active: "ash", models: MODEL_LISTS });
+  const on = registerAgentModes(h2.bus, resolveAgentModes({}), {
+    presets: [], call: h2.call, compare: { model: "qwen", provider: "strata" },
+  });
+  const ids = on.map((m) => m.id);
+  assert.ok(ids.includes(COMPARE_MODE_ID), "agent-compare is registered");
+  const agent = on.find((m) => m.id === "agent")!;
+  assert.deepEqual(agent.firstKeyOpens, { key: ">", mode: COMPARE_MODE_ID });
+  const compare = on.find((m) => m.id === COMPARE_MODE_ID)!;
+  assert.equal(compare.trigger, COMPARE_KEY);
+  assert.equal(compare.promptIcon, "❯❯", "the sign of > twice");
+  assert.equal(agent.indicator, "●");
+  assert.equal(compare.indicator, "○", "read-only, also when > may write");
+  assert.equal(compare.emptyBackspace?.mode, "agent", "Backspace goes back to >");
+  assert.equal(compare.emptyBackspace?.event, "agent:compare-end");
+  assert.equal(compare.plainEscape, true);
+  assert.equal(compare.queueNotSteer, true);
+  assert.equal(compare.returnToSelf, true);
+
+  // false turns it off even when passed explicitly.
+  const h3 = withBackends({ active: "ash", models: MODEL_LISTS });
+  const disabled = registerAgentModes(h3.bus, resolveAgentModes({}), { presets: [], call: h3.call, compare: false });
+  assert.ok(!disabled.some((m) => m.id === COMPARE_MODE_ID), "false: no compare mode");
+  assert.equal(disabled.find((m) => m.id === "agent")!.firstKeyOpens, undefined);
+});
+
+test(">> submit: compare:turn before agent:submit, read-only, compare field, key is >", async () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const turns: Array<{ query: string; first: string; second: string }> = [];
+  h.bus.on("compare:turn", (e) => turns.push(e));
+  const order: string[] = [];
+  h.bus.on("compare:turn", () => order.push("turn"));
+  h.bus.on("agent:submit", () => order.push("submit"));
+
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), {
+    presets: [], call: h.call, compare: { model: "qwen", provider: "strata" },
+  });
+  const compare = modes.find((m) => m.id === COMPARE_MODE_ID)!;
+  h.bus.emit("agent:info", { name: "ash", version: "t", model: "deepseek", provider: "mistral" });
+
+  compare.onSubmit("why did it fail", h.bus);
+  await flush();
+
+  assert.deepEqual(order, ["turn", "submit"], "compare:turn right before agent:submit");
+  assert.equal(turns.length, 1);
+  assert.equal(turns[0]!.query, "why did it fail");
+  assert.match(turns[0]!.first, /deepseek/, "the first model's display name");
+  assert.match(turns[0]!.second, /qwen/, "the second model's display name");
+
+  const submit = h.submits.at(-1)!;
+  assert.equal(submit.key, ">", "the conversation is >'s, not >>'s");
+  assert.equal(submit.readOnly, true, "always read-only");
+  assert.equal(submit.terminalOnly, undefined);
+  assert.deepEqual(submit.compare, { id: "qwen", provider: "strata" });
+  assert.equal(submit.query, "why did it fail");
+});
+
+test(">> submit: terminal-only when > is terminal-only", async () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { ">": { terminalOnly: true } },
+  }), { presets: [], call: h.call, compare: { model: "qwen", provider: "strata" } });
+  const compare = modes.find((m) => m.id === COMPARE_MODE_ID)!;
+  h.bus.emit("agent:info", { name: "ash", version: "t", model: "deepseek", provider: "mistral" });
+
+  compare.onSubmit("what does this mean", h.bus);
+  await flush();
+  const submit = h.submits.at(-1)!;
+  assert.equal(submit.terminalOnly, true, "terminal-only like >");
+  assert.equal(submit.readOnly, undefined, "not read-only on top of terminal-only");
+  assert.deepEqual(submit.compare, { id: "qwen", provider: "strata" });
+});
+
+test(">> submit: refused when > does not ask ash", async () => {
+  const h = withBackends({ active: "pi", models: MODEL_LISTS });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), {
+    presets: [], call: h.call, compare: { model: "qwen", provider: "strata" },
+  });
+  const compare = modes.find((m) => m.id === COMPARE_MODE_ID)!;
+
+  compare.onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.submits, [], "nothing sent");
+  assert.match(h.refusals.at(-1)!, /two ash models, but > asks pi/);
+  assert.match(h.refusals.at(-1)!, /\/settings keys > backend ash/);
+});
+
+test(">> submit: refused when there is no second model to ask", async () => {
+  // ash lists only one model, which is the first agent's: no second model.
+  const h = withBackends({
+    active: "ash",
+    models: { ash: [{ id: "deepseek", provider: "mistral" }] },
+  });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), {
+    presets: [], call: h.call, compare: {},
+  });
+  const compare = modes.find((m) => m.id === COMPARE_MODE_ID)!;
+  h.bus.emit("agent:info", { name: "ash", version: "t", model: "deepseek", provider: "mistral" });
+
+  compare.onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.submits, [], "nothing sent");
+  assert.match(h.refusals.at(-1)!, /needs a second ash model/);
+  assert.match(h.refusals.at(-1)!, /Add another/);
+});
+
+test(">> submit: a saved model no longer offered is a clear error, not a silent other model", async () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), {
+    presets: [], call: h.call, compare: { model: "gone-model", provider: "mistral" },
+  });
+  const compare = modes.find((m) => m.id === COMPARE_MODE_ID)!;
+  h.bus.emit("agent:info", { name: "ash", version: "t", model: "deepseek", provider: "mistral" });
+
+  compare.onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.submits, [], "nothing sent");
+  assert.match(h.refusals.at(-1)!, /gone-model is no longer offered/);
+  assert.match(h.refusals.at(-1)!, /pick another with ←/);
+});
+
+test(">> without an entry: the second model is the first ash model that is not the first agent's", async () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), {
+    presets: [], call: h.call, compare: {},
+  });
+  const compare = modes.find((m) => m.id === COMPARE_MODE_ID)!;
+  // The first agent is on deepseek (ash's first model): the second is qwen.
+  h.bus.emit("agent:info", { name: "ash", version: "t", model: "deepseek", provider: "mistral" });
+
+  compare.onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.submits.at(-1)!.compare, { id: "qwen", provider: "strata" },
+    "the first ash model that is not deepseek");
+
+  // The first agent on qwen: the second is deepseek.
+  const h2 = withBackends({ active: "ash", models: MODEL_LISTS });
+  const modes2 = registerAgentModes(h2.bus, resolveAgentModes({}), {
+    presets: [], call: h2.call, compare: {},
+  });
+  const compare2 = modes2.find((m) => m.id === COMPARE_MODE_ID)!;
+  h2.bus.emit("agent:info", { name: "ash", version: "t", model: "qwen", provider: "strata" });
+  compare2.onSubmit("q", h2.bus);
+  await flush();
+  assert.deepEqual(h2.submits.at(-1)!.compare, { id: "deepseek", provider: "mistral" });
+});
+
+test(">> with a model but no provider: the provider is found by the model's id", async () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), {
+    presets: [], call: h.call, compare: { model: "qwen" },
+  });
+  const compare = modes.find((m) => m.id === COMPARE_MODE_ID)!;
+  h.bus.emit("agent:info", { name: "ash", version: "t", model: "deepseek", provider: "mistral" });
+
+  compare.onSubmit("q", h.bus);
+  await flush();
+  assert.deepEqual(h.submits.at(-1)!.compare, { id: "qwen", provider: "strata" },
+    "strata found as qwen's provider in ash's list");
+});
+
+test(">> promptInfo names both models; the picker steps the second and saves with key >>", () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), {
+    presets: [], call: h.call, compare: { model: "qwen", provider: "strata" },
+  });
+  const compare = modes.find((m) => m.id === COMPARE_MODE_ID)!;
+  h.bus.emit("agent:info", { name: "ash", version: "t", model: "deepseek", provider: "mistral" });
+
+  const info = strip(compare.promptInfo!()!);
+  assert.match(info, /ash \(mistral\/deepseek \+ strata\/qwen\)/, "both models named");
+
+  // The picker steps through ash's models.
+  const picker = compare.picker!()!;
+  assert.ok(picker, "ash lists models, so >> has a picker");
+  picker.cycle(1);
+  const afterPick = strip(compare.promptInfo!()!);
+  assert.match(afterPick, /deepseek \+ mistral\/deepseek|deepseek \+ strata\/qwen/, "the second model moved");
+
+  // Commit saves with the key ">>".
+  picker.commit!();
+  const save = h.saves.at(-1);
+  assert.ok(save, "a save was emitted");
+  assert.equal(save!.key, COMPARE_KEY);
+  assert.ok(save!.model, "the model is saved");
+  assert.equal(save!.model!.backend, "ash");
+
+  // Esc undoes.
+  const before = strip(compare.promptInfo!()!);
+  const esc = compare.picker!()!;
+  esc.cycle(1);
+  esc.cancel();
+  assert.equal(strip(compare.promptInfo!()!), before, "Esc restores the second model");
+});
+
+test(">> picker: typing searches ash's models; the card shows both models and read-only", () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), {
+    presets: [], call: h.call, compare: {},
+  });
+  const compare = modes.find((m) => m.id === COMPARE_MODE_ID)!;
+  h.bus.emit("agent:info", { name: "ash", version: "t", model: "deepseek", provider: "mistral" });
+
+  const picker = compare.picker!()!;
+  assert.equal(picker.search!("qwen"), true);
+  const choices = picker.choices!();
+  assert.deepEqual(choices.map((c) => c.name), ["strata/qwen"], "only the match");
+  assert.equal(choices[0]!.selected, true, "the first match is picked");
+
+  const card = picker.card!(80).map(strip).join("\n");
+  assert.match(card, /first\s+mistral\/deepseek/);
+  assert.match(card, /second\s+strata\/qwen/);
+  assert.match(card, /both read-only/);
+});
+
+test(">> shares >'s live state: a model picked with ← in > is the first agent's model in >>", async () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({}), {
+    presets: [], call: h.call, compare: {},
+  });
+  const agent = modes.find((m) => m.id === "agent")!;
+  const compare = modes.find((m) => m.id === COMPARE_MODE_ID)!;
+  h.bus.emit("agent:info", { name: "ash", version: "t", model: "deepseek", provider: "mistral" });
+
+  // Pick qwen as >'s model via its picker.
+  const agentPicker = agent.picker!()!;
+  agentPicker.cycle(1); // deepseek → qwen
+  agentPicker.commit!();
+
+  // The compare prompt now shows qwen as the first model.
+  const info = strip(compare.promptInfo!()!);
+  assert.match(info, /strata\/qwen \+ mistral\/deepseek/, "first is the picked model, second is the other");
+
+  compare.onSubmit("q", h.bus);
+  await flush();
+  // The submit switches >'s model (qwen) and asks deepseek as the second.
+  assert.deepEqual(h.submits.at(-1)!.compare, { id: "deepseek", provider: "mistral" });
+});
+
+test("mountAgentModes: a changed >> entry takes effect at once; dispose takes >> back", () => {
+  const h = withBackends({ active: "ash", models: MODEL_LISTS });
+  /** The modes registered now: register adds, unregister removes. */
+  const live = new Map<string, InputModeConfig>();
+  h.bus.on("input-mode:register", (m) => live.set(m.id, m));
+  h.bus.on("input-mode:unregister", ({ id }) => live.delete(id));
+  let settings: Parameters<typeof resolveAgentModes>[0] = {};
+  const mounted = mountAgentModes(h.bus, () => settings, { call: h.call });
+  assert.ok(live.has(COMPARE_MODE_ID), "on without an entry");
+
+  settings = { agentModes: { ">>": { model: "qwen", provider: "strata" } } };
+  mounted.reload();
+  assert.ok(live.has(COMPARE_MODE_ID), "on after reload with an entry");
+  assert.deepEqual(live.get("agent")!.firstKeyOpens, { key: ">", mode: COMPARE_MODE_ID });
+
+  settings = { agentModes: { ">>": false } };
+  mounted.reload();
+  assert.ok(!live.has(COMPARE_MODE_ID), "off again with false");
+  assert.equal(live.get("agent")!.firstKeyOpens, undefined, "and > no longer opens it");
 });

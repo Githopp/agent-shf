@@ -33,12 +33,11 @@ import type { ExtensionContext } from "./host-types.js";
 import type { EventBus } from "../core/event-bus.js";
 import type { QuestInfo } from "../agent/quests.js";
 import type { RenderSurface } from "../utils/compositor.js";
-import { DefaultCompositor, nullSurface } from "../utils/compositor.js";
 import { HandlerRegistry } from "../utils/handler-registry.js";
 import { TerminalBuffer } from "../utils/terminal-buffer.js";
 import { palette as p } from "../utils/palette.js";
 import { shortPromptText } from "./quest-tree.js";
-import activateTuiRenderer from "./tui-renderer.js";
+import { attachRenderer } from "./renderer-attachment.js";
 import type { TurnDock } from "./turn-dock.js";
 
 /** The panel API this module needs — the real FloatingPanel, or a fake in tests. */
@@ -151,37 +150,6 @@ function createPanelSurface(panel: PanelLike): RenderSurface & { detach(): void 
     },
     detach(): void { live = false; },
   };
-}
-
-/** Attach a second tui-renderer to the side's bus, drawing into the panel.
- *  The renderer defines every handler it calls, so it gets its own registry;
- *  its compositor routes the agent and status streams to the panel surface.
- *  The query stream stays dark — the panel names each question itself — and
- *  there is no footer dock or turn prompt line on a side's bus. */
-function attachSideRenderer(sideBus: EventBus, surface: RenderSurface): void {
-  const registry = new HandlerRegistry();
-  const compositor = new DefaultCompositor(sideBus);
-  compositor.setDefault("agent", surface);
-  compositor.setDefault("query", nullSurface);
-  compositor.setDefault("status", surface);
-  registry.define("turn-dock", () => null);
-  registry.define("input:turn-prompt", () => null);
-  const sideCtx = {
-    bus: sideBus,
-    instanceId: "side",
-    quit: () => {},
-    define: (name: string, fn: (...args: unknown[]) => unknown) => { registry.define(name, fn); },
-    advise: (name: string, wrapper: (next: (...args: unknown[]) => unknown, ...args: unknown[]) => unknown) =>
-      registry.advise(name, wrapper),
-    call: (name: string, ...args: unknown[]) => registry.call(name, ...args),
-    list: () => registry.list(),
-    hasBase: (name: string) => registry.hasBase(name),
-    onDispose: () => {},
-    getExtensionSettings: <T extends Record<string, unknown>>(_ns: string, defaults: T): T => defaults,
-    getStoragePath: (ns: string) => ns,
-    shell: { compositor },
-  } as unknown as ExtensionContext;
-  activateTuiRenderer(sideCtx);
 }
 
 /** Process-exit cleanups of every activated side-panels instance, run once. */
@@ -459,7 +427,7 @@ export function activateSidePanels(ctx: ExtensionContext, opts: SidePanelsOption
       side.panel.setFooter("enter: ask · esc: hide · ctrl-c: stop");
       if (question) side.panel.appendLine(`${p.dim}❯ ${question}${p.reset}`);
     }
-    attachSideRenderer(sideBus, side.surface);
+    attachRenderer(sideBus, side.surface, { instanceId: "side" });
   };
 
   bus.on("agent:side-started", ({ id, bus: sideBus, text, requestId }) => {

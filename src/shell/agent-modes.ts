@@ -271,6 +271,8 @@ export function resolveAgentModes(
   const out: ResolvedAgentMode[] = [];
   const aliases: Array<[string, string]> = [];
   for (const [trigger, value] of entries) {
+    // ">>" is the second-model setting of the compare prompt, not a key.
+    if (trigger === COMPARE_KEY) continue;
     if (!validTrigger(trigger)) {
       console.warn(
         `[agent-sh] agentModes: ignoring trigger ${JSON.stringify(trigger)} ` +
@@ -315,6 +317,32 @@ export const SAFE_TRIGGERS: readonly string[] = [">", "<", "#", "-", "+", ",", "
 
 function validTrigger(trigger: string): boolean {
   return SAFE_TRIGGERS.includes(trigger);
+}
+
+/** The settings key of the compare prompt's second model (`agentModes[">>"]`).
+ *  Not a trigger: it opens no mode from the shell, and is never listed. */
+export const COMPARE_KEY = ">>";
+
+/** The id of the compare prompt's input mode. */
+export const COMPARE_MODE_ID = "agent-compare";
+
+/** The second model of the `>>` prompt, as `agentModes[">>"]` describes it.
+ *  `false` turns the prompt off; an object (possibly empty) turns it on —
+ *  without a model, the first ash model that is not the first agent's. */
+export type CompareSetting = Pick<AgentModeConfig, "backend" | "provider" | "model"> | false;
+
+/** The `>>` entry of `settings.agentModes`: the second model to ask, `false`
+ *  to turn the prompt off. Without an entry it is on with the default second
+ *  model: ← in the open prompt is how the entry gets there. */
+export function resolveCompareSetting(settings: Pick<Settings, "agentModes"> = {}): CompareSetting {
+  const raw = settings.agentModes?.[COMPARE_KEY];
+  if (raw === false) return false;
+  if (typeof raw !== "object" || raw === null) return {};
+  const out: CompareSetting = {};
+  if (raw.backend !== undefined) out.backend = raw.backend;
+  if (raw.provider !== undefined) out.provider = raw.provider;
+  if (raw.model !== undefined) out.model = raw.model;
+  return out;
 }
 
 /** Validate `settings.agentPresets`: a unique label and something to switch to. */
@@ -381,6 +409,10 @@ export interface AgentModeDeps {
   /** What outlives one registration when the modes are registered again
    *  (mountAgentModes); a fresh one by default. */
   memory?: AgentModeMemory;
+  /** The `>>` setting: the second model of the compare prompt (see
+   *  resolveCompareSetting, which mountAgentModes passes on). false or unset:
+   *  no compare prompt. */
+  compare?: CompareSetting;
 }
 
 /** What the modes know that a reload (/settings keys changing a key) must keep. */
@@ -529,6 +561,15 @@ function refuse(bus: EventBus, message: string): void {
   bus.emit("agent:processing-done", {});
 }
 
+/** What a query of the `>>` prompt adds to the shared submit path: the second
+ *  model and the display names of both, for compare:turn. */
+interface CompareSubmit {
+  id: string;
+  provider: string;
+  firstName: string;
+  secondName: string;
+}
+
 /** Register one input mode per configured trigger. */
 export function registerAgentModes(
   bus: EventBus,
@@ -537,6 +578,7 @@ export function registerAgentModes(
 ): AgentModeRegistration {
   const presets = deps.presets ?? [];
   const call = deps.call;
+  const compareSetting = deps.compare ?? false;
   const switchTimeoutMs = deps.modelSwitchTimeoutMs ?? 8000;
   const registered: InputModeConfig[] = [];
   /** The card of each key that opens a mode: its trigger, and its aliases. */
@@ -1144,7 +1186,7 @@ export function registerAgentModes(
       };
     };
 
-    const submit = (query: string, b: EventBus, chosen: Target | undefined): void => {
+    const submit = (query: string, b: EventBus, chosen: Target | undefined, compare?: CompareSubmit): void => {
       const active = activeBackend();
       let systemPrompt: { text: string; mode: "append" | "replace" } | undefined;
       try {
@@ -1157,8 +1199,9 @@ export function registerAgentModes(
       const needs = modeNeeds({ ...mode, ...state, systemPrompt: systemPrompt?.text, systemPromptFile: undefined });
 
       // An agent brings its own instructions and tools, so it needs
-      // read-write or jailed access, not read-only or terminal-only.
-      if (state.agent && (state.readOnly || state.terminalOnly)) {
+      // read-write or jailed access, not read-only or terminal-only. The
+      // compare prompt is always read-only, so it never runs an agent.
+      if (!compare && state.agent && (state.readOnly || state.terminalOnly)) {
         refuse(b, `agent ${state.agent} needs rw or j access`);
         return;
       }
@@ -1215,6 +1258,12 @@ export function registerAgentModes(
         if (state.thinking && !forAsh && think && think.level !== state.thinking) {
           b.emit("config:set-thinking", { level: state.thinking, persist: false });
         }
+        // The compare prompt asks a second model side by side: the view that
+        // draws both answers takes the turn over from compare:turn.
+        if (compare) b.emit("compare:turn", { query, first: compare.firstName, second: compare.secondName });
+        // The compare prompt is always read-only (terminal-only when > is):
+        // the second agent must not change files either.
+        const readOnly = compare ? !state.terminalOnly : state.readOnly;
         b.emit("agent:submit", {
           query,
           // The mode's own trigger, also when an alias opened it: the
@@ -1222,12 +1271,13 @@ export function registerAgentModes(
           // agent:get-conversations lists it under that same key.
           key: mode.trigger,
           ...(state.thinking && forAsh ? { thinking: state.thinking } : {}),
-          ...(state.agent ? { agent: state.agent } : {}),
-          ...(state.readOnly ? { readOnly: true } : {}),
+          ...(!compare && state.agent ? { agent: state.agent } : {}),
+          ...(readOnly ? { readOnly: true } : {}),
           ...(state.terminalOnly ? { terminalOnly: true } : {}),
+          ...(compare ? { compare: { id: compare.id, provider: compare.provider } } : {}),
           // Read-only too: the jail a backend may hold it with (pi and ACP
           // agents run whole in one, the project read-only).
-          ...(jailedNow() || (state.readOnly && !state.terminalOnly) ? { jail: { ...mode.jailOptions, web: state.web } } : {}),
+          ...(jailedNow() || (readOnly && !state.terminalOnly) ? { jail: { ...mode.jailOptions, web: state.web } } : {}),
           ...(systemPrompt ? { systemPrompt } : {}),
         });
       };
@@ -1250,6 +1300,43 @@ export function registerAgentModes(
       });
     };
 
+    /** The shared submit path: what both the `>` prompt and the `>>` prompt
+     *  send. `compare` is set for the `>>` prompt — the second model and the
+     *  display names for compare:turn. */
+    const onSubmitQuery = (query: string, b: EventBus, compare?: CompareSubmit): void => {
+      const asked = chosenTarget();
+      if (asked?.label && !asked.backend && !asked.model) {
+        refuse(b, `${mode.label}: no agentPresets entry is labelled "${asked.label}".`);
+        return;
+      }
+      const r = route();
+      const chosen = r.target;
+      const active = activeBackend();
+      if (!chosen?.backend || !call || active?.name === chosen.backend) {
+        submit(query, b, chosen, compare);
+        return;
+      }
+      const known = call("backend:names");
+      if (Array.isArray(known) && !known.includes(chosen.backend)) {
+        refuse(b,
+          `${chosen.label ?? mode.label}: backend "${chosen.backend}" is not installed ` +
+          `(available: ${known.join(", ") || "none"}).`);
+        return;
+      }
+      b.emit("ui:info", {
+        message: r.from
+          ? `→ ${chosen.backend} (${r.from} cannot enforce ${needList(r.missing)})`
+          : `→ ${chosen.label ?? chosen.backend}`,
+      });
+      void Promise.resolve(call("backend:activate", chosen.backend, { persist: false }))
+        .then((ok) => {
+          if (ok) submit(query, b, chosen, compare);
+          else refuse(b, `${chosen.label ?? mode.label}: backend "${chosen.backend}" is not available.`);
+        }, (err: unknown) => {
+          refuse(b, `${chosen.label ?? mode.label}: ${err instanceof Error ? err.message : String(err)}`);
+        });
+    };
+
     const config: InputModeConfig = {
       id: modeId(mode.trigger),
       trigger: mode.trigger,
@@ -1263,38 +1350,12 @@ export function registerAgentModes(
        *  command staged, if any) instead of opening again. */
       leaveAfterAnswer: () => state.terminalOnly,
       shellEscape: true,
+      // `>` typed first into the empty `>` prompt opens the compare prompt.
+      ...(mode.trigger === ">" && compareSetting !== false
+        ? { firstKeyOpens: { key: ">", mode: COMPARE_MODE_ID } }
+        : {}),
       onSubmit(query, b) {
-        const asked = chosenTarget();
-        if (asked?.label && !asked.backend && !asked.model) {
-          refuse(b, `${mode.label}: no agentPresets entry is labelled "${asked.label}".`);
-          return;
-        }
-        const r = route();
-        const chosen = r.target;
-        const active = activeBackend();
-        if (!chosen?.backend || !call || active?.name === chosen.backend) {
-          submit(query, b, chosen);
-          return;
-        }
-        const known = call("backend:names");
-        if (Array.isArray(known) && !known.includes(chosen.backend)) {
-          refuse(b,
-            `${chosen.label ?? mode.label}: backend "${chosen.backend}" is not installed ` +
-            `(available: ${known.join(", ") || "none"}).`);
-          return;
-        }
-        b.emit("ui:info", {
-          message: r.from
-            ? `→ ${chosen.backend} (${r.from} cannot enforce ${needList(r.missing)})`
-            : `→ ${chosen.label ?? chosen.backend}`,
-        });
-        void Promise.resolve(call("backend:activate", chosen.backend, { persist: false }))
-          .then((ok) => {
-            if (ok) submit(query, b, chosen);
-            else refuse(b, `${chosen.label ?? mode.label}: backend "${chosen.backend}" is not available.`);
-          }, (err: unknown) => {
-            refuse(b, `${chosen.label ?? mode.label}: ${err instanceof Error ? err.message : String(err)}`);
-          });
+        onSubmitQuery(query, b);
       },
     };
 
@@ -1407,6 +1468,213 @@ export function registerAgentModes(
 
     bus.emit("input-mode:register", config);
     registered.push(config);
+
+    // ── The compare prompt (`>>`) ──────────────────────────────────
+    // A second model asked side by side, opened by typing `>` first into the
+    // empty `>` prompt. It shares everything above — the route, the live
+    // state, the submit path — and adds the second model.
+    if (mode.trigger === ">" && compareSetting !== false) {
+      /** The second model picked with ← in the `>>` prompt; saved to
+       *  agentModes[">>"] when the picker closes keeping it. */
+      let comparePicked: ModelRef | null = null;
+
+      /** The first agent's model, as the `>` prompt would ask it. */
+      const firstModel = (): ModelRef | null => {
+        const r = route();
+        const own = r.backend ? identities.get(r.backend) : undefined;
+        const id = r.target?.model ?? own?.model;
+        if (!id || !r.backend) return null;
+        return { id, provider: r.target?.provider ?? own?.provider ?? "" };
+      };
+
+      /** The second model: the ← pick, the settings entry, or the first ash
+       *  model that is not the first agent's (nothing is saved until the
+       *  user picks one). */
+      const secondModel = (): ModelRef | null => {
+        if (comparePicked) return comparePicked;
+        if (compareSetting && compareSetting.model) {
+          return { id: compareSetting.model, provider: compareSetting.provider ?? "" };
+        }
+        const first = firstModel();
+        return listModels(FALLBACK_BACKEND).find((m) =>
+          !first || m.id !== first.id || (first.provider !== "" && m.provider !== first.provider)) ?? null;
+      };
+
+      /** The second model with its provider resolved: a provider missing in
+       *  the entry is found by the model's id, as switchModel does it. */
+      const resolvedSecond = (): ModelRef | null => {
+        const second = secondModel();
+        if (!second) return null;
+        if (second.provider) return second;
+        const hits = listModels(FALLBACK_BACKEND).filter((m) => m.id === second.id);
+        return hits.length === 1 ? hits[0]! : second;
+      };
+
+      /** The display names of both models, for the prompt and compare:turn. */
+      const bothNames = (): { first: string; second: string } | null => {
+        const r = route();
+        const second = resolvedSecond();
+        if (!r.backend || !second) return null;
+        const first = firstModel();
+        const firstName = first ? modelName(r.backend, first.id, first.provider) ?? first.id : undefined;
+        const secondName = modelName(FALLBACK_BACKEND, second.id, second.provider) ?? second.id;
+        return { first: firstName ?? "?", second: secondName };
+      };
+
+      /** ← in the `>>` prompt: the second model only. ↑/↓ step through ash's
+       *  models, typing searches, Esc undoes, Enter or typing keeps and saves
+       *  through agent-modes:save with the key ">>". No other switches:
+       *  thinking level, history and access are those of `>`. */
+      const comparePicker = (): ModePicker | undefined => {
+        const models = listModels(FALLBACK_BACKEND);
+        if (models.length === 0) return undefined;
+        const current = secondModel();
+        const start = current
+          ? models.findIndex((m) => m.id === current.id && (!current.provider || m.provider === current.provider))
+          : -1;
+        let index = start;
+        const before = comparePicked;
+        let shown = models.map((_, i) => i);
+        let query = "";
+        const nameOf = (m: ModelRef): string => modelName(FALLBACK_BACKEND, m.id, m.provider) ?? m.id;
+        const pick = (i: number) => {
+          index = i;
+          comparePicked = { ...models[i]! };
+        };
+        return {
+          cycle(delta) {
+            const n = shown.length;
+            if (n === 0) return false;
+            const at = shown.indexOf(index);
+            const next = shown[at === -1 ? (delta > 0 ? 0 : n - 1) : (at + delta + n) % n]!;
+            if (next === index) return false;
+            pick(next);
+            return true;
+          },
+          cancel() { comparePicked = before; index = start; },
+          commit() {
+            if (comparePicked && (comparePicked !== before)
+              && (before === null || comparePicked.id !== before.id || comparePicked.provider !== before.provider)) {
+              bus.emit("agent-modes:save", {
+                key: COMPARE_KEY,
+                model: { backend: FALLBACK_BACKEND, id: comparePicked.id, provider: comparePicked.provider },
+              });
+            }
+          },
+          search(q) {
+            query = q.toLowerCase();
+            shown = models.flatMap((m, i) =>
+              [m.id, m.provider ?? "", nameOf(m), `${m.provider}/${m.id}`].some((s) => s.toLowerCase().includes(query)) ? [i] : []);
+            if (shown.length > 0 && !shown.includes(index)) pick(shown[0]!);
+            return true;
+          },
+          choices: () => shown.map((i) => {
+            const m = models[i]!;
+            const name = nameOf(m);
+            const at = query ? name.toLowerCase().indexOf(query) : -1;
+            return {
+              name,
+              description: [m.provider ?? "", m.id].filter((s) => s && !name.includes(s)).join(" · "),
+              selected: i === index,
+              ...(at >= 0 ? { match: [at, at + query.length] as [number, number] } : {}),
+            };
+          }),
+          card: (columns) => {
+            const names = bothNames();
+            const width = Math.max(40, Math.min(columns, 80));
+            const room = width - CARD_FRAME_WIDTH - CARD_LABEL_WIDTH;
+            const rows: Array<[string, string]> = [
+              ["first", names?.first ?? "?"],
+              ["second", names?.second ?? "none — pick one with ↑/↓"],
+              ["access", "both read-only — neither agent changes files"],
+              ["backend", FALLBACK_BACKEND],
+            ];
+            const content = rows.flatMap(([label, value]) => {
+              const head = `${p.dim}${label.padEnd(CARD_LABEL_WIDTH - 1)}${p.reset} `;
+              const [first = "", ...rest] = wrapLine(value, room);
+              return [`${head}${first}`, ...rest.map((piece) => `${" ".repeat(CARD_LABEL_WIDTH)}${piece}`)];
+            });
+            return renderBoxFrame(content, {
+              width,
+              title: ` compare ${styledIcon(mode.promptIcon + mode.promptIcon, ">", modeColour({ color: ownColour }, ">"))} `,
+              titleRight: " ← ↑↓ to change ",
+            });
+          },
+        };
+      };
+
+      /** The compare prompt's own submit: only on ash, for both agents, with
+       *  a second model to ask. Everything else goes through the shared path. */
+      const compareSubmit = (query: string, b: EventBus): void => {
+        const r = route();
+        if (r.backend !== FALLBACK_BACKEND) {
+          refuse(b, `>> asks two ${FALLBACK_BACKEND} models, but > asks ${r.backend ?? "no backend yet"}. ` +
+            `/settings keys > backend ${FALLBACK_BACKEND} changes that.`);
+          return;
+        }
+        const second = resolvedSecond();
+        if (!second) {
+          refuse(b, `>> needs a second ${FALLBACK_BACKEND} model, and ${FALLBACK_BACKEND} lists only one. ` +
+            `Add another to a provider's "models" in settings.json.`);
+          return;
+        }
+        // A saved model that ash no longer offers is an error, not a silent
+        // other model.
+        const offered = listModels(FALLBACK_BACKEND)
+          .some((m) => m.id === second.id && (!second.provider || m.provider === second.provider));
+        if (!offered) {
+          refuse(b, `>> model ${second.id} is no longer offered by ${FALLBACK_BACKEND}; pick another with ← in the >> prompt.`);
+          return;
+        }
+        const names = bothNames();
+        onSubmitQuery(query, b, {
+          id: second.id,
+          provider: second.provider,
+          firstName: names?.first ?? "?",
+          secondName: names?.second ?? second.id,
+        });
+      };
+
+      const compareConfig: InputModeConfig = {
+        id: COMPARE_MODE_ID,
+        // Two characters: never a single keystroke at the shell prompt, so
+        // this trigger opens nothing by itself — only `>` inside the `>`
+        // prompt opens it (firstKeyOpens on the `>` mode).
+        trigger: COMPARE_KEY,
+        label: "compare",
+        // The sign of `>` twice, in its colour.
+        promptIcon: mode.promptIcon + mode.promptIcon,
+        // Read-only whatever `>` may do.
+        indicator: mode.indicatorSet ? mode.indicator : accessIndicator(true, false),
+        ...(ownColour ? { color: ownColour } : {}),
+        returnToSelf: true,
+        leaveAfterAnswer: () => state.terminalOnly,
+        shellEscape: true,
+        // Backspace on the empty prompt goes back to `>`, ending the comparison.
+        emptyBackspace: { mode: modeId(">"), event: "agent:compare-end" },
+        // Esc on the empty prompt just leaves: no earlier prompts, no tree.
+        plainEscape: true,
+        // Text typed while both agents work waits as the next question.
+        queueNotSteer: true,
+        onSubmit: compareSubmit,
+        picker: comparePicker,
+        promptInfo: () => {
+          const names = bothNames();
+          const r = route();
+          if (!r.backend || !names) return undefined;
+          return `${p.dim}${r.backend} (${names.first} + ${names.second})${p.reset}`;
+        },
+        newConversation: () => {
+          const backend = route().backend;
+          const active = activeBackend()?.name;
+          if (!backend || !active || backend === active) bus.emit("agent:reset-session", {});
+          else memory.fresh.add(backend);
+        },
+      };
+
+      bus.emit("input-mode:register", compareConfig);
+      registered.push(compareConfig);
+    }
   }
 
   let disposed = false;
@@ -1446,21 +1714,22 @@ export interface MountedAgentModes {
 export function mountAgentModes(
   bus: EventBus,
   read: () => Pick<Settings, "agentModes" | "agentPresets">,
-  deps: Omit<AgentModeDeps, "presets" | "memory"> = {},
+  deps: Omit<AgentModeDeps, "presets" | "memory" | "compare"> = {},
   /** The settings already resolved (the CLI's banner did), so their
    *  warnings are not printed twice. */
-  first?: { modes: ResolvedAgentMode[]; presets: AgentPreset[] },
+  first?: { modes: ResolvedAgentMode[]; presets: AgentPreset[]; compare?: CompareSetting },
 ): MountedAgentModes {
   const memory: AgentModeMemory = {
     identity: deps.initialIdentity ?? null, identities: new Map(), home: null, folders: new Map(), fresh: new Set(),
   };
   let resolved: ResolvedAgentMode[] = [];
   let current: AgentModeRegistration | null = null;
-  const mount = (given?: { modes: ResolvedAgentMode[]; presets: AgentPreset[] }) => {
+  const mount = (given?: { modes: ResolvedAgentMode[]; presets: AgentPreset[]; compare?: CompareSetting }) => {
     const settings = given ? undefined : read();
     resolved = given?.modes ?? resolveAgentModes(settings);
     const presets = given?.presets ?? resolveAgentPresets(settings);
-    current = registerAgentModes(bus, resolved, { ...deps, presets, memory });
+    const compare = given?.compare !== undefined ? given.compare : resolveCompareSetting(settings ?? {});
+    current = registerAgentModes(bus, resolved, { ...deps, presets, memory, compare });
   };
   mount(first);
   return {

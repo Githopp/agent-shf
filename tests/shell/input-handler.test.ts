@@ -2620,3 +2620,249 @@ test("Enter on a sidequest without a panel keeps the plain switch path", async (
   h.handler.handleInput("\r");
   assert.deepEqual(switches, ["s1"], "no panel, the switch happens as before");
 });
+
+// ── the compare prompt (>>) ──────────────────────────────────────
+
+/** > with firstKeyOpens plus the agent-compare mode, as agent-modes registers
+ *  them when >> is enabled. The compare mode's submits are tagged. */
+function compareHarness(opts: {
+  aliases?: string[];
+  compareMode?: Partial<InputModeConfig>;
+  agentMode?: Partial<InputModeConfig>;
+  agentActive?: () => boolean;
+  escapeIsPrefix?: boolean;
+} = {}): Harness {
+  const h = makeHarness({
+    aliases: opts.aliases,
+    agentActive: opts.agentActive,
+    escapeIsPrefix: opts.escapeIsPrefix,
+    mode: {
+      firstKeyOpens: { key: ">", mode: "agent-compare" },
+      ...opts.agentMode,
+    },
+  });
+  h.bus.emit("input-mode:register", {
+    id: "agent-compare",
+    trigger: ">>",
+    label: "compare",
+    promptIcon: "❯❯",
+    indicator: "○",
+    onSubmit(query, b) { b.emit("agent:submit", { query: `compare:${query}` }); },
+    returnToSelf: true,
+    shellEscape: true,
+    emptyBackspace: { mode: "agent", event: "agent:compare-end" },
+    plainEscape: true,
+    queueNotSteer: true,
+    ...opts.compareMode,
+  });
+  return h;
+}
+
+test("> typed first into the empty > prompt opens >>; in >> a first > is text", () => {
+  const h = compareHarness();
+  h.handler.handleInput(">");
+  h.handler.handleInput(">");       // first key in the empty > prompt: opens >>
+  const drawn = h.screen.join("");
+  assert.match(drawn, /❯❯/, "the >> prompt is drawn with the doubled sign");
+
+  // In >>, a first > is just text.
+  h.handler.handleInput(">");
+  type(h, "x");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["compare:>x"], "the > became text in >>");
+});
+
+test("> as the first key is text when no compare mode is registered", () => {
+  const h = makeHarness();
+  h.handler.handleInput(">");
+  h.handler.handleInput(">");       // no firstKeyOpens on this mode: text
+  type(h, "x");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, [">x"], "the > stayed text");
+});
+
+test("only the character > opens >>, not an alias that opened the > prompt", () => {
+  const h = compareHarness({ aliases: ["#"] });
+  h.handler.handleInput("#");       // the alias opens the > prompt
+  h.handler.handleInput("#");       // the alias character again: text, not >>
+  type(h, "x");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["#x"], "the alias character is text");
+
+  const k = compareHarness({ aliases: ["#"] });
+  k.handler.handleInput("#");       // the alias opens the > prompt
+  k.handler.handleInput(">");       // the character > still opens >>
+  type(k, "q");
+  k.handler.handleInput("\r");
+  assert.deepEqual(k.submitted, ["compare:q"], "> opens >> even from an alias");
+});
+
+test("pasted > never opens >>", () => {
+  const h = compareHarness();
+  h.handler.handleInput(">");
+  h.handler.handleInput("\x1b[200~>\x1b[201~");   // bracketed paste of >
+  type(h, "x");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, [">x"], "the pasted > is text");
+
+  // A paste whose > arrives as its own one-character chunk.
+  const k = compareHarness();
+  k.handler.handleInput(">");
+  k.handler.handleInput("\x1b[200~");
+  k.handler.handleInput(">");
+  k.handler.handleInput("\x1b[201~");
+  type(k, "x");
+  k.handler.handleInput("\r");
+  assert.deepEqual(k.submitted, [">x"], "even chunked, the pasted > is text");
+});
+
+test("> later in a text is text, in > and in >>", () => {
+  const h = compareHarness();
+  h.handler.handleInput(">");
+  type(h, "a>b");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["a>b"], "the > mid-text is text in >");
+
+  const k = compareHarness();
+  k.handler.handleInput(">");
+  k.handler.handleInput(">");       // opens >>
+  type(k, "a>b");
+  k.handler.handleInput("\r");
+  assert.deepEqual(k.submitted, ["compare:a>b"], "the > mid-text is text in >> too");
+});
+
+test("Backspace on the empty >> prompt goes back to > and emits agent:compare-end", () => {
+  const h = compareHarness();
+  const ended: number[] = [];
+  h.bus.on("agent:compare-end", () => ended.push(1));
+  h.handler.handleInput(">");
+  h.handler.handleInput(">");       // opens >>
+  h.screen.length = 0;
+  h.handler.handleInput("\x7f");   // Backspace on the empty >> prompt
+  assert.deepEqual(ended, [1], "agent:compare-end was emitted");
+  assert.match(h.screen.join(""), /❯(?!❯)/, "the > prompt is back (single sign)");
+  // Typing now goes to the > mode, not the compare mode.
+  type(h, "q");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["q"], "back in the > prompt");
+});
+
+test("Ctrl-C and Esc leave >> to the shell without agent:compare-end; opening >> again goes on with both", async () => {
+  const h = compareHarness();
+  const ended: number[] = [];
+  h.bus.on("agent:compare-end", () => ended.push(1));
+
+  // Ctrl-C leaves to the shell.
+  h.handler.handleInput(">");
+  h.handler.handleInput(">");
+  h.handler.handleInput("\x03");
+  assert.deepEqual(ended, [], "no compare-end on Ctrl-C");
+  h.handler.handleInput("x");
+  assert.equal(h.ptyWrites.at(-1), "x", "back at the shell");
+
+  // Opening >> again: the comparison goes on (no compare-end was emitted).
+  h.handler.handleInput("\x15");
+  h.handler.handleInput(">");
+  h.handler.handleInput(">");
+  type(h, "q");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["compare:q"], ">> works again");
+
+  // Esc on the empty >> prompt just leaves: no list, no tree.
+  const k = compareHarness({ escapeIsPrefix: false });
+  const endedK: number[] = [];
+  k.bus.on("agent:compare-end", () => endedK.push(1));
+  k.handler.handleInput(">");
+  k.handler.handleInput(">");
+  k.screen.length = 0;
+  await esc(k);
+  assert.deepEqual(endedK, [], "no compare-end on Esc");
+  assert.doesNotMatch(k.screen.join(""), /⏎|├─|◇/, "no menu, no tree drawn");
+  k.handler.handleInput("z");
+  assert.equal(k.ptyWrites.at(-1), "z", "back at the shell");
+});
+
+test("another mode's key as the first key in >> switches to that mode", () => {
+  const h = compareHarness();
+  h.bus.emit("input-mode:register", {
+    id: "explain",
+    trigger: "?",
+    label: "explain",
+    promptIcon: "?",
+    indicator: "○",
+    onSubmit(query, b) { b.emit("agent:submit", { query: `explain:${query}` }); },
+    returnToSelf: false,
+  });
+  h.handler.handleInput(">");
+  h.handler.handleInput(">");       // opens >>
+  h.handler.handleInput("?");       // first key in >>: switches to ?
+  type(h, "why");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["explain:why"], "typed into the ? mode");
+});
+
+test("/command and !command work in >>, and the prompt comes back as >>", async () => {
+  const h = compareHarness({ compareMode: { shellEscape: true } });
+  h.handler.handleInput(">");
+  h.handler.handleInput(">");       // opens >>
+
+  // /command runs and the >> prompt comes back.
+  type(h, "/help");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.commands.map((c) => c.name), ["/help"]);
+  assert.match(h.screen.join(""), /❯❯/, "the >> prompt is back after the command");
+
+  // !command runs at the shell and >> comes back.
+  type(h, "!ls");
+  h.handler.handleInput("\r");
+  assert.equal(h.ptyWrites.at(-1), "ls\r", "the command went to the shell");
+  commandDone(h, "ls");
+  h.bus.emit("shell:prompt-ready", {});
+  await new Promise((r) => setTimeout(r, 80));
+  assert.match(h.screen.join(""), /❯❯/, "the >> prompt is back after !command");
+  type(h, "q");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["compare:q"], "still the compare mode");
+});
+
+test("text typed while both agents work waits as the next question, not a steer", () => {
+  const turn = { active: false };
+  const h = compareHarness({ agentActive: () => turn.active });
+  const steers: string[] = [];
+  h.bus.on("agent:steer", (e) => steers.push(e.text));
+  const drafts: Array<{ text: string; queued: number }> = [];
+  h.bus.on("input:steer-draft", (e) => drafts.push(e));
+
+  h.handler.handleInput(">");
+  h.handler.handleInput(">");       // opens >>
+  type(h, "first");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["compare:first"]);
+  turn.active = true;
+
+  // Typing during the turn: Enter queues, nothing is steered.
+  type(h, "second");
+  h.handler.handleInput("\r");
+  assert.deepEqual(steers, [], "nothing steered into the running turn");
+  assert.deepEqual(drafts.at(-1), { text: "", queued: 1 }, "it waits as the next question");
+
+  // The turn ends: the queued question is asked in >>.
+  turn.active = false;
+  assert.equal(h.handler.handleProcessingDone(), true, "the >> prompt opens again");
+  assert.deepEqual(h.submitted, ["compare:first", "compare:second"], "asked as the next question for both");
+});
+
+test("the prompt names both models and the sign twice; the window title follows", () => {
+  const h = compareHarness({
+    compareMode: { promptInfo: () => "ash (mistral/deepseek + strata/qwen)" },
+  });
+  const shown: Array<{ sign: string; label?: string } | null> = [];
+  h.bus.on("input-mode:shown", ({ mode }) => shown.push(mode));
+
+  h.handler.handleInput(">");
+  h.handler.handleInput(">");
+  const drawn = h.screen.join("");
+  assert.match(drawn, /ash \(mistral\/deepseek \+ strata\/qwen\)/, "both models in the prompt");
+  assert.match(drawn, /❯❯/, "the sign twice");
+  assert.deepEqual(shown.at(-1), { sign: "❯❯", label: "compare" }, "the window title sign follows");
+});

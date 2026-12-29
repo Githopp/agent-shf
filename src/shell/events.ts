@@ -69,6 +69,11 @@ declare module "../core/event-bus.js" {
      *  prompt showed (an alias: the key it was opened with) and `color` its
      *  SGR colour, so what is drawn for the query can carry the same sign. */
     "input-mode:query": { id: string; promptIcon: string; color: string };
+    /** A question of the `>>` prompt goes to two agents: emitted right before
+     *  its agent:submit (with `compare`), so the view that draws both can take
+     *  the turn over. `first` and `second` are the models' names as the prompt
+     *  shows them. Not emitted when the question is refused. */
+    "compare:turn": { query: string; first: string; second: string };
     /** The agent mode the user sees now: its prompt is open, or a turn asked
      *  from it runs. `sign` is the icon its prompt shows (an alias: the key it
      *  was opened with), `label` its name when it has one of its own; null at

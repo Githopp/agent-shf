@@ -10,6 +10,12 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- `>>` asks two ash models the same question side by side: type `>` on the empty
+  `>` prompt. The answers grow in two columns and end up one after the other at
+  full width, with time and tokens. ← picks the second model
+  (`agentModes[">>"]`, `false` turns it off). Both agents are read-only, the
+  second has its own copy of the conversation, and Backspace goes back to `>`.
+
 - `!!command` in an agent prompt runs the command in your shell, as `!command`
   does, and asks the agent what happened when it is over. A next command it
   stages waits as `!!command`, so Enter runs that and has it looked at too. The

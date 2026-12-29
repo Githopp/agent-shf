@@ -75,6 +75,8 @@ When it is done the mode opens again by itself: the same key, an empty input, wa
 
 With `!!command` the agent looks at the result: when the command is over it says what happened, and a next command waits as `!!command` in the line, if one makes sense.
 
+Not sure which model is better for a task? `>>` asks two at once, side by side: type `>` on the empty `>` prompt, and pick the second model with ←. Both only read. See [the usage guide](docs/usage.md#-ask-two-models-side-by-side-ash).
+
 ### 6. Let it work, inside a jail
 
 Switch access to `j` (← ← ← ↓ ↓, indicator `◐`) and the agent may change files in this project only. It works in a sandbox built from nothing: the system is read-only, your home's files are not there, `/tmp` is private, and nix is there, so a missing tool is one `nix run nixpkgs#…` away, without installing anything. A write outside the project is blocked, and you see it:

@@ -10,7 +10,7 @@
  * silently dropped. Alternative renderers (web UI, logging, minimal)
  * can subscribe to the same events.
  */
-import { highlight } from "cli-highlight";
+import { codeBlockLines } from "../utils/code-block.js";
 import { MarkdownRenderer, wrapLine, contentWidthCap } from "../utils/markdown.js";
 import { modelDisplayName } from "../utils/model-label.js";
 import { DEFAULT_CONTEXT_WINDOW } from "../agent/token-budget.js";
@@ -1075,39 +1075,8 @@ export default function activate(ctx: ExtensionContext): void {
   define("render:code-block", (language: string, code: string, width: number) => {
     flushForRaw();
     contentGap("code");
-    if (language) {
-      s.renderer!.writeLine(`${p.mdCodeBlockBorder}${language}${p.reset}`);
-    }
-    let highlighted: string;
-    try {
-      // highlight.js warns to console.error for unsupported languages (elisp, org, etc).
-      // Suppress so it doesn't leak into the terminal.
-      const origError = console.error;
-      console.error = (...args: unknown[]) => {
-        const msg = args.join(" ");
-        if (msg.includes("Could not find the language")) return;
-        origError.apply(console, args);
-      };
-      try {
-        highlighted = language
-          ? highlight(code, { language })
-          : highlight(code);  // auto-detect
-      } finally {
-        console.error = origError;
-      }
-    } catch {
-      highlighted = code
-        .split("\n")
-        .map((l) => `${p.mdCodeBlock}${l}${p.reset}`)
-        .join("\n");
-    }
-    const contentWidth = Math.min(contentCap(), width - 2);
-    for (const line of highlighted.split("\n")) {
-      const indented = `  ${line}`;
-      const wrapped = wrapLine(indented, contentWidth);
-      for (const wl of wrapped) {
-        s.renderer!.writeLine(wl);
-      }
+    for (const line of codeBlockLines(language, code, Math.min(contentCap(), width - 2))) {
+      s.renderer!.writeLine(line);
     }
     drain();
   });
@@ -1249,9 +1218,15 @@ export default function activate(ctx: ExtensionContext): void {
     return typeof raw === "string" ? raw.trim().replace(/\n/g, " ") : "";
   }
 
+  /** The label a staged command's line carries: "at your prompt:" when the
+   *  command waits at the shell, "suggests:" when it is only drawn (the
+   *  compare view's second agent, whose command is not staged). */
+  define("tui:staged-command-label", (): string => "at your prompt:");
+
   /** A staged command's line: as if the agent had typed it at your prompt. */
   function stagedCommandLine(command: string): string {
-    return `  ${p.muted}→${p.reset} ${p.dim}at your prompt:${p.reset} ${command}`;
+    const label = ctx.call("tui:staged-command-label") as string | undefined ?? "at your prompt:";
+    return `  ${p.muted}→${p.reset} ${p.dim}${label}${p.reset} ${command}`;
   }
 
   /** Extract a detail string from tool args for group continuation display. */

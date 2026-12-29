@@ -1,4 +1,4 @@
-import type { EventBus } from "../core/event-bus.js";
+import type { EventBus, BusEvents } from "../core/event-bus.js";
 import type { CoreConfig, CoreContext } from "../core/types.js";
 import type { AgentSurface } from "../agent/host-types.js";
 import type { ConversationInfo } from "../agent/conversation-store.js";
@@ -9,6 +9,11 @@ import type { BlockTransformOptions, FencedBlockTransformOptions } from "../util
 
 export type { BlockTransformOptions, FencedBlockTransformOptions } from "../utils/stream-transform.js";
 export type { RenderSurface } from "../utils/compositor.js";
+
+/** A bus event whose payload is empty (Record<string, never>). */
+type EmptyPayloadEvent = {
+  [K in keyof BusEvents]: BusEvents[K] extends Record<string, never> ? K : never;
+}[keyof BusEvents];
 
 // ── Remote sessions ──────────────────────────────────────────────
 
@@ -110,6 +115,22 @@ export interface InputModeConfig {
   /** Resume a saved conversation by `id` (from conversations()). False when
    *  that could not be done. */
   resumeConversation?(id: string): boolean;
+  /** A key that, typed first into the empty prompt, opens the mode `mode`
+   *  (by id) instead of becoming text — the `>` key in the `>` prompt opens
+   *  `>>`. Only the character itself does this, not an alias that opened the
+   *  prompt, and never pasted text. */
+  firstKeyOpens?: { key: string; mode: string };
+  /** Backspace on the empty prompt returns to the mode `mode` (by id) and
+   *  emits `event` on the bus, instead of leaving to the shell — the `>>`
+   *  prompt goes back to `>` and ends the comparison. */
+  emptyBackspace?: { mode: string; event?: EmptyPayloadEvent };
+  /** Esc on the empty prompt leaves at once: no list of earlier prompts, no
+   *  quest tree, no saved conversations (the `>>` prompt). */
+  plainEscape?: boolean;
+  /** Text typed while a turn runs is not steered into it; Enter queues it as
+   *  the next question (the `>>` prompt: only the first of two agents would
+   *  get a steer). */
+  queueNotSteer?: boolean;
 }
 
 export interface ModePicker {

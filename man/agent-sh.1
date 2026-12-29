@@ -180,6 +180,15 @@ asked anything; the output reaches it with your next query.
 Run the command in the same way, and ask the agent what happened when it is
 over (also when you end it with Ctrl-C), with history off too. A next command
 it stages waits as \fB!!command\fR; delete one \fB!\fR to only run it.
+.TP
+.B >>
+\fB>\fR on the empty \fB>\fR prompt: ask two ash models the same question side
+by side. The first is the agent of \fB>\fR, the second starts with a copy of its
+conversation; both are read-only. \(<- picks the second model (saved as
+\fB">>"\fR in \fBagentModes\fR; \fBfalse\fR there turns this off). The first
+agent's suggested command waits in the line, the second's is only shown. Text
+sent while they work is the next question for both, Ctrl-C stops both, and
+Backspace on the empty prompt goes back to \fB>\fR and forgets the second.
 .PP
 Text typed while an agent works does not reach the shell: two rows stay
 pinned under the output, the spinner line and under it the mode's prompt

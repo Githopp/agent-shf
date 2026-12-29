@@ -15,6 +15,7 @@ import * as streamTransform from "../utils/stream-transform.js";
 import activateShellContext from "./shell-context.js";
 import activateTuiRenderer from "./tui-renderer.js";
 import { activateSidePanels } from "./side-panels.js";
+import { activateCompareView } from "./compare-view.js";
 import { type Terminal, processTerminal, surfaceFromTerminal } from "./terminal.js";
 import { TurnDock } from "./turn-dock.js";
 
@@ -123,6 +124,7 @@ export function registerShellHandlers(ctx: ExtensionContext): void {
   activateShellContext(ctx);
   activateTuiRenderer(ctx);
   activateSidePanels(ctx);
+  activateCompareView(ctx);
 }
 
 /**
