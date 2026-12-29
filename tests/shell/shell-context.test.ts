@@ -290,6 +290,27 @@ test("history off marks the commands as seen for the backend asking, and for no 
   assert.doesNotMatch(captureQueryContext(core), /<shell_events>/, "pi's conversation had them, history off or not");
 }));
 
+test("shell:show-last-command-once shows the last command with history off, that one only and once", withWindow(10, () => {
+  const { core } = setup();
+  run(core, "cat secret.txt", "make");
+  core.handlers.call("shell:show-last-command-once");
+  core.handlers.call("shell:skip-history-once");
+  const shown = captureQueryContext(core);
+  assert.match(shown, /\$ make/, "the command the question is about");
+  assert.doesNotMatch(shown, /secret/, "the others stay hidden");
+  run(core, "ls");
+  core.handlers.call("shell:skip-history-once");
+  assert.doesNotMatch(captureQueryContext(core), /<shell_events>/, "the next question is an ordinary one");
+}));
+
+test("shell:show-last-command-once shows it once with history on, also with a window of 0", withWindow(0, () => {
+  const { core } = setup();
+  run(core, "make");
+  core.handlers.call("shell:show-last-command-once");
+  assert.equal(captureQueryContext(core).match(/\$ make/g)?.length, 1);
+  assert.doesNotMatch(captureQueryContext(core), /\$ make/);
+}));
+
 test("a fresh conversation starts with at most shellHistoryWindow commands", withWindow(2, () => {
   const { core } = setup();
   run(core, "one", "two", "three", "four");

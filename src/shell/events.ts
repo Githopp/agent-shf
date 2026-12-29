@@ -62,8 +62,8 @@ declare module "../core/event-bus.js" {
     /** Take the mode `id` back: its trigger and aliases open nothing until
      *  a mode registers them again (agent modes after /settings keys changed a key). */
     "input-mode:unregister": { id: string };
-    /** `!command` typed in a mode with shellEscape: the command was sent to
-     *  the shell prompt (it has not finished yet). */
+    /** `!command` or `!!command` typed in a mode with shellEscape: the command,
+     *  without the marks, was sent to the shell prompt (it has not finished yet). */
     "input-mode:shell-command": { id: string; command: string };
     /** A query was handed to input mode `id`: `promptIcon` is the icon the
      *  prompt showed (an alias: the key it was opened with) and `color` its

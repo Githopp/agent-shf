@@ -703,6 +703,36 @@ query, with history on.
 A terminal-only key (`t`, `?`) has no mode to come back to: its answer stages
 at most one command, and you are back at the shell.
 
+##### `!!command`: and the agent looks at the result
+
+With two `!` the command runs in your shell in the same way, and when it is
+over the agent is asked what happened:
+
+```
+agent ● ❯ !!make test                    ⏎   runs in your shell
+one@host ~/project> make test
+…
+╭ ❯ ───────────────────────────────────────╮
+│ I ran `make test`. Say briefly what …    │
+╰──────────────────────────────────────────╯
+  One test fails: …
+agent ● ❯ !!make test LIBFOO=/opt/foo        a next command, if one makes sense
+```
+
+- A next command the agent stages waits as `!!command`: Enter runs it and the
+  agent looks at that one too. Delete one `!` to only run it, or Backspace the
+  line away to stop.
+- The agent sees the output and the exit status once the command is over, not
+  while it runs. A command that runs on (a server, `journalctl -f`) is looked at
+  when you end it with Ctrl-C.
+- It is your shell, so `sudo` can ask for its password, and a read-only or
+  jailed key does not hold the command back: you typed it.
+- With history off (`h:off`) the agent sees this one command and no other.
+- A terminal-only key takes `!!` as well: it answers, and you are back at the
+  shell.
+- `!!` alone is a question like any other text. For the shell's own `!!` (bash,
+  zsh: the last command again) type `! !!`, or `!! !!` to have it looked at.
+
 The list is what `/model` lists for the backend the mode answers on: pi's
 models, ash's providers, or claude-code's `models` setting. A mode pinned to
 another backend (`"-": { "backend": "claude-code" }`) lists that backend's

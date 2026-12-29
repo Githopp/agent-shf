@@ -10,6 +10,11 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- `!!command` in an agent prompt runs the command in your shell, as `!command`
+  does, and asks the agent what happened when it is over. A next command it
+  stages waits as `!!command`, so Enter runs that and has it looked at too. The
+  agent sees the command also with history off.
+
 - `/new` starts a new conversation on the backend of the key you are in;
   `/clean` and `/fresh` are the same. The other backends keep theirs. On ash
   the old one stays saved: Esc on the fresh prompt lists it.

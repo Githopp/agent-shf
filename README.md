@@ -73,6 +73,8 @@ In the agent prompt, `!` runs the rest of the line in your shell, as if you had 
 
 When it is done the mode opens again by itself: the same key, an empty input, waiting. The agent is not asked anything, and the command's output reaches it with your next question.
 
+With `!!command` the agent looks at the result: when the command is over it says what happened, and a next command waits as `!!command` in the line, if one makes sense.
+
 ### 6. Let it work, inside a jail
 
 Switch access to `j` (← ← ← ↓ ↓, indicator `◐`) and the agent may change files in this project only. It works in a sandbox built from nothing: the system is read-only, your home's files are not there, `/tmp` is private, and nix is there, so a missing tool is one `nix run nixpkgs#…` away, without installing anything. A write outside the project is blocked, and you see it:

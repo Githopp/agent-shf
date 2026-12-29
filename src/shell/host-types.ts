@@ -62,7 +62,8 @@ export interface InputModeConfig {
    *  back at the shell). */
   leaveAfterAnswer?(): boolean;
   /** `!command` in this mode runs the command at the shell prompt instead
-   *  of submitting it (as in coding agents); input-mode:shell-command says so. */
+   *  of submitting it (as in coding agents); input-mode:shell-command says so.
+   *  `!!command` does too, and asks the mode about it when it is over. */
   shellEscape?: boolean;
   /** ↑ (-1) / ↓ (+1) with no autocomplete open. Return true when the mode
    *  used the key (e.g. to cycle a selector); otherwise it browses history.

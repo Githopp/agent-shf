@@ -1404,6 +1404,88 @@ test("a terminal-only mode does not come back after !command", async () => {
   assert.equal(h.ptyWrites.at(-1), "x", "back at the shell, as after an answer");
 });
 
+// ── !!command: the agent looks at the result ─────────────────────
+
+/** The command ended and the shell drew its prompt; wait for the mode to be back. */
+async function commandOver(h: Harness, command: string): Promise<void> {
+  commandDone(h, command);
+  h.bus.emit("shell:prompt-ready", {});
+  await new Promise((r) => setTimeout(r, 80));
+}
+
+test("!!command runs in the shell as !command does, and its end asks the agent what happened", async () => {
+  const shown: string[] = [];
+  const h = makeHarness({
+    aliases: ["#"],
+    mode: stayingMode,
+    define: { "shell:show-last-command-once": () => { shown.push("last"); } },
+  });
+  const signs: string[] = [];
+  h.bus.on("input-mode:query", (e) => signs.push(e.promptIcon));
+  h.handler.handleInput("#");
+  type(h, "!!make test\r");
+  assert.equal(h.ptyWrites.at(-1), "make test\r", "the shell gets the command, without the !!");
+  assert.deepEqual(h.submitted, [], "nothing is asked while it runs");
+
+  await commandOver(h, "make test");
+  assert.equal(h.submitted.length, 1);
+  assert.match(h.submitted[0]!, /`make test`/, "the question names the command");
+  assert.deepEqual(shown, ["last"], "its output goes along, also with history off");
+  assert.deepEqual(signs, ["#"], "asked on the key it was typed in");
+});
+
+test("a command staged after !!command waits as !!command; after any other question as !command", async () => {
+  const h = makeHarness({ mode: stayingMode });
+  type(h, ">!!make test\r");
+  await commandOver(h, "make test");
+  assert.equal(h.handler.handleProcessingDone("!make install"), true);
+  h.handler.handleInput("\r");
+  assert.equal(h.ptyWrites.at(-1), "make install\r", "Enter runs the follow-up");
+  await commandOver(h, "make install");
+  assert.equal(h.submitted.length, 2, "and the agent looks at that one too");
+
+  assert.equal(h.handler.handleProcessingDone(), true);
+  type(h, "how do I list files?\r");
+  assert.equal(h.handler.handleProcessingDone("!ls"), true);
+  h.handler.handleInput("\r");
+  await commandOver(h, "ls");
+  assert.equal(h.submitted.length, 3, "a plain question's command is not watched");
+});
+
+test("!!command in a terminal-only mode asks once, and then leaves you at the shell", async () => {
+  const h = makeHarness({ mode: { shellEscape: true, leaveAfterAnswer: () => true } });
+  type(h, ">!!df -h\r");
+  await commandOver(h, "df -h");
+  assert.equal(h.submitted.length, 1);
+  assert.equal(h.handler.handleProcessingDone("!du -sh ."), false, "a staged command takes the shell's prompt");
+});
+
+test("keys the !!command itself took (a pager's arrows) do not lose the question", async () => {
+  const h = makeHarness({ mode: stayingMode });
+  type(h, ">!!git log\r");
+  h.handler.handleInput("\x1b[A");
+  await commandOver(h, "git log");
+  assert.equal(h.submitted.length, 1);
+});
+
+test("a !!command that never started (an open quote, then Ctrl-C) asks nothing about your next command", async () => {
+  const h = makeHarness({ mode: stayingMode });
+  type(h, ">!!echo \"half\r");
+  h.handler.handleInput("\x03"); // the harness's shell is idle: nothing ran
+  type(h, "ls\r");
+  await commandOver(h, "ls");
+  assert.deepEqual(h.submitted, []);
+});
+
+test("a lone !! is a query, and so is !!command in a mode without shellEscape", () => {
+  const escaping = makeHarness({ mode: stayingMode });
+  type(escaping, ">!!\r");
+  assert.deepEqual(escaping.submitted, ["!!"]);
+  const plain = makeHarness();
+  type(plain, ">!!ls\r");
+  assert.deepEqual(plain.submitted, ["!!ls"]);
+});
+
 test("typing at the shell prompt while the !command runs keeps the mode closed", async () => {
   const h = makeHarness({ mode: stayingMode });
   h.handler.handleInput(">");

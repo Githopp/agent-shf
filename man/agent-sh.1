@@ -175,6 +175,11 @@ a command the agent stages waits in its line as \fB!command\fR: Enter runs it
 there, likewise. When a \fB!command\fR is done, typed or staged, the mode
 opens again by itself, the same key and an empty input, and the agent is not
 asked anything; the output reaches it with your next query.
+.TP
+.BI !! command
+Run the command in the same way, and ask the agent what happened when it is
+over (also when you end it with Ctrl-C), with history off too. A next command
+it stages waits as \fB!!command\fR; delete one \fB!\fR to only run it.
 .PP
 Text typed while an agent works does not reach the shell: two rows stay
 pinned under the output, the spinner line and under it the mode's prompt

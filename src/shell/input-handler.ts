@@ -188,6 +188,14 @@ function titleMode(mode: InputModeConfig, key: string): { sign: string; label?: 
   return mode.label === plain || mode.label === "" ? { sign } : { sign, label: mode.label };
 }
 
+/** What the agent is asked once a `!!command` is over. It says all of it, since
+ *  a key's own system prompt can replace the one that explains results; the
+ *  output and the exit status come with it as <shell_events>. */
+function watchedQuestion(command: string): string {
+  return `I ran \`${command}\`. Say briefly what happened and what it means. ` +
+    `If a next command makes sense, stage it for me.`;
+}
+
 /** Line editor + shell-passthrough buffer. Delegates rendering to TuiInputView. */
 export class InputHandler {
   private ctx: InputContext;
@@ -215,8 +223,9 @@ export class InputHandler {
   private openedWith = new Map<string, string>();
   private pendingReturnMode: string | null = null;
   /** The mode the running turn was asked in, and the key it was opened with:
-   *  a query queued during the turn is asked there when it ends. */
-  private turnMode: { id: string; key: string } | null = null;
+   *  a query queued during the turn is asked there when it ends. `watched`:
+   *  the turn is about a `!!command`, so a command it stages becomes one too. */
+  private turnMode: { id: string; key: string; watched?: boolean } | null = null;
   /** What input-mode:shown said last: the mode the user saw, sign and label
    *  (null at the shell prompt), so the same state is not announced twice. */
   private shownMode: { sign: string; label?: string } | null = null;
@@ -228,8 +237,9 @@ export class InputHandler {
    *  next queries of the mode, one per turn end. */
   private queuedQueries: string[] = [];
   /** The mode to open again once a `!command` typed in it is done: its id
-   *  and the key it was opened with (see reopenAfterShellCommand). */
-  private afterShellCommand: { id: string; key: string; editor?: boolean } | null = null;
+   *  and the key it was opened with (see reopenAfterShellCommand). `watch` is
+   *  the command of a `!!command`: the mode is then asked about it. */
+  private afterShellCommand: { id: string; key: string; editor?: boolean; watch?: string } | null = null;
   /** A shell:command-done was seen since afterShellCommand was set: the next
    *  shell:prompt-ready is the one that brings the mode back. */
   private shellCommandEnded = false;
@@ -370,9 +380,9 @@ export class InputHandler {
     this.bus.on("shell:command-done", () => {
       if (!this.afterShellCommand) return;
       this.shellCommandEnded = true;
-      if (this.afterShellCommand.editor) {
-        // The keys typed meanwhile (arrows, Ctrl-R …) were the editor's, not
-        // the shell's: its line is as empty as before.
+      if (this.afterShellCommand.editor || this.afterShellCommand.watch) {
+        // The keys typed meanwhile (arrows, Ctrl-R …) were the editor's or the
+        // watched command's, not the shell's: its line is as empty as before.
         this.lineUnknown = false;
         this.metaPending = false;
       }
@@ -829,7 +839,12 @@ export class InputHandler {
     } else if (ch === "\x03" || ch === "\x04") {
       this.lineBuffer = "";
       this.lineUnknown = false;
-      if (ch === "\x03") this.ctx.onLineCancelled?.();
+      if (ch === "\x03") {
+        this.ctx.onLineCancelled?.();
+        // The shell is idle, so a `!command` still waited for never started (an
+        // open quote): the next command to end is another one.
+        if (!this.ctx.isForegroundBusy()) this.afterShellCommand = null;
+      }
     } else if (ch === "\x0b" || ch === "\x15") {
       // Ctrl-K / Ctrl-U: shell kills the line; mirror so lineBuffer stays in sync.
       this.lineBuffer = "";
@@ -952,9 +967,10 @@ export class InputHandler {
     this.ctx.redrawPrompt();
   }
 
-  /** Leave the open mode and hand `query` to it: a `/command`, `!command`
-   *  (modes with shellEscape), or a query for the mode's onSubmit. */
-  private submitQuery(query: string): void {
+  /** Leave the open mode and hand `query` to it: a `/command`, `!command` or
+   *  `!!command` (modes with shellEscape), or a query for the mode's onSubmit.
+   *  `watched`: the query is the question that follows a `!!command`. */
+  private submitQuery(query: string, watched = false): void {
     this.view.clearAutocomplete();
     this.view.clearPromptArea();
     this.view.disableModeKeys();
@@ -966,13 +982,14 @@ export class InputHandler {
     this.editor.clear();
     this.view.resetCursor();
     this.dismissAutocomplete();
+    const watch = query.startsWith("!!");
     const shellCommand = currentMode.shellEscape && query.startsWith("!") && !query.includes("\n")
-      ? query.slice(1).trim() : "";
+      ? query.slice(watch ? 2 : 1).trim() : "";
     if (shellCommand) {
       // The mode comes back when the command is over; a terminal-only one
-      // leaves you at the shell, as after an answer.
-      this.afterShellCommand = currentMode.leaveAfterAnswer?.()
-        ? null : { id: currentMode.id, key: currentKey };
+      // leaves you at the shell, as after an answer, unless it is to be asked.
+      this.afterShellCommand = currentMode.leaveAfterAnswer?.() && !watch
+        ? null : { id: currentMode.id, key: currentKey, ...(watch ? { watch: shellCommand } : {}) };
       // Back at the shell prompt, the command runs there as if typed.
       this.printPrompt();
       this.bus.emit("input-mode:shell-command", { id: currentMode.id, command: shellCommand });
@@ -1019,7 +1036,7 @@ export class InputHandler {
         ? currentMode.id : null;
       // What you type while this turn runs belongs to this mode, and a query
       // queued during it is asked here (see handleProcessingDone).
-      this.turnMode = { id: currentMode.id, key: currentKey };
+      this.turnMode = { id: currentMode.id, key: currentKey, ...(watched ? { watched } : {}) };
       // What is drawn for the query (its box) carries the prompt's sign.
       this.bus.emit("input-mode:query", {
         id: currentMode.id,
@@ -1047,7 +1064,8 @@ export class InputHandler {
   /** Called when agent processing completes. Returns true if the input
    *  handler re-entered a mode (so caller should skip shell prompt). With
    *  `prefill`, the mode's input holds that text, cursor at the end, as if
-   *  typed (a staged command: `!command`, Enter runs it). What you typed
+   *  typed (a staged command: `!command`, Enter runs it; `!!command` when the
+   *  turn was about one, so the agent looks at that one too). What you typed
    *  during the turn wins over `prefill`, and a query queued during it is
    *  asked now instead (the command then has no line to wait in). */
   handleProcessingDone(prefill?: string): boolean {
@@ -1074,7 +1092,7 @@ export class InputHandler {
       if (mode) {
         this.enterMode(mode);
         this.clearSteerDraft();
-        const text = draft || prefill;
+        const text = draft || (prefill && turn?.watched ? `!${prefill}` : prefill);
         if (text) {
           this.editor.setText(text);
           this.modeTextBefore = text;
@@ -1094,11 +1112,12 @@ export class InputHandler {
    * The shell drew its prompt again after a `!command` typed in a mode: the
    * mode opens again, with the key it was opened with, on an empty input.
    * 50 ms, so the rest of the prompt (right prompt, cursor moves) reaches the
-   * terminal first. Nothing is sent to the agent. Forgotten if anything else
+   * terminal first. Nothing is sent to the agent, except after a `!!command`
+   * (`watch`): the mode is then asked what happened. Forgotten if anything else
    * happened meanwhile: you typed at the shell prompt, opened a mode, or a
    * command runs there.
    */
-  private reopenAfterShellCommand(mode: { id: string; key: string }): void {
+  private reopenAfterShellCommand(mode: { id: string; key: string; watch?: string }): void {
     if (this.shellCommandTimer) clearTimeout(this.shellCommandTimer);
     this.shellCommandTimer = setTimeout(() => {
       this.shellCommandTimer = null;
@@ -1108,6 +1127,9 @@ export class InputHandler {
       if (!config || this.activeMode || this.lineBuffer !== "" || this.lineUnknown || this.inPaste
         || this.ctx.isForegroundBusy() || this.ctx.isAgentActive()) return;
       this.enterMode(config, mode.key);
+      if (!mode.watch) return;
+      this.handlers.call("shell:show-last-command-once");
+      this.submitQuery(watchedQuestion(mode.watch), true);
     }, 50);
   }
 

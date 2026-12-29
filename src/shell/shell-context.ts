@@ -76,6 +76,11 @@ export default function activate(ctx: ExtensionContext): void {
   /** Set by a folder-agent mode (history off) for its next query only. */
   let skipNext = false;
   ctx.define("shell:skip-history-once", () => { skipNext = true; });
+  /** The command the next query is about (`!!command`): it goes along whatever
+   *  the history switch and the window say. Kept as its id, so a query that is
+   *  refused leaves nothing behind but the command you wanted seen. */
+  let askedAbout: number | null = null;
+  ctx.define("shell:show-last-command-once", () => { askedAbout = exchanges.at(-1)?.id ?? null; });
 
   /** The backend answering now; null when none is named. */
   const backendNow = (): string | null =>
@@ -158,12 +163,14 @@ export default function activate(ctx: ExtensionContext): void {
     // none of the commands, so it starts at the recent window — another
     // backend's place is no help, it saw them from its own turn.
     const from = seenUpTo.get(backend) ?? historyStart();
-    const fresh = exchanges.filter((ex) => ex.id > from && ex.source === "user");
+    // With history off (skipNext) the conversation is meant not to see the
+    // fresh ones, so they count as sent.
+    const fresh = exchanges.filter((ex) => ex.source === "user"
+      && (ex.id === askedAbout || (!skipNext && ex.id > from)));
+    skipNext = false;
+    askedAbout = null;
     let shellEvents = "";
-    if (skipNext) {
-      // The conversation is meant not to see these, so they count as sent.
-      skipNext = false;
-    } else if (fresh.length > 0) {
+    if (fresh.length > 0) {
       // A terminal-only run (the `?` key) has no tools, so read_file — the way
       // out of a spill stub — is out of reach: it sees the full text instead.
       const text = isTerminalOnlyQuery(args[0])
