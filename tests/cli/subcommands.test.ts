@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,7 @@ interface RunResult {
   stdout: string;
 }
 
-function runCli(args: string[], home: string, extraEnv: Record<string, string> = {}): Promise<RunResult> {
+function runCli(args: string[], home: string, extraEnv: Record<string, string> = {}, stdin?: string): Promise<RunResult> {
   return new Promise<RunResult>((resolve) => {
     const child = spawn("node", [CLI, ...args], {
       env: {
@@ -24,8 +24,9 @@ function runCli(args: string[], home: string, extraEnv: Record<string, string> =
         AGENT_SH_SKIP_SHELL_ENV: "1",
         ...extraEnv,
       },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
+    if (stdin !== undefined) child.stdin!.end(stdin);
     let stderr = "";
     let stdout = "";
     child.stderr!.on("data", (c) => { stderr += c.toString(); });
@@ -67,6 +68,31 @@ test("`agent-sh auth list` exits cleanly with no providers configured", async ()
   try {
     const { code } = await runCli(["auth", "list"], home);
     assert.equal(code, 0);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+for (const [name, stdin] of [["without", "test-not-real"], ["with", "test-not-real\n"], ["with a Windows", "test-not-real\r\n"]] as const) {
+  test(`a key piped into \`agent-sh auth login\` ${name} final newline is saved`, async () => {
+    const home = freshHome();
+    try {
+      const { code, stdout, stderr } = await runCli(["auth", "login", "openai"], home, {}, stdin);
+      assert.equal(code, 0, stderr);
+      assert.match(stdout, /Saved OpenAI key/);
+      assert.equal(JSON.parse(readFileSync(join(home, "keys.json"), "utf8")).openai, "test-not-real");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+}
+
+test("`agent-sh auth login` with nothing piped in says so and exits 1", async () => {
+  const home = freshHome();
+  try {
+    const { code, stderr } = await runCli(["auth", "login", "openai"], home, {}, "");
+    assert.equal(code, 1);
+    assert.match(stderr, /empty key, nothing saved/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

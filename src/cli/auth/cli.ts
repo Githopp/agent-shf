@@ -181,14 +181,17 @@ function promptSecret(question: string): Promise<string> {
     if (!process.stdin.isTTY) {
       let buf = "";
       process.stdin.setEncoding("utf-8");
+      const finish = (value: string): void => {
+        process.stdin.pause();
+        resolve(value.replace(/\r$/, ""));
+      };
       process.stdin.on("data", (chunk: string) => {
         buf += chunk;
         const nl = buf.indexOf("\n");
-        if (nl >= 0) {
-          process.stdin.pause();
-          resolve(buf.slice(0, nl).replace(/\r$/, ""));
-        }
+        if (nl >= 0) finish(buf.slice(0, nl));
       });
+      // `printf %s "$KEY" | …` sends no newline: the end of the input ends the key.
+      process.stdin.on("end", () => finish(buf));
       return;
     }
 
