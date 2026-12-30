@@ -26,6 +26,26 @@ test("gutterLine defaults true: keeps the │ rule (pi-tui look unchanged)", () 
   assert.ok(lines.some((l) => l.includes("│")), "default keeps the pipe rule");
 });
 
+test("escape sequences in a file are shown, and never reach the terminal", () => {
+  // Clear the screen, set the title, fill the clipboard, 8-bit CSI, a bell.
+  const evil = "a\x1b[2Jb\x1b]0;owned\x07c\x1b]52;c;aGk=\x07d\x9b2Je\x7f";
+  const before = `keep ${evil}\nold ${evil}\nlast\n`;
+  const after = `keep ${evil}\nnew ${evil}\nadded ${evil}\nlast\n`;
+  for (const mode of ["unified", "split"] as const) {
+    for (const filePath of ["notes.txt", "script.py"]) {
+      const lines = renderDiff(computeDiff(before, after), { width: 160, filePath, mode });
+      const text = lines.map(strip).join("\n");
+      assert.doesNotMatch(text, /[\x00-\x09\x0b-\x1f\x7f-\x9f]/, `${mode}, ${filePath}: only colours are left`);
+      assert.match(text, /␛\[2J/, `${mode}, ${filePath}: the sequence is visible`);
+    }
+  }
+});
+
+test("Windows line ends leave no sign in the diff", () => {
+  const lines = renderDiff(computeDiff("one\r\ntwo\r\n", "one\r\nthree\r\n"), { width: 60, filePath: "a.txt", mode: "unified" });
+  assert.doesNotMatch(lines.join("\n"), /[\r␍]/);
+});
+
 test("unified wraps long lines instead of truncating, staying within width", () => {
   const longA = "x = " + "a".repeat(200);
   const longB = "x = " + "b".repeat(200);

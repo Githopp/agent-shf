@@ -87,11 +87,29 @@ export function highlightLine(text: string, language?: string): string {
 const TAB_SIZE = 4;
 
 /**
- * Expand tabs to spaces at TAB_SIZE stops. Tab width is otherwise ambiguous:
- * visibleLen counts it as 0, pi-tui as 3, and the terminal jumps to its next
- * stop. Padded rows then overflow the terminal and wrap.
+ * Control characters in a file must not act on the terminal that shows its
+ * diff: an escape sequence could clear the screen, set the title or fill the
+ * clipboard. They are shown as their Unicode pictures instead (ESC as ␛), so
+ * you see that the file has them; the \r of a Windows line end is dropped.
+ */
+function showControls(text: string): string {
+  return text
+    .replace(/\r$/, "")
+    .replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f]/g, (ch) => {
+      const code = ch.charCodeAt(0);
+      return code < 0x20 ? String.fromCharCode(0x2400 + code) : code === 0x7f ? "␡" : "�";
+    });
+}
+
+/**
+ * Make a line of a file safe to paint in a row of fixed width: control
+ * characters as pictures, and tabs as spaces at TAB_SIZE stops. Tab width is
+ * otherwise ambiguous: visibleLen counts it as 0, pi-tui as 3, and the
+ * terminal jumps to its next stop. Padded rows then overflow the terminal and
+ * wrap.
  */
 export function expandTabs(text: string): string {
+  text = showControls(text);
   if (!text.includes("\t")) return text;
   let out = "";
   let col = 0;
@@ -111,7 +129,7 @@ export function expandTabs(text: string): string {
 function expandHunkTabs(hunks: DiffHunk[]): DiffHunk[] {
   return hunks.map((hunk) => ({
     ...hunk,
-    lines: hunk.lines.map((line) => line.text.includes("\t") ? { ...line, text: expandTabs(line.text) } : line),
+    lines: hunk.lines.map((line) => ({ ...line, text: expandTabs(line.text) })),
   }));
 }
 
