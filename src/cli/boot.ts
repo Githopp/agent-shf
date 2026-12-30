@@ -17,6 +17,7 @@ export async function loadAllExtensions(extCtx: ExtensionContext, extensions: st
   ]).catch((err) => {
     console.error(`Warning: ${err.message}`);
   });
+  await extCtx.call("agent:providers-ready");
   extCtx.bus.emit("core:extensions-loaded", { names: loaded });
 }
 

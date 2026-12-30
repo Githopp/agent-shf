@@ -36,9 +36,7 @@ export default function activate(ctx: AgentContext): void {
     },
   });
 
-  ctx.agent.providers.register({ id, get apiKey() { return currentKey(); }, baseURL, models: [], noAuth, reasoningLevels: REASONING_LEVELS });
-
-  fetchCatalog(host, headers).then((models) => {
+  const loading = fetchCatalog(host, headers).then((models) => {
     if (models.length === 0) return;
     ctx.agent.providers.register({
       id,
@@ -50,6 +48,8 @@ export default function activate(ctx: AgentContext): void {
       reasoningLevels: REASONING_LEVELS,
     });
   }).catch(() => {});
+
+  ctx.agent.providers.register({ id, get apiKey() { return currentKey(); }, baseURL, models: [], loading, noAuth, reasoningLevels: REASONING_LEVELS });
 }
 
 async function fetchCatalog(

@@ -24,8 +24,7 @@ export default function activate(ctx: AgentContext): void {
         ? { reasoning_effort: "none" }
         : { reasoning_effort: level },
   });
-  ctx.agent.providers.register({ id, apiKey, baseURL, models: [], reasoningLevels: REASONING_LEVELS });
-  fetchModels(baseURL, apiKey).then((models) => {
+  const loading = fetchModels(baseURL, apiKey).then((models) => {
     if (models.length === 0) return;
     ctx.agent.providers.register({
       id,
@@ -36,6 +35,7 @@ export default function activate(ctx: AgentContext): void {
       models,
     });
   }).catch(() => { /* leave empty — user supplies via --model */ });
+  ctx.agent.providers.register({ id, apiKey, baseURL, models: [], loading, reasoningLevels: REASONING_LEVELS });
 }
 
 export interface CatalogModel {

@@ -547,6 +547,7 @@ export default function activate(ctx: AgentContext): void {
 | `reasoningLevels` | Thinking levels every model accepts unless it lists its own; `/thinking` offers only these |
 | `supportsReasoningEffort` | Whether `/thinking` levels apply to this provider |
 | `noAuth` | `true` for local daemons that don't require an API key — appears as "(no auth required)" in `auth list` |
+| `loading` | A promise, while `models` is still being fetched; it settles after the re-register that brings the list. The start waits for it (5 seconds at most) when ash would have no model without it |
 
 Settings overlay registered providers: `providers.<id>.apiKey/baseURL/defaultModel/models` in `~/.agent-sh/settings.json` wins over the extension's payload, so users can pin keys, endpoints, and per-model overrides (object entries in `models`) without touching extension code.
 

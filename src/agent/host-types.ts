@@ -64,6 +64,10 @@ export interface ProviderRegistration {
   reasoningLevels?: string[];
   /** Local daemons etc. — `auth list/login` shows "no auth required". */
   noAuth?: boolean;
+  /** Set while `models` is still being fetched; settles once the provider is
+   *  registered again with its list, or has none. The start waits for it, a
+   *  few seconds at most, when ash would have no model without it. */
+  loading?: Promise<unknown>;
 }
 
 /** A selectable (provider, model) target the frontend lists and switches.

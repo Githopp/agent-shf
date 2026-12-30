@@ -42,6 +42,10 @@ import { createListSkillsTool } from "./tools/list-skills.js";
 import { normalizeReasoningLevels } from "../core/reasoning-levels.js";
 import { fetchCatalog, findCatalogModel, readCatalogCache, writeCatalogCache, type CatalogModel } from "./providers/model-catalog.js";
 
+/** How long the start waits for the model list of a provider that has no model
+ *  without it. A local server answers, or refuses, in milliseconds. */
+const CATALOG_WAIT_MS = 5000;
+
 /** The OpenAI SDK silently defaults an empty baseURL to api.openai.com, so a
  *  provider with a key but no endpoint would misroute its key there. `openai`
  *  is exempt: that default is its endpoint. */
@@ -377,6 +381,43 @@ export default function agentBackend(ctx: ExtensionContext): void {
     if (cacheTokens !== undefined) prev.cacheTokens = cacheTokens;
     if (requestHeaders !== undefined) prev.requestHeaders = requestHeaders;
     providerHooks.set(id, prev);
+  });
+
+  /** Resolves when ash can choose its first model: at once, unless the start
+   *  depends on a list that a provider still fetches (see
+   *  ProviderRegistration.loading). A server that does not answer holds the
+   *  start up for CATALOG_WAIT_MS at most. */
+  ctx.define("agent:providers-ready", async (): Promise<void> => {
+    if (config.apiKey) return;
+    const loading = new Map<Promise<void>, string>();
+    for (const { id, loading: list } of bus.emitPipe("agent:providers", { providers: [] as ProviderRegistration[] }).providers) {
+      if (!list) continue;
+      const done: Promise<void> = list.then(() => {}, () => {}).then(() => { loading.delete(done); });
+      loading.set(done, id);
+    }
+    const wanted = config.provider ?? settingsService.get().defaultProvider;
+    const model = config.model;
+    const hasModel = (p: ResolvedProvider | undefined): boolean =>
+      usableProvider(p) && !!(persistedModelFor(p!.id) ?? p!.defaultModel ?? p!.models[0]);
+    const canStart = (): boolean => {
+      const providers = computeResolvedProviders();
+      const own = wanted ? providers.get(wanted) : undefined;
+      if (usableProvider(own) && (model || hasModel(own))) return true;
+      if (model && !config.provider) {
+        return [...providers.values()].some((p) => usableProvider(p) && (p.defaultModel === model || p.models.includes(model)));
+      }
+      if (wanted && [...loading.values()].includes(wanted)) return false;
+      return [...providers.values()].some(hasModel);
+    };
+    let timer: NodeJS.Timeout | undefined;
+    let late = false;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(() => { late = true; resolve(); }, CATALOG_WAIT_MS);
+    });
+    while (loading.size > 0 && !late && !canStart()) {
+      await Promise.race([timeout, ...loading.keys()]);
+    }
+    clearTimeout(timer);
   });
 
   bus.on("core:extensions-loaded", ({ names }) => {
