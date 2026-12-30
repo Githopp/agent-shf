@@ -10,6 +10,35 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Added
 
+- Agents hand recent answers to one another through `<agent_events>`, after
+  `<shell_events>`. The last 20 completed turns stay in memory; a query gets at
+  most `agentHistoryTurns` (default 3, `0` off) unseen turns from other
+  backend + agent conversations in the same folder, once. Each turn names its
+  key, backend, model, time and latest shell command, with the question,
+  answer and changed paths; stopped answers are marked, and tool output and
+  thinking are not handed over. Answers over 2,000 characters keep head and
+  tail, with full text in a separate `agent-<id>.out` spill file. Spill
+  directories are 0700 and files 0600; terminal-only and jailed queries get
+  inline text within `shellTerminalOnlyLines` instead of an unreadable path.
+  `agentModes["#"].share: false` keeps a key's turns out entirely, history off
+  sends neither kind of history and marks eligible turns sent, `/new` suppresses
+  earlier hand-over, and a history/access switch treats the dropped
+  conversation as a new source. Inserted text is XML-escaped and labelled as
+  reports, not instructions.
+
+- claude-code discovers the installed CLI's models and version with a
+  no-prompt background initialize request (5-second timeout). Only allowlisted
+  model/version fields are retained, not the response's account data; no answer
+  keeps the old fixed list. `/model` offers the discovered list without
+  `default`/`overflow`, while the `models` setting still wins. Backend display
+  labels name the real model (`Opus 5.6`) without changing ids, each query's
+  init corrects them, and top-level `modelLabels` take precedence. Discovered
+  effort levels drive the thinking picker, with `default` first and per-key
+  `--effort` flags; unsupported levels are omitted with one warning. Agent runs
+  leave `--model` and `--effort` out unless the key sets a level. The bridge
+  negotiates `--thinking-display=summarized` for thinking text and retries
+  without it when the installed CLI reports an unknown option.
+
 - `>>` asks two ash models the same question side by side: type `>` on the empty
   `>` prompt. The answers grow in two columns and end up one after the other at
   full width, with time and tokens. ← picks the second model
@@ -452,11 +481,12 @@ Releases before this file are recorded in the git tags and GitHub releases.
   pi's session folder stays until agent-sh exits, and back in the same
   folder pi starts on the session file it left; an ACP agent loads its
   session again (ACP `loadSession`, as Vibe can) and opens a new one where
-  it cannot. claude-code already did. Shell history is tracked per backend:
-  the one coming back gets the commands it missed while another answered,
-  not the recent ones again, while a backend's first query (or its first
-  after a reset) still starts with the last `shellHistoryWindow` commands,
-  and a reset touches only the backend answering.
+  it cannot. claude-code already did. Shell history is tracked per backend +
+  agent conversation: the one coming back gets the commands it missed while
+  another answered, not the recent ones again, while a conversation's first
+  query (or its first after a reset) still starts with the last
+  `shellHistoryWindow` commands. Plain Claude and each Claude Code agent have
+  independent cursors, and a targeted reset touches only that agent.
 - The agent's folder is taken when you open a mode, not followed: the git
   root of the folder your shell is in then (or that folder itself outside
   git), kept while the mode is open, also through `!cd`. Every backend works

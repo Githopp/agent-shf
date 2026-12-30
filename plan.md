@@ -4,7 +4,11 @@
 
 Draft from the talk on 2026-12-27. Parts A1–A6 and B1–B4 are implemented and
 the full suite passes (2026-12-30): 1,545 passed, 0 failed, 15 skipped. Rollout
-step 6 (documentation) is in progress. Owner steps 7–8 have not been done.
+steps 1–6 are implemented. Fish PTY checks with the scripted Claude passed:
+`Opus 5.6` and `think:default` before query 1, plain → orchestrator and
+orchestrator → terminal-only hand-over, and `share: false`. The plan's real
+cross-backend and jailed manual checks, and real `--effort`/agent-file
+precedence, remain unchecked. Owner steps 7–8 have not been done.
 
 Fixed on the same day, outside this plan: the claude-code bridge now says when a
 usage limit ends an answer, and when Claude Code waits to ask the API again.
@@ -291,9 +295,8 @@ The owner decided these on 2026-12-27:
 
 ## Open Decisions
 
-1. **How much is sent?**
-   Recommended: 3 turns with 2,000 characters each. That is about 1,500 tokens
-   at most, and only once for each turn.
+None. “How much is sent?” uses the recommended 3 turns with 2,000 characters
+each, once per conversation.
 
 ## Implementation Prompt
 

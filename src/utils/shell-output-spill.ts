@@ -1,10 +1,10 @@
 /**
- * Spill long shell outputs to per-session tempfiles.
+ * Spill long shell outputs and handed-over agent answers to per-session files.
  *
- * Captured PTY output that exceeds the truncation threshold is written to
- * `<tmpdir>/agent-sh-<pid>/<id>.out`. The in-memory exchange keeps only a
- * head+tail stub pointing at that path, so the agent can fetch the full
- * text via `read_file` on demand. The session dir is removed on process
+ * Shell output uses `<tmpdir>/agent-sh-<pid>/<id>.out`; agent answers use the
+ * separate `agent-<id>.out` namespace. The directory is 0700 and files 0600.
+ * In-memory context keeps a head+tail stub so an agent with file access can
+ * fetch the full text via `read_file`. The directory is removed on process
  * exit; stale dirs from dead processes are swept lazily on first use.
  */
 import { chmodSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";

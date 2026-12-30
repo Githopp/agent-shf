@@ -42,19 +42,20 @@ The two streams merge at one point: when the user submits a new query, the agent
 
 ## How shell activity reaches the LLM
 
-Each exchange (a shell command + output) gets a sequential `id` as it's captured. The shell-context extension keeps a cursor per backend — the highest id that backend's conversation has already sent to the model. Each backend keeps its own place, since its conversation lives on while another one answers.
+Each exchange (a shell command + output) gets a sequential `id` as it's captured. The shell-context extension keeps a cursor per backend + agent conversation — the highest id that conversation has already sent to the model. Each conversation keeps its own place, since it lives on while another one answers; plain Claude and each Claude Code agent therefore have independent cursors.
 
 Shell context contributes to the per-query `query-context:build` handler (the `shell-context` extension advises it directly; extensions can equivalently use `ctx.agent.registerContextProducer(name, fn, { mode: "per-query" })`):
 
 1. The producer always emits `<cwd>...</cwd>` with the agent's folder — the git root of the folder the mode was opened in, or that folder itself outside git, kept while the mode is open — so every user message anchors where the agent works (immune to compaction confusion over historical cwds). The shell's own folder comes as `<shell_cwd>...</shell_cwd>` when it differs.
-2. If there are exchanges with an id past that backend's cursor, it appends `<shell_events>...</shell_events>` with the deltas; the cursor then advances to the new high-water mark.
-3. The dispatcher composes the result with any other per-query producer output and wraps the whole bundle in `<query_context>...</query_context>`, prepended to the user's query inside a single user message.
+2. If there are exchanges with an id past that conversation's cursor, it appends `<shell_events>...</shell_events>` with the deltas; the cursor then advances to the new high-water mark.
+3. The `agent-context` advisor then appends `<agent_events>` with unseen completed answers from other backend + agent conversations in the same folder. It keeps the last 20 turns and sends at most `agentHistoryTurns` (default 3), marking the eligible window as sent so an older backlog does not arrive later.
+4. The dispatcher composes the result with any other per-query producer output and wraps the whole bundle in `<query_context>...</query_context>`, prepended to the user's query inside a single user message.
 
 The delta is sent **once per user query**, not per tool-use step inside the agent loop. Inside the loop (where the LLM calls tools, sees results, calls more tools), no new shell events are injected — injecting mid-loop would break the `tool_call → tool_result` chain some providers require, and per-tool-call shell visibility isn't the right semantic anyway.
 
 Prior-turn shell events remain visible in later turns because they're embedded in earlier user messages in the conversation history. They are not *re-sent* as fresh bytes — the provider's prefix cache amortizes them to O(1) per turn.
 
-A **fresh conversation** is different: it has none of those earlier user messages. Before a backend's first query, and its first after `agent:reset-session` (a reset drops the mark of the backend answering, and no other), the cursor moves back so the query carries the last `shellHistoryWindow` user commands (default 10), including ones an earlier conversation already saw, and nothing older. A backend coming back after another one answered is no fresh conversation: it goes on from its own cursor, so it gets the commands it missed, not the window again.
+A **fresh conversation** is different: it has none of those earlier user messages. Before a conversation's first query, and its first after `agent:reset-session` (a targeted reset drops only that backend + agent mark; a legacy reset drops the answering backend's marks, and no other backend's), the cursor moves back so the query carries the last `shellHistoryWindow` user commands (default 10), including ones an earlier conversation already saw, and nothing older. A conversation coming back after another one answered is no fresh conversation: it goes on from its own cursor, so it gets the commands it missed, not the window again. For agent hand-over, `/new` also marks earlier turns as sent, a history/access switch gives the dropped conversation a new internal identity so its last turns can be sent, and a folder reset relies on the same-folder filter.
 
 ## Handling long shell outputs
 
@@ -75,7 +76,9 @@ A terminal-only query (`?`) is the exception: it has no `read_file`, so it gets 
 
 This trades a little disk I/O for a lot of heap and token savings, and gives the user a side benefit: they can `cat /tmp/agent-sh-<pid>/42.out` directly to inspect what was captured, which is handy for debugging.
 
-The session directory is removed on process exit (including `SIGINT` / `SIGTERM` / `SIGHUP`). Stale directories from crashed sessions are swept lazily the next time agent-sh starts.
+The session directory is 0700 and every spill file is 0600. It is removed on process exit (including `SIGINT` / `SIGTERM` / `SIGHUP`). Stale directories from crashed sessions are swept lazily the next time agent-sh starts.
+
+Handed-over agent answers use the same private directory under a separate `agent-<id>.out` namespace, so numeric shell exchange ids cannot overwrite them. An answer over 2,000 characters keeps its head and tail in `<agent_events>` and spills the full text on first ordinary injection. Terminal-only and jailed queries cannot read the host directory, so their answers stay inline within `shellTerminalOnlyLines` and no spill path is emitted. Turn text is XML-escaped after raw-text truncation.
 
 ## Conversation compaction
 
@@ -182,7 +185,8 @@ All settings live in `~/.agent-sh/settings.json`:
 | `shellHeadLines` | 10 | Lines kept from the top when an output is spilled |
 | `shellTailLines` | 10 | Lines kept from the bottom when an output is spilled |
 | `shellTerminalOnlyLines` | 1000 | Lines of command output a terminal-only query (`?`) sees, newest command first; a longer output is cut in the middle |
-| `shellHistoryWindow` | 10 | User commands a fresh conversation starts with (a backend's first query, or its first after a reset); a backend coming back to its conversation gets only what it missed; 0 = none |
+| `shellHistoryWindow` | 10 | User commands a fresh conversation starts with (its first query, or its first after a reset); a backend + agent conversation coming back gets only what it missed; 0 = none |
+| `agentHistoryTurns` | 3 | Unseen answers from other backend + agent conversations in the same folder that reach a query as `<agent_events>`; the last 20 turns are kept in memory, and 0 disables hand-over |
 | `autoCompactThreshold` | 0.5 | Fraction of available context window that triggers auto-compact |
 
 The `rolling-history` extension reads its own settings, namespaced under `"rolling-history"`:
@@ -197,6 +201,7 @@ The `rolling-history` extension reads its own settings, namespaced under `"rolli
 | File | Role |
 |---|---|
 | `src/shell/shell-context.ts` | Built-in: shell exchange capture, spill-to-tempfile on long outputs, `<shell_events>` per-query producer, `cwd` handler advisor |
+| `src/shell/agent-context.ts` | Built-in: completed-turn recorder and `<agent_events>` per-query advisor, with per-conversation seen state and reset generations |
 | `src/utils/shell-output-spill.ts` | Per-pid session dir, cleanup on exit + signals, stale-dir sweep for crashed sessions |
 | `src/agent/live-view.ts` | The live messages array the LLM sees; estimate/replace/link + API-grounded token accounting |
 | `src/agent/nuclear-form.ts` | One-line-summary primitives (nucleate, serialize, priority classification) |

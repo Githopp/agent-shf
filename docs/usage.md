@@ -376,7 +376,7 @@ to write `agentModes` by hand.
       "readOnly": true,
       "systemPrompt": "The user wants a command. Stage exactly one with suggest_command, then explain each flag in one short line."
     },
-    "#": { "label": "terminal", "terminalOnly": true },
+    "#": { "label": "terminal", "terminalOnly": true, "share": false },
     "\"": { "label": "tutor", "systemPromptFile": "~/.agent-sh/prompts/tutor.md", "systemPromptMode": "replace" },
     "+": { "label": "orchestrator", "backend": "claude-code", "agent": "orchestrator" }
   }
@@ -530,8 +530,9 @@ added, removed or relabelled gets, loses or updates its command at once.
   of the same name; anything else is refused with the list of fields and
   backends.
 - **`/? print`** prints the key's mode card whole — backend, model, thinking,
-  the access and jail rows, history, colour, a `keys` row naming its aliases,
-  and every line of its prompt, wrapped inside the box instead of cut at 5
+  the access and jail rows, history, whether its answers are shared with other
+  keys, colour, a `keys` row naming its aliases, and every line of its prompt,
+  wrapped inside the box instead of cut at 5
   lines — then its entry in `settings.json`, pretty-printed:
 
 ```
@@ -540,6 +541,7 @@ added, removed or relabelled gets, loses or updates its command at once.
 │ model      strata/swift-1.5                                       │
 │ access     read-only                                              │
 │ history    on — your recent commands and output reach the agent   │
+│ shares     yes — its answers can reach other agent conversations  │
 │ colour     ■ orange                                               │
 │ prompt     terminal helper, added to the backend's own:           │
 │            You are a terminal helper: the user works in their     │
@@ -563,8 +565,9 @@ A built-in key without an entry of its own says
 #### `?`: explain what the terminal shows
 
 `?` is built in: a terminal-only mode with history on, labelled `explain`.
-It sees nothing but your terminal's text, the commands you ran and their
-output (`<shell_events>`); it has no tools to read files, list folders or run
+It sees your terminal's text: the commands you ran and their output
+(`<shell_events>`), plus recent answers from other agent keys
+(`<agent_events>`). It has no tools to read files, list folders or run
 commands, only `suggest_command` to stage one at your prompt. Its
 instructions say so, and tell it to explain what the terminal shows, quote
 the lines that matter, and name the command that would show what is missing.
@@ -606,8 +609,8 @@ the left, **↑/↓** change what is highlighted:
 The ← picker, in an agent mode with the cursor at the start of the input:
   ←         h:on  rw  ash (strata/swift)  [think:high] ↕ ● ❯   ↑↓  thinking level (when the backend has one)
   ← ←       h:on  rw  [ash (strata/swift)] ↕ ● ❯   ↑↓  model (or preset)
-            on claude-code (rw or j) the picker opens on the model (no levels there), so ← ← reaches the
-            agent segment left of it:  h:on  rw  [agent:orchestrator]  claude-code (opus) ↕ ● ❯   ↑↓  none → the agents
+            on claude-code, think:default or the discovered effort level sits right of the model;
+            agent sits left of it:  h:on  rw  [agent:orchestrator]  claude-code (Opus 5.6) [think:default] ↕ ● ❯
   ← ← ←     h:on  [rw]  ash (strata/swift) ↕ ● ❯   ↑↓  rw → r → j → t   read-only, jailed, terminal only
             in j, w comes first:  h:on  j  [w:on]  ash … ◐ ❯   ↑↓  the jail's web on ⇄ off
   ← ← ← ←   [h:on]  rw  ash (strata/swift) ↕ ● ❯   ↑↓  history on ⇄ off
@@ -630,11 +633,11 @@ The switches:
 
 | Switch | Values | Effect |
 |---|---|---|
-| `think` | the backend's own levels (ash by default: `off`, `low`, `medium`, `high`, `xhigh`; a model's `reasoningLevels` or pi's own list may differ) | the thinking level of this key's queries (as the `thinking` option). Shown only when the backend that answers this key has levels (ash, pi) and the key's queries go to the active backend; otherwise the first ← is the model, as before. On ash the level applies to that key's queries only: the global `thinkingLevel` (`/thinking`) is not changed, and the keys without a level of their own keep it. On pi the key's level is set on pi's session when its query is sent. |
+| `think` | the backend's own levels (ash by default: `off`, `low`, `medium`, `high`, `xhigh`; a model's `reasoningLevels` or pi's own list may differ; claude-code offers `default` plus the current model's discovered effort levels) | the thinking level of this key's queries (as the `thinking` option). Shown when the backend that answers this key has levels, including a discovered claude-code registration while another backend is active. On ash and claude-code the level applies to that key's queries only: the global `thinkingLevel` (`/thinking`) is not changed, and keys without a level of their own keep it. `default` on claude-code leaves `--effort` out; an unsupported level is omitted with one warning. On pi the key's level is set on pi's session when its query is sent. |
 | `rw` | `rw` → `r` → `j` → `t` | read-write, read-only (as the `readOnly` option), jailed (as the `jail` option: files change only in the project, see [Jailed mode](#jailed-mode-the-agent-in-a-sandbox)) or terminal only (as the `terminalOnly` option: no tools, the answer from the terminal's text; the key closes after it). The indicator follows: `●` read-write, `○` read-only, `◐` jailed. Going between `t` and the other levels starts a new conversation. Where no jail can be built (no bubblewrap) pi and ACP agents cannot hold `r`, so ash answers instead and the prompt names it; the switch shows `r!` / `j!` only when no backend here can, and then queries are refused, never run unrestricted. |
 | `w` | `w:on` ⇄ `w:off` | only with `j`, right of it: the jail's web (as the `jail` option's `web`). On: the internet, nothing on your machine. Off: loopback only; nix still downloads through its daemon, and a whole agent still reaches its own API. |
 | `agent` | `agent:none` → the agents the backend lists → any agent a key names | the Claude Code agent this key runs as (as the `agent` option). Shown only where an agent can take effect: access `rw` or `j` on a backend with the `agent` capability (claude-code); when a key has an agent set it always shows, drawn dim with `!` where the agent cannot take effect, so it can be set back to `none`. ↑/↓ step `none`, then the agents claude-code lists, then any agent a key names; typing filters them, as for models. The list is the bridge setting `"claude-code": { "agents": ["orchestrator"] }` when set, else the names Claude Code reported on its last start in this agent-sh — everything it loaded: yours, the project's, plugins', and built-ins such as `general-purpose`, `Explore`, `Plan`. Before the first claude-code query, without the setting, only `none` and the agents keys name are offered. |
-| `h` | `h:on` ⇄ `h:off` | terminal history (as the `history` option). On: your recent commands and their output reach the agent, a terminal helper. Off: a **folder agent**, a fresh coding agent in the agent's folder that sees none of your commands. Turning it over starts a new conversation. |
+| `h` | `h:on` ⇄ `h:off` | terminal and agent history (as the `history` option). On: your recent commands and their output reach the agent, a terminal helper, and unseen answers from other keys can arrive as `<agent_events>`. Off: a **folder agent**, a fresh coding agent in the agent's folder that sees neither kind of history; eligible turns count as sent. Turning it over starts a new conversation. |
 
 Enter prints the mode at a glance above the prompt:
 
@@ -645,6 +648,7 @@ Enter prints the mode at a glance above the prompt:
 │ thinking   high (the backend's)                                              │
 │ access     read-only                                                         │
 │ history    on — your recent commands and output reach the agent              │
+│ shares     yes — its answers can reach other agent conversations             │
 │ colour     ■ cyan (the theme's accent) (the key's own)                       │
 │ prompt     the backend's own (CLAUDE.md, AGENTS.md, skills)                  │
 ╰──────────────────────────────────────────────────────────────────────────────╯
@@ -734,9 +738,12 @@ agent ● ❯ !!make test LIBFOO=/opt/foo        a next command, if one makes se
   zsh: the last command again) type `! !!`, or `!! !!` to have it looked at.
 
 The list is what `/model` lists for the backend the mode answers on: pi's
-models, ash's providers, or claude-code's `models` setting. A mode pinned to
-another backend (`"-": { "backend": "claude-code" }`) lists that backend's
-models, also before it ever ran. The pick belongs to the mode: its queries
+models, ash's providers, or claude-code's `models` setting. Without that
+setting, claude-code asks the installed CLI for its models in the background
+when the backend starts (5 seconds at most), and offers that list without the
+`default` and `overflow` entries. A mode pinned to another backend
+(`"-": { "backend": "claude-code" }`) lists that backend's models, also before
+it ever ran. The pick belongs to the mode: its queries
 switch to it first, and the picker saves it to the key when it closes keeping
 it; a pinned mode keeps its other options (`readOnly` stays read-only). A
 `/model` or `/backend` command, which saves, replaces the pick of the modes
@@ -744,10 +751,13 @@ that follow your backend. With `agentPresets` set, the model switch steps
 through the presets instead.
 
 Models are named `provider/id` where the provider says more than the backend
-(`ash (strata/swift-1.5)`, `pi (mistral/large)`) and by their id otherwise
-(`claude-code (opus)`). `modelLabels` in `settings.json` gives any of them a
-shorter name, keyed by `provider/id` or the bare id; it applies to the prompt,
-the picker and the title of the query box:
+(`ash (strata/swift-1.5)`, `pi (mistral/large)`) and by their id otherwise.
+Claude Code reports a display name with its discovered models, so the prompt
+can say `claude-code (Opus 5.6)` while the id stays `opus`; the next query's
+`system/init` corrects the name when the alias moved or an agent file picked
+the model. `modelLabels` in `settings.json` wins over that backend-reported
+label, then the id is the fallback, keyed by `provider/id` or the bare id; it
+applies to the prompt, the picker and the title of the query box:
 
 ```json
 "modelLabels": { "strata/swift-1.5": "swift", "deepseek-v4-1-flash-1017": "ds-flash" }
@@ -856,6 +866,11 @@ session, an overlay — has no footer and draws as before.
 | `think` | `clean` with the thinking: the question, the agent's thinking text as it streams (dimmed), the text it writes between steps, and the answer under a thin rule; no tool lines or tool output, no usage line; a staged command still shows. It shows what the backend streams as thinking: ash's model, Claude Code, pi or an ACP agent such as Vibe |
 | `full` | everything, nothing cut: the thinking text, each tool call's exact arguments under its line (pretty-printed JSON; a lone command as `$ <command>`), every line of the tool's output (no `… more lines`), whole diffs and every member of a read or search batch; long lines wrap instead of being cut |
 | `focus` | while the agent works, nothing of the turn: your question in a box, framed in the colour of the key you asked with, and under it the prompt line you type in. When the turn ends it is drawn in one piece, as `clean` is: the question's box (with the time the turn took), the final answer, the commands it staged (`→ at your prompt: …`), errors and `(cancelled)` |
+
+For Claude Code, the bridge asks for `--thinking-display=summarized` during
+model discovery and passes it to queries when accepted. If the installed CLI
+rejects that hidden option as unknown, discovery retries without it and the
+flag stays out of later queries.
 
 `/output clean`, `/output think`, `/output normal`, `/output full` and
 `/output focus` set it and save it to `settings.json`; `/output` alone says
@@ -1101,13 +1116,14 @@ answering with the previous model.
 | Option | Effect |
 |---|---|
 | `readOnly` | No file writes. ash and claude-code hide their write tools and run shell commands in a bubblewrap read-only sandbox; pi and ACP agents run whole in the jail with the project read-only (details below). |
-| `terminalOnly` | No tools at all: the answer comes from your terminal history (`<shell_events>`, recent commands with their output) and the conversation. `suggest_command` stays available. |
+| `terminalOnly` | No tools at all: the answer comes from your terminal history (`<shell_events>`), other keys' answers (`<agent_events>`) and the conversation. Long context stays inline within `shellTerminalOnlyLines`. `suggest_command` stays available. |
 | `jail` | Files change only in the agent's folder: the agent works in a bubblewrap jail built from nothing, where `nix run nixpkgs#<tool>` works ([Jailed mode](#jailed-mode-the-agent-in-a-sandbox)). `true`, or the jail's options (`{ "web": false }`) on top of the `jail` section. `readOnly` and `terminalOnly` win over it. |
 | `systemPrompt` | Extra instructions for this mode. |
 | `systemPromptFile` | Same, from a file (`~` expands), read again on every query so you can edit it between questions. Used when `systemPrompt` is unset. |
 | `systemPromptMode` | `"append"` (default): added to the backend's system prompt. `"replace"`: only your text (plus the read-only/terminal-only rules, if set). |
-| `history` | `true` (default): your recent commands and their output reach the agent. `false`: a folder agent that sees none of them (`<cwd>` still comes). Switch it with the last ← in the prompt. |
-| `thinking` | The thinking level of this key's queries, one of the backend's own (ash by default: `off`, `low`, `medium`, `high`, `xhigh`; a model's `reasoningLevels` or pi's own list may differ); unset: the backend's own level. Set with the first ← in the prompt, where the backend that answers this key has levels (ash, pi). On ash it applies to this key's queries only and leaves the global `thinkingLevel` (`/thinking`) as it is; on pi it is set on pi's session when the query is sent. |
+| `history` | `true` (default): your recent commands and their output reach the agent, and unseen answers from other conversations can arrive as `<agent_events>`. `false`: a folder agent that sees neither kind of history (`<cwd>` still comes), and eligible turns count as sent. Switch it with the last ← in the prompt. |
+| `share` | `true` (default): this key's completed answers may be handed to other conversations as `<agent_events>`. `false`: its turns are never recorded for hand-over. This is a privacy boundary for local keys; it does not change the key's own conversation. `/<key> print` shows `shares: yes` or `shares: no`. |
+| `thinking` | The thinking level of this key's queries, one of the backend's own (ash by default: `off`, `low`, `medium`, `high`, `xhigh`; a model's `reasoningLevels`, pi's own list, or claude-code's discovered `default` plus effort levels may differ); unset: the backend's own level. Set with the first ← in the prompt wherever the backend that answers this key has levels. On ash and claude-code it applies to this key's queries only and leaves the global `thinkingLevel` (`/thinking`) as it is; on pi it is set on pi's session when the query is sent. |
 | `agent` | The Claude Code agent this key runs as: `"+": { "backend": "claude-code", "agent": "orchestrator" }` runs its queries like `claude --agent orchestrator`, with the prompt, tools and model of the agent file Claude Code loads (`~/.claude/agents/<name>.md`, the project's `.claude/agents/`, plugins, built-ins; agent-sh does not read it). Only a backend with the `agent` capability runs it (claude-code), and only with access `rw` or `j`: in `r` and `t` the query is refused (`agent <name> needs rw or j access` — a restricted run loads no settings, so no agent could load), and on another backend too, ash never answering in its place. The model is the agent file's `model:` (the bridge leaves `--model` out of agent runs, so the file wins), the instructions the agent's own — no terminal helper; the key's own `systemPrompt` is still added, or replaces with `systemPromptMode: "replace"`. One conversation per agent: keys with the same agent, or both without one, share one, and Esc's earlier prompts and going back work per agent; a new folder, or turning history or terminal-only over, starts every one afresh. Set with the ← picker's `agent` segment. |
 | `color` | The colour of everything that belongs to this key: its sign in the prompt, the box its question is drawn in, the spinner, the rules around the answer, its tool lines and the selected row of the menus under its prompt. A colour name (`red`, `orange`, `bright-cyan` …; the whole list is under [`/settings keys`](#keys-set-up-the-keys)) or `#rrggbb` / `#rgb`; unset: the key's own colour (`>` the theme's accent, cyan by default; `#` magenta, `?` yellow …), and an alias wears the colour of the mode it opens. Set with `/settings keys <key> color <value>`, whose menu lists the names with a ■ swatch; an unknown value is ignored with a warning at start. |
 | `followUp` | Deprecated and ignored: the agent no longer comes back after a command from this mode ran in your terminal. A value left in `settings.json` is dropped when `/settings keys` or the ← picker saves the key. |
@@ -1520,8 +1536,9 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `historySize` | `500` | Max agent query history entries (persisted across sessions) |
 | `shellTruncateThreshold` | `20` | Shell output lines before spill-to-tempfile |
 | `shellHeadLines` / `shellTailLines` | `10` / `10` | Lines kept from start/end when output is spilled |
-| `shellTerminalOnlyLines` | `1000` | Lines of command output a terminal-only query (`?`) sees, newest command first; a longer output is cut in the middle |
-| `shellHistoryWindow` | `10` | Your last commands (with output) that a fresh agent conversation starts with: a backend's first query, or its first after a reset. A backend coming back to its conversation gets the commands it missed meanwhile; later queries get only what you ran since. `0` = none |
+| `shellTerminalOnlyLines` | `1000` | Lines of command output a terminal-only query (`?`) sees, newest command first; a longer output is cut in the middle. Also bounds inline `<agent_events>` answers for terminal-only and jailed queries, which cannot read the host's spill directory |
+| `shellHistoryWindow` | `10` | Your last commands (with output) that a fresh agent conversation starts with: a conversation's first query, or its first after a reset. A backend + agent conversation coming back gets the commands it missed meanwhile; later queries get only what you ran since. `0` = none |
+| `agentHistoryTurns` | `3` | How many unseen answers from other backend + agent conversations in the same folder reach a query as `<agent_events>`. The last 20 turns are kept in memory; `0` turns hand-over off |
 | `autoCompactThreshold` | `0.5` | Fraction of the model's context window at which the auto-compact trigger fires. Stock there is no compaction strategy to answer it (`rolling-history` ships dormant) — see [Context Management](context-management.md) |
 | `theme` | `"default"` | Colour theme: `"default"` or `"vibe"` (dark pinks, purples and blues). `/theme` and `/settings theme` switch it and save the choice here; a theme extension that calls `setPalette` still wins at startup |
 | `contentWidth` | `"full"` | Width of agent responses. `"full"` uses the whole terminal; a number (20 or more) caps prose and code blocks at that many columns (agent-sh used a fixed 90 before) |
@@ -1536,7 +1553,7 @@ single key. agent-sh keeps triggers out of the way of ordinary shell use:
 | `outputMode` | `"normal"` | How much of a turn is drawn: `normal` (as before, tool output cut to its caps), `clean` (the question and the answer only: no thinking, no tool lines or their output, no usage line), `think` (`clean` with the thinking text streamed, dimmed, between the question and the answer), `focus` (while the agent works only your question, in a framed box with the prompt line under it) or `full` (nothing cut: the thinking text, each tool call's exact arguments under its line, every line of its output, whole diffs and every batch member, long lines wrapped). `/output` and `/settings output` set it and save it, Ctrl-O cycles it; see [Output modes](#output-modes-how-much-of-a-turn-is-drawn). |
 | `focusAnimation` | `"light"` | How the frame of `focus` moves: `"light"` (a light runs around the frame, about one lap every 2.4 s), `"pulse"` (the whole frame slowly brightens and dims, every 2 s) or `"off"` (a still frame). `/focus light\|pulse\|off` sets it, saves it and turns focus on; `/settings focus` only sets and saves it. |
 | `promptIndicator` | `true` | Mark the terminal's title with `ash` (`✳ ash` while the agent works), name the open mode in it, and let the shell show the folder there: `ash ? history · fish ~/projects` while a mode's prompt is open or its turn runs (`✳` in front while it works), `ash · fish ~/projects` at the plain shell prompt. The sign is the one the prompt shows, and the label is left out when it is only `agent <key>` |
-| `agentModes` | `>` and `?` (explain) | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); `false` turns a built-in key off. `">>"` is the second model of [`>>`](#-ask-two-models-side-by-side-ash). `/settings keys` writes it for you; see [Agent modes and presets](#agent-modes-and-presets). |
+| `agentModes` | `>` and `?` (explain) | Activation characters mapped to per-mode behaviour (`readOnly`, `terminalOnly`, system prompt, `history`, `share`), optionally a pinned preset/backend/model, or another trigger to alias (`"#": ">"`); `false` turns a built-in key off. `">>"` is the second model of [`>>`](#-ask-two-models-side-by-side-ash). `/settings keys` writes it for you; see [Agent modes and presets](#agent-modes-and-presets). |
 | `agentPresets` | `[]` | Backend/model choices cycled with ↑/↓ in agent modes (history moves to Ctrl-P/Ctrl-N); see [Agent modes and presets](#agent-modes-and-presets). |
 | `toolMode` | `"api"` | How tools are presented to the LLM. `"api"` sends all tool schemas. `"deferred"` bundles extension tools behind a `use_extension(name, args)` meta-tool (saves prompt tokens, loses schema fidelity). `"deferred-lookup"` keeps extension schemas dormant until the model calls `load_tool(names[])` — loaded tools then become first-class on the next turn with full schemas. `"inline"` describes tools as text. |
 | `coreTools` | `[]` | With `toolMode` `"deferred"` or `"deferred-lookup"`: extension tools to send with their full schema all the same, like the built-in ones |
@@ -1561,8 +1578,11 @@ to leave it out for one start.
 The agent automatically receives structured context about your shell session with each query:
 
 - **The agent's folder** — the git root of the folder you opened the mode in (or that folder outside git), kept while the mode is open; see [Which folder the agent works in](#which-folder-the-agent-works-in). Your shell's own folder follows OSC 7 and comes as `<shell_cwd>` when it differs
-- **Recent commands and output** — new shell activity since the last turn is wrapped as `<shell_events>` inside `<query_context>` and prepended to your query. Each backend keeps its own place: one coming back after another answered gets the commands it missed, not the recent ones again; a backend's first query, or its first after a reset, starts with the last `shellHistoryWindow` commands
-- **Long outputs are spilled to tempfiles** — outputs over `shellTruncateThreshold` lines are written to `<tmpdir>/agent-sh-<pid>/<id>.out` at capture; the agent sees head+tail plus the path and recovers the full text via the built-in `read_file` tool. A terminal-only query (`?`), which has no tools, gets the whole output instead, up to `shellTerminalOnlyLines` lines, newest command first.
+- **Recent commands and output** — new shell activity since the last turn is wrapped as `<shell_events>` inside `<query_context>` and prepended to your query. Each backend + agent conversation keeps its own place: one coming back after another answered gets the commands it missed, not the recent ones again; a conversation's first query, or its first after a reset, starts with the last `shellHistoryWindow` commands. Plain Claude and each Claude Code agent therefore have independent cursors
+- **Other agents' answers** — completed turns go into `<agent_events>` after `<shell_events>`. Agent-sh keeps the last 20 in memory and sends at most `agentHistoryTurns` (default 3) unseen turns from *other* backend + agent conversations in the same folder. Each names its key, backend, model, time and latest shell command, with the question, answer and changed paths; a stopped answer is marked. Tool output and thinking are not handed over. `/new` marks earlier turns as sent, a history/access switch treats the dropped conversation as a new source, and the folder rule leaves old-folder turns out
+- **Long outputs and answers are spilled privately** — shell outputs over `shellTruncateThreshold` lines go to `<tmpdir>/agent-sh-<pid>/<id>.out`; the agent sees head+tail plus the path and recovers the full text via `read_file`. An agent answer over 2,000 characters keeps its head and tail, with the full text in `agent-<id>.out` in the same directory. The directory is 0700 and every spill file is 0600, and both are deleted on exit. Terminal-only and jailed queries cannot read that host directory, so their shell output and agent answers stay inline within `shellTerminalOnlyLines`, without a spill path
+
+With history off (`h:off`), neither block is sent and eligible turns count as sent. `"share": false` on a key keeps its turns out of hand-over entirely, and `agentHistoryTurns: 0` turns it off. Inserted text is XML-escaped and the block calls the answers reports, not instructions; they can still be wrong, so check a claim before repeating or acting on it.
 
 This means you can run a failing command, then type `> fix this` and the agent knows exactly what happened — including a pointer to the full output if it got truncated. See [Context Management](context-management.md) for the full design.
 

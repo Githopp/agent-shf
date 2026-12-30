@@ -764,8 +764,8 @@ export function registerAgentModes(
     };
     const target = (): Target | undefined => route().target;
     /** The thinking levels of the backend that would answer this mode's
-     *  queries, and the level it is on: undefined when it has none, or when
-     *  the queries go elsewhere (another backend's levels do not apply). */
+     *  queries, and the level it is on: undefined when it has none. The
+     *  registration answers even while another backend is active. */
     const thinkingNow = (): { level: string; levels: string[]; perQuery?: boolean } | null => {
       const backend = route().backend;
       const active = activeBackend()?.name;

@@ -48,11 +48,19 @@ Use it as the default backend, or switch at runtime with `/backend claude-code`:
 All `claude-code` keys are optional:
 
 - `model`: the model to start with (default: Claude Code's own default). `/model <id>` switches for the session; aliases (`opus`, `sonnet`, `haiku`) and full model ids both work.
-- `models`: what `/model` completes (default: `opus`, `sonnet`, `haiku`).
+- `models`: what `/model` completes. Default: the list the installed Claude Code reports during background discovery (without `default` and `overflow` entries), or `opus`, `sonnet`, `haiku` when discovery does not answer. This setting wins over the discovered list.
 - `agents`: the agents the ← picker's agent switch offers (default: the names Claude Code reported on its last start — yours, the project's, plugins', and built-ins such as `general-purpose`, `Explore`, `Plan`).
 - `executable`: the Claude Code program to run. Default: `claude` on PATH.
 
 Authentication is Claude Code's own: `claude login`, or `ANTHROPIC_API_KEY` in the environment.
+
+### Discovered models and thinking
+
+When the backend starts, the bridge makes one no-prompt initialize request in the background, with a 5-second timeout. It retains only the allowlisted model fields and `claude_code_version`; the account data in the same response is not logged or saved. No answer or an error leaves the fixed-model behavior in place. The discovered display names label the prompt and picker while ids such as `opus` stay unchanged, and each query's `system/init` corrects the label when the resolved model differs. Your top-level `modelLabels` still win over a backend label.
+
+The current model's `supportedEffortLevels` become its thinking levels, with `default` first. `default` leaves `--effort` out; a chosen level passes `--effort=<level>` for that key's query, and an unsupported level is omitted with one warning per model and level. Agent runs leave both `--model` and `--effort` out unless the key explicitly sets a thinking level. A model with no reported levels has no thinking picker.
+
+Discovery also tries `--thinking-display=summarized`, so `outputMode: "think"` can show Claude's thinking text. If the installed CLI calls that hidden option unknown, the bridge repeats discovery without it and leaves it out of queries.
 
 ### Presets and modes
 
@@ -70,16 +78,16 @@ As an `agentPresets` entry, claude-code is one ↑/↓ away from your other back
 The bridge enforces every agent-mode restriction (see [Agent modes and presets](../../../docs/usage.md#agent-modes-and-presets)), through `claude`'s own flags:
 
 - **readOnly**: only `Read`, `Glob`, `Grep` and `Bash` exist (`--tools`). A `PreToolUse` hook (`restrict-hook.js`, passed with `--settings`) sees every tool call: it rewrites Bash to run inside agent-sh's bubblewrap read-only sandbox (no bubblewrap → no Bash) and denies anything else.
-- **terminalOnly**: no built-in tools; Claude answers from `<shell_events>` and the conversation.
+- **terminalOnly**: no built-in tools; Claude answers from `<shell_events>`, any `<agent_events>` from other keys, and the conversation. Long shell output and agent answers stay inline within `shellTerminalOnlyLines`, because this run cannot read the host's spill files.
 - **systemPrompt**: appended to Claude Code's system prompt (`--append-system-prompt`), or replacing it (`--system-prompt`, with `systemPromptMode: "replace"`).
 - **jail**: each query's Claude Code process starts in agent-sh's jail around the project, so its tools, hooks and MCP servers run there too. `~/.claude` is shared (sessions, credentials, history), but its settings, `CLAUDE.md`, plugins, skills and the scripts your hooks and status line run are read-only, and `~/.claude.json` is a fresh copy at each start whose writes do not come back. In the jail Claude Code asks no permission (the jail is the boundary); with the web off it reaches only Anthropic's API, through agent-sh's proxy, and `WebSearch`/`WebFetch` are off. See [A whole agent in the jail](../../../docs/usage.md#a-whole-agent-in-the-jail).
-- **agent**: the query runs as that Claude Code agent (`--agent <name>`): Claude Code uses the prompt, tools and model of the agent file it loads (`~/.claude/agents/<name>.md`, the project's `.claude/agents/`, plugins, built-ins); the bridge does not read the file. The bridge leaves `--model` out of agent runs, so the file's `model:` applies, and keeps one session per agent — keys with the same agent, or both without one, share a conversation, and going back (Esc) works per agent. Only with access rw or j: in r and t agent-sh refuses the query (`agent <name> needs rw or j access`), since a restricted run loads no settings and no agent could load; in j the jail reads `~/.claude/agents` read-only, so agents load. An agent key gets no terminal helper prompt; its own `systemPrompt` is still appended (or replaces). Tools: an rw run lets Claude Code use Read, Edit, Write, Bash, Glob, Grep, `suggest_command` and subagents (the `Agent` tool) without asking; other tools an agent lists (WebSearch, WebFetch) are refused in rw, since no one can be asked. In j Claude Code asks nothing (WebSearch and WebFetch only with the web on). An agent whose `tools:` list leaves out `mcp__agent-sh__suggest_command` cannot stage commands at your prompt.
+- **agent**: the query runs as that Claude Code agent (`--agent <name>`): Claude Code uses the prompt, tools and model of the agent file it loads (`~/.claude/agents/<name>.md`, the project's `.claude/agents/`, plugins, built-ins); the bridge does not read the file. The bridge leaves `--model` out of agent runs, so the file's `model:` applies, and leaves `--effort` out too unless the key sets a thinking level. It keeps one session per agent — keys with the same agent, or both without one, share a conversation, and going back (Esc) works per agent. Only with access rw or j: in r and t agent-sh refuses the query (`agent <name> needs rw or j access`), since a restricted run loads no settings and no agent could load; in j the jail reads `~/.claude/agents` read-only, so agents load. An agent key gets no terminal helper prompt; its own `systemPrompt` is still appended (or replaces). Tools: an rw run lets Claude Code use Read, Edit, Write, Bash, Glob, Grep, `suggest_command` and subagents (the `Agent` tool) without asking; other tools an agent lists (WebSearch, WebFetch) are refused in rw, since no one can be asked. In j Claude Code asks nothing (WebSearch and WebFetch only with the web on). An agent whose `tools:` list leaves out `mcp__agent-sh__suggest_command` cannot stage commands at your prompt.
 
 Restricted runs load no user/project settings, plugins or MCP servers (`--setting-sources=`, `--strict-mcp-config`), so nothing can hand the model a tool outside that list. In every run Claude has `suggest_command` to stage a command at your shell prompt: `suggest-command-mcp.js` is a small MCP server `claude` starts (`--mcp-config`), and agent-sh sees the call in Claude Code's output.
 
 ## What works under claude-code
 
-agent-sh's per-query context producers (e.g. `<shell_events>` from `shell-context`) are inlined into the prompt before each query, so claude-code sees the user's recent shell activity even though Claude Code doesn't subscribe to agent-sh's shell bus directly.
+agent-sh's per-query context producers are inlined into the prompt before each query: `<shell_events>` from `shell-context` and `<agent_events>` with unseen answers from other backend + agent conversations in the same folder. Claude Code therefore sees recent shell activity and other keys' answers even though it doesn't subscribe to agent-sh's bus directly. Jailed runs get long answers inline too, since the host's spill directory is not readable there.
 
 Claude Code runs in the agent's folder: the git root of the folder your shell was in when you opened the mode (or that folder itself outside git), fixed for as long as the mode is open — a later `cd` in the terminal doesn't move it — so claude-code's tools (Bash, Read, etc.) operate there. Opening the mode from another project starts a new Claude Code conversation in that project.
 

@@ -32,7 +32,7 @@
  * Settings (~/.agent-sh/settings.json, all optional):
  *   "claude-code": {
  *     "model": "opus",                       // default model (CLI default if unset)
- *     "models": ["opus", "sonnet", "haiku"], // what /model offers
+ *     "models": ["opus", "sonnet", "haiku"], // limit /model (default: discovered, fixed fallback)
  *     "agents": ["orchestrator"],            // limits the agents keys run as (default: all claude loaded)
  *     "executable": "/run/current-system/sw/bin/claude" // default: `claude` on PATH
  *   }

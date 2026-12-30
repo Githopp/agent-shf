@@ -25,7 +25,8 @@ The agent works in the folder its prompt opened in: the git root of the folder
 your shell is in then, or that folder itself outside git. A later \fBcd\fR,
 also a \fB!cd\fR in the prompt, does not move it; opening a mode again does.
 The agent sees its folder as \fB<cwd>\fR, your shell's as \fB<shell_cwd>\fR
-when they differ, and your recent commands with their output.
+when they differ, your recent commands with their output, and unseen answers
+from other agent conversations in the same folder as \fB<agent_events>\fR.
 .PP
 Which agent answers is the \fIbackend\fR: \fBash\fR (built in, any OpenAI-compatible
 API), or a bridge to \fBclaude-code\fR, \fBpi\fR, or an ACP agent such as
@@ -51,8 +52,8 @@ Without presets, browse the query history.
 .B Left
 With the cursor at the start of the input: open the picker on the thinking
 level, right of the model, when the backend that answers this key has levels
-(ash, pi, and only while the key's queries go to the active backend), else on
-the model (or preset). Up/Down step whatever is highlighted; Left moves to the
+(ash, pi, or claude-code with discovered effort levels; a backend registration
+answers even while another backend is active), else on the model (or preset). Up/Down step whatever is highlighted; Left moves to the
 switch on its left, in this order: the thinking level, the model (or preset),
 on a backend that runs agents (claude-code) with access rw or j the agent
 (\fBagent:none\fR, then the agents it lists), the access
@@ -68,7 +69,7 @@ name (or provider, for models) contain the text are listed under the prompt,
 the first is picked, and Up/Down step through just those; Backspace takes a
 letter back.
 Enter prints the mode card (backend, model, agent, thinking, access, history,
-instructions); Esc undoes every change made since Left.
+whether answers are shared, instructions); Esc undoes every change made since Left.
 A pick kept when the picker closes (Enter, Right, typing) is saved to
 \fBagentModes\fR in settings.json, on the key you opened (an alias: its target
 key), a preset as that key's \fBpreset\fR, a thinking level as its \fBthinking\fR,
@@ -274,12 +275,29 @@ saved to settings.json when the picker closes keeping it; Esc undoes every chang
 \fB>\fR (the agent) and \fB?\fR (\fIexplain\fR) are built in; \fB"?": false\fR turns
 \fB?\fR off, a \fB"?"\fR entry replaces it.
 .PP
+\fBagentHistoryTurns\fR (default 3) bounds how many unseen answers from other
+backend + agent conversations in the same folder reach a query as
+\fB<agent_events>\fR; 0 turns hand-over off. The last 20 completed turns are
+kept in memory. A key's \fBshare: false\fR keeps its turns out entirely, and
+\fBhistory: false\fR sends neither shell nor agent history and marks eligible
+turns as sent. \fB/new\fR marks earlier turns as sent; a history or access
+switch treats the dropped conversation as a new source.
+.PP
 \fB?\fR explains what the terminal shows. It is terminal-only: it sees only the
-terminal's text (your recent commands and their output), cannot open files or
-folders or run commands, and can only stage a command at your prompt.
-It sees the commands' output whole, up to \fBshellTerminalOnlyLines\fR
-(1000) lines, newest command first; a longer output is cut in the middle,
-with a note to suggest a narrower command.
+terminal's text (your recent commands and their output, and other keys'
+recent answers), cannot open files or folders or run commands, and can only
+stage a command at your prompt. It sees command output and handed-over answers
+inline, up to \fBshellTerminalOnlyLines\fR (1000) lines, newest first; longer
+text is cut in the middle, with a note to suggest a narrower command or ask
+the user for the missing part.
+.PP
+When claude-code starts, its bridge asks the installed CLI for models and its
+version in the background (5 seconds at most). Discovered display names label
+the prompt and picker while ids stay stable; each query's init corrects them.
+Only model fields and the version are retained, not the response's account
+data. The current model's effort levels appear as thinking levels, with
+\fBdefault\fR first (no \fB--effort\fR flag). The bridge also negotiates
+\fB--thinking-display=summarized\fR and leaves it out when the CLI rejects it.
 .PP
 \fB/settings\fR sets agent-sh up from the agent prompt: a menu of its sections
 (\fBkeys\fR, \fBbackend\fR, \fBprompt\fR, \fBsystem-prompt\fR, \fBtheme\fR,
@@ -308,8 +326,8 @@ names another editor (\fB"nvim"\fR, \fB"code --wait"\fR); without vim it is
 Every key that exists (its own mode or an alias, not a free key) has a
 command of its own too, \fB/\fR and the key: \fB/?\fR alone switches into the
 \fB?\fR mode, \fB/? print\fR prints the key's card in full (backend, model,
-thinking, access, the jail's rows, history, colour, its aliases, every line
-of its prompt) and then its entry in settings.json, \fB/? access r\fR sets a
+thinking, access, the jail's rows, history, whether answers are shared, colour,
+its aliases, every line of its prompt) and then its entry in settings.json, \fB/? access r\fR sets a
 field as \fB/settings keys ? access r\fR does, and \fB/- claude-code\fR picks what
 \fB-\fR asks, a backend right after the key. The commands follow the keys: a
 key added, removed or relabelled gets, loses or updates its command at once.
@@ -324,7 +342,8 @@ Commands that would change something are staged at your prompt for you to
 review and run.
 .TP
 .B terminalOnly
-No tools at all: the answer comes from your terminal history and the conversation.
+No tools at all: the answer comes from your terminal history, other keys'
+<agent_events> and the conversation, inline within \fBshellTerminalOnlyLines\fR.
 The key closes after the answer: you are back at the shell, with at most one
 command staged at your prompt, shown once as \fB\(-> at your prompt:\fR
 \fIcommand\fR and not as a tool run.
@@ -356,17 +375,25 @@ Extra instructions for this mode. A file is read again on every query.
 Pin this mode to one preset (by label) or backend/model; Up/Down then browses history.
 .TP
 .B history
-\fBtrue\fR (default): your recent commands and their output reach the agent.
-\fBfalse\fR: a folder agent that sees none of them. Turning it over (also with Left)
-starts a new conversation.
+\fBtrue\fR (default): your recent commands and their output reach the agent,
+and unseen answers from other conversations can arrive as \fB<agent_events>\fR.
+\fBfalse\fR: a folder agent that sees neither kind of history. Turning it over
+(also with Left) starts a new conversation.
+.TP
+.B share
+\fBtrue\fR (default): this key's completed answers may reach other
+conversations. \fBfalse\fR: its turns are never recorded for hand-over.
+The mode card and \fB/<key> print\fR show \fBshares: yes\fR or \fBshares: no\fR.
 .TP
 .B thinking
 The thinking level for this key's queries, one of the backend's own (ash by
 default: \fBoff\fR, \fBlow\fR, \fBmedium\fR, \fBhigh\fR, \fBxhigh\fR; a model's
-\fBreasoningLevels\fR or pi's own list may differ). Unset: the backend's own
-level. Set with the first Left in the prompt. On ash it applies to this key's
-queries only and leaves \fBthinkingLevel\fR (\fB/thinking\fR) as it is; on pi
-it is set on pi's session when the query is sent.
+\fBreasoningLevels\fR, pi's own list, or claude-code's discovered
+\fBdefault\fR plus effort levels may differ). Unset: the backend's own level.
+Set with the first Left in the prompt. On ash and claude-code it applies to
+this key's queries only and leaves \fBthinkingLevel\fR (\fB/thinking\fR) as it
+is; claude-code's \fBdefault\fR omits \fB--effort\fR, and an unsupported level
+is omitted with one warning. On pi it is set on pi's session when the query is sent.
 .TP
 .B agent
 The Claude Code agent this key runs as: the query runs like
@@ -378,8 +405,9 @@ with access \fBrw\fR or \fBj\fR: in \fBr\fR and \fBt\fR the query is refused
 (\fBagent\fR \fIname\fR \fBneeds rw or j access\fR; a restricted run loads no
 settings, so no agent could load), and on another backend too, ash never
 answering in its place. The model is the agent file's \fBmodel:\fR (the bridge
-leaves \fB--model\fR out of agent runs, so the file wins), the instructions the
-agent's own (no terminal helper; the key's own \fBsystemPrompt\fR is still
+leaves \fB--model\fR out of agent runs, so the file wins), and leaves
+\fB--effort\fR out unless the key sets a thinking level. The instructions are
+the agent's own (no terminal helper; the key's own \fBsystemPrompt\fR is still
 added, or replaces with \fBsystemPromptMode\fR \fBreplace\fR). One conversation
 per agent: keys with the same agent, or both without one, share one, and Esc's
 earlier prompts and going back work per agent. Set with the Left picker's
@@ -424,6 +452,7 @@ Avoid triggers you type at the start of commands: \fB.\fR (source in bash),
 .SH EXAMPLE
 .nf
 {
+  "agentHistoryTurns": 3,
   "agentPresets": [
     { "label": "claude opus", "backend": "claude-code", "model": "opus" },
     { "label": "strata qwen", "backend": "ash",
@@ -433,7 +462,7 @@ Avoid triggers you type at the start of commands: \fB.\fR (source in bash),
   "agentModes": {
     "=": { "label": "man", "readOnly": true,
            "systemPrompt": "Stage one command with suggest_command, then explain each flag in one line." },
-    "#": { "label": "terminal", "terminalOnly": true }
+    "#": { "label": "terminal", "terminalOnly": true, "share": false }
   }
 }
 .fi
@@ -467,6 +496,12 @@ Prompt files the keys can use (\fB/prompt\fR edits them).
 The jail's own: nix's cache for jailed runs (\fIhome/.cache/nix\fR), a whole
 agent's private copies (\fIharness/\fR), and what was moved from protected
 paths (\fIquarantine/\fR).
+.TP
+.I <tmpdir>/agent-sh-<pid>/
+Private spill directory (0700) for long shell output (\fI<id>.out\fR) and
+handed-over agent answers (\fIagent-<id>.out\fR). Files are 0600. Terminal-only
+and jailed queries get inline text instead of a path they cannot read. The
+directory is deleted on exit; stale directories from dead processes are swept.
 .SH ENVIRONMENT
 .TP
 .B AGENT_SH
