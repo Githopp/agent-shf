@@ -616,7 +616,16 @@ export function registerAgentModes(
   // away for its own queries only; a mode without a pin or preset pick goes
   // back here rather than answering on whatever the last pinned query left.
   const homeBackend = (): string | null => (memory.home ??= activeBackend()?.name ?? null);
-  on("config:switch-backend", (e) => { if (e.persist !== false) memory.home = e.name; });
+  // A /backend that failed gives the home back to the one before.
+  let homeBefore = memory.home;
+  on("config:switch-backend", (e) => {
+    if (e.persist === false) return;
+    if (memory.home !== e.name) homeBefore = memory.home;
+    memory.home = e.name;
+  });
+  on("config:switch-backend-failed", (e) => {
+    if (memory.home === e.name) memory.home = homeBefore;
+  });
 
   /** A model as the prompt names it (label, `provider/id` or id). */
   const modelName = (backend: string | undefined, model?: string, provider?: string): string | undefined =>
@@ -638,6 +647,7 @@ export function registerAgentModes(
   // A persisting /backend or /model is the user picking by hand; presets
   // switch with persist:false and leave the selection alone.
   on("config:switch-backend", (e) => { if (e.persist !== false) selector.rematch(); });
+  on("config:switch-backend-failed", () => selector.rematch());
   on("config:switch-model", (e) => { if (e.persist !== false) selector.rematch(); });
 
   const listModels = (backend: string): ModelRef[] => listBackendModels(bus, call, backend);

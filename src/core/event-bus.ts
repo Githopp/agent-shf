@@ -49,6 +49,9 @@ export interface BusEvents {
   "config:get-backends": { names: string[]; active: string | null };
   /** persist defaults to true (the /backend command saves the choice). */
   "config:switch-backend": { name: string; persist?: boolean };
+  /** A persisting switch did not happen: `name` is unknown or could not
+   *  start, nothing was saved, and the backend before it is active again. */
+  "config:switch-backend-failed": { name: string };
   "config:list-backends": Record<string, never>;
 
   /** `agent-sh run`: an extension may wrap the command (e.g. in an OS sandbox); the CLI then re-runs it inside. */

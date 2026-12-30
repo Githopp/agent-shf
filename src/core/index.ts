@@ -97,18 +97,39 @@ export function createCore(config: AppConfig): AgentShellCore {
     active: activeBackendName,
   }));
 
+  /** Make `name` the active backend. When it cannot start, the one before it
+   *  takes over again, and the error goes on to the caller. */
   const activateByName = async (name: string): Promise<boolean> => {
     const backend = backends.get(name);
     if (!backend) {
       bus.emit("ui:error", { message: `Unknown backend: ${name}` });
       return false;
     }
-    if (activeBackendName && activeBackendName !== name) {
-      backends.get(activeBackendName)?.kill();
-    }
+    const before = activeBackendName === name ? null : activeBackendName;
+    if (before) backends.get(before)?.kill();
     activeBackendName = name;
-    await backend.start?.();
+    try {
+      await backend.start?.();
+    } catch (err) {
+      // Another switch meanwhile has stopped this backend already.
+      if (activeBackendName === name) await goBackTo(before, backend);
+      throw err;
+    }
     return true;
+  };
+
+  /** Stop a backend that failed to start (it may have wired its listeners
+   *  before it failed), and start the one before it again. */
+  const goBackTo = async (before: string | null, failed: BackendRegistration): Promise<void> => {
+    try { failed.kill(); } catch { /* it never ran */ }
+    activeBackendName = before;
+    if (!before) return;
+    try {
+      await backends.get(before)?.start?.();
+    } catch (err) {
+      if (activeBackendName === before) activeBackendName = null;
+      bus.emit("ui:error", { message: `Backend ${before} failed to start again: ${err instanceof Error ? err.message : String(err)}` });
+    }
   };
 
   /** Switch the active backend; resolves once it has started. Persisting is
@@ -120,10 +141,18 @@ export function createCore(config: AppConfig): AgentShellCore {
       try {
         ok = await activateByName(name);
       } catch (err) {
-        bus.emit("ui:error", { message: `Backend ${name} failed to start: ${err instanceof Error ? err.message : String(err)}` });
+        bus.emit("ui:error", {
+          message: `Backend ${name} failed to start: ${err instanceof Error ? err.message : String(err)} ` +
+            `(${activeBackendName ? `still on ${activeBackendName}` : "no backend is active"})`,
+        });
+        if (persist) bus.emit("config:switch-backend-failed", { name });
+        bus.emit("config:changed", {});
         return false;
       }
-      if (!ok) return false;
+      if (!ok) {
+        if (persist) bus.emit("config:switch-backend-failed", { name });
+        return false;
+      }
     }
     if (persist) {
       const saved = settings.update({ defaultBackend: name }) !== false;
