@@ -34,11 +34,11 @@ interface Loaded {
   spawns: any[];
   /** Every record in the fake's log, its own included (argv, stdinClosed). */
   records(): any[];
-  /** What each claude process was started with, in order. */
+  /** What each query process was started with, in order (not discovery probes). */
   starts(): Array<{ argv: string[]; cwd: string }>;
-  /** The last start's argv. */
+  /** The last query start's argv. */
   argv(): string[];
-  /** Every record the claude processes received on stdin. */
+  /** Every record the query processes received on stdin (not discovery probes). */
   received(): any[];
   of(name: string): any[];
 }
@@ -56,6 +56,10 @@ interface LoadOptions {
   jail?: { note: string };
   context?: string;
   settings?: Record<string, unknown>;
+  /** How the no-prompt discovery process answers; default: no reply. */
+  discovery?: "reply" | "unknown-option" | "timeout" | "error" | "none";
+  /** The model field of each query's system/init, as JSON. */
+  initModel?: unknown;
 }
 
 /**
@@ -67,10 +71,13 @@ async function load(opts: LoadOptions = {}): Promise<Loaded> {
   const logFile = path.join(dir, "received.jsonl");
   const executable = path.join(dir, "bin", "claude");
   fs.mkdirSync(path.dirname(executable), { recursive: true });
+  const quote = (value: string) => `'${value.replace(/'/g, `'"'"'`)}'`;
   fs.writeFileSync(executable, [
     "#!/bin/sh",
-    `export FAKE_CLAUDE_LOG='${logFile}'`,
-    `exec '${process.execPath}' '${FAKE}' "$@"`,
+    `export FAKE_CLAUDE_LOG=${quote(logFile)}`,
+    ...(opts.discovery ? [`export FAKE_CLAUDE_DISCOVERY=${quote(opts.discovery)}`] : []),
+    ...(opts.initModel !== undefined ? [`export FAKE_CLAUDE_INIT_MODEL=${quote(JSON.stringify(opts.initModel))}`] : []),
+    `exec ${quote(process.execPath)} ${quote(FAKE)} "$@"`,
     "",
   ].join("\n"), { mode: 0o755 });
   const work = path.join(dir, "work");
@@ -97,7 +104,11 @@ async function load(opts: LoadOptions = {}): Promise<Loaded> {
       return {
         file: process.execPath,
         args: [FAKE, ...req.argv.slice(1)],
-        env: { ...process.env, FAKE_CLAUDE_LOG: logFile },
+        env: {
+          ...process.env,
+          FAKE_CLAUDE_LOG: logFile,
+          ...(opts.initModel !== undefined ? { FAKE_CLAUDE_INIT_MODEL: JSON.stringify(opts.initModel) } : {}),
+        },
         done: () => ({ moved: [], denied: [], note }),
       };
     });
@@ -113,13 +124,13 @@ async function load(opts: LoadOptions = {}): Promise<Loaded> {
   const records = () => fs.existsSync(logFile)
     ? fs.readFileSync(logFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
     : [];
-  const starts = () => records().filter((r) => Array.isArray(r.argv));
+  const starts = () => records().filter((r) => Array.isArray(r.argv) && !r.discovery);
   return {
     dir: work, core, bus: core.bus, spawns,
     records,
     starts,
     argv: () => starts().at(-1)!.argv,
-    received: () => records().filter((r) => !Array.isArray(r.argv) && !r.stdinClosed),
+    received: () => records().filter((r) => !Array.isArray(r.argv) && !r.stdinClosed && !r.discovery),
     of: (name) => events.filter((e) => e.name === name).map((e) => e.payload),
   };
 }
@@ -147,6 +158,17 @@ function flag(argv: string[], name: string): string | undefined {
 
 const responseText = (b: Loaded) =>
   b.of("agent:response-chunk").flatMap((c) => c.blocks.map((x: { text: string }) => x.text)).join("");
+
+async function waitForDiscovery(b: Loaded): Promise<void> {
+  await waitFor(() => b.of("agent:info").some((info) => info.version === "2.1.358"));
+}
+
+const thinkingOf = (b: Loaded) => b.core.handlers.call("backend:thinking", "claude-code") as {
+  level: string;
+  levels: string[];
+  supported: boolean;
+  perQuery: boolean;
+};
 
 test("claude-code-bridge registers backend 'claude-code' after activate", async () => {
   const b = await load();
@@ -239,7 +261,7 @@ test("cancel sends claude an interrupt: the turn ends quietly with what was said
 test("a background subagent: stdin stays open until the background turn's result", async () => {
   const b = await load();
   await ask(b, { query: "background" });
-  const closed = b.records().filter((r) => r.stdinClosed);
+  const closed = b.records().filter((r) => r.stdinClosed && !r.discovery);
   assert.equal(closed.length, 1, "stdin closed exactly once");
   assert.equal(closed[0]!.afterBackground, true, "stdin closed only after the second result, not at the first");
 });
@@ -257,7 +279,7 @@ test("a background subagent: both turns' text reaches the answer, and processing
 test("a task that finishes before the main result: stdin stays open until the notification turn's result, and both texts arrive", async () => {
   const b = await load();
   await ask(b, { query: "background-early" });
-  const closed = b.records().filter((r) => r.stdinClosed);
+  const closed = b.records().filter((r) => r.stdinClosed && !r.discovery);
   assert.equal(closed.length, 1, "stdin closed exactly once");
   assert.equal(closed[0]!.afterBackground, true, "stdin closed only after the notification turn's result, not at the main result");
   assert.equal(responseText(b), "main turn. second turn. ");
@@ -636,6 +658,192 @@ test("the next query resumes the session; going back to a prompt resumes a fork 
   await ask(b, { query: "first, again" });
   assert.equal(flag(b.argv(), "--resume"), undefined, "a fresh session");
   assert.equal(flag(b.argv(), "--resume-session-at"), undefined);
+});
+
+// ── Discovery, model labels and thinking levels ────────────────────
+
+test("discovery replaces the fixed models and version, filters default/overflow, and keeps account data out", async () => {
+  const b = await load({ discovery: "reply" });
+  await waitForDiscovery(b);
+
+  const listed = b.core.handlers.call("backend:models", "claude-code") as Array<{
+    id: string;
+    provider: string;
+    label?: string;
+    reasoningLevels?: string[];
+  }>;
+  assert.deepEqual(listed.map(({ id, label }) => [id, label]), [
+    ["opus", "Opus 5.6"],
+    ["sonnet", "Sonnet 4.5"],
+    ["haiku", "Haiku 4.5"],
+  ]);
+  assert.ok(listed.every((model) => model.provider === "claude-code"));
+  assert.deepEqual(listed[0]!.reasoningLevels, ["low", "medium", "high", "xhigh", "max"]);
+  assert.equal(listed[2]!.reasoningLevels, undefined);
+  assert.deepEqual(b.of("agent:info").at(-1), {
+    name: "claude-code",
+    version: "2.1.358",
+    provider: "claude-code",
+    model: "opus",
+    label: "Opus 5.6",
+  }, "the default entry is presented as the resolved Opus model, not 'Default (recommended)'");
+
+  const retained = JSON.stringify({ listed, identities: b.of("agent:info") });
+  assert.doesNotMatch(retained, /private-account|private-organization|stored_login|account/);
+
+  await ask(b, { query: "q" });
+  assert.equal(flag(b.argv(), "--thinking-display"), "summarized");
+  assert.equal(flag(b.argv(), "--effort"), undefined, "default leaves --effort out");
+  assert.equal(flag(b.argv(), "--model"), undefined, "the discovered default still leaves --model out");
+});
+
+test("discovered models and thinking still answer while claude-code is inactive", async () => {
+  const b = await load({ discovery: "reply" });
+  await waitForDiscovery(b);
+  await b.core.handlers.call("backend:activate", "none", { persist: false });
+  const listed = b.core.handlers.call("backend:models", "claude-code") as Array<{ id: string }>;
+  assert.deepEqual(listed.map((model) => model.id), ["opus", "sonnet", "haiku"]);
+  assert.equal(thinkingOf(b).supported, true);
+  assert.deepEqual(thinkingOf(b).levels, ["default", "low", "medium", "high", "xhigh", "max"]);
+  assert.equal(b.core.handlers.call("backend:thinking", "unknown"), null);
+});
+
+test("the models setting still wins over discovery, and an unsupported level is omitted with one warning", async () => {
+  const b = await load({
+    discovery: "reply",
+    settings: { models: ["haiku", "custom"], model: "haiku" },
+  });
+  await waitForDiscovery(b);
+  const listed = b.core.handlers.call("backend:models", "claude-code") as Array<{ id: string; label?: string }>;
+  assert.deepEqual(listed.map(({ id, label }) => [id, label]), [["haiku", "Haiku 4.5"], ["custom", undefined]]);
+  assert.equal(b.of("agent:info").at(-1).label, "Haiku 4.5");
+  assert.deepEqual(thinkingOf(b), { level: "default", levels: [], supported: false, perQuery: true });
+
+  await ask(b, { query: "one", thinking: "high" });
+  await ask(b, { query: "two", thinking: "high" });
+  assert.equal(flag(b.argv(), "--effort"), undefined);
+  const warnings = b.of("ui:info").filter((event) => /does not support thinking level high/.test(event.message));
+  assert.equal(warnings.length, 1, "the same model and level warn only once");
+});
+
+test("thinking levels follow the selected model; default omits the flag and a chosen level passes it", async () => {
+  const b = await load({ discovery: "reply" });
+  await waitForDiscovery(b);
+  assert.deepEqual(thinkingOf(b), {
+    level: "default",
+    levels: ["default", "low", "medium", "high", "xhigh", "max"],
+    supported: true,
+    perQuery: true,
+  });
+
+  b.bus.emit("config:set-thinking", { level: "high", persist: false } as never);
+  await ask(b, { query: "high" });
+  assert.equal(flag(b.argv(), "--effort"), "high");
+  b.bus.emit("config:set-thinking", { level: "default", persist: false } as never);
+  await ask(b, { query: "default" });
+  assert.equal(flag(b.argv(), "--effort"), undefined);
+
+  b.bus.emit("config:switch-model", { id: "sonnet", provider: "claude-code", persist: false } as never);
+  assert.deepEqual(thinkingOf(b).levels, ["default", "low", "medium", "high"]);
+  b.bus.emit("config:set-thinking", { level: "medium", persist: false } as never);
+  await ask(b, { query: "medium" });
+  assert.equal(flag(b.argv(), "--effort"), "medium");
+
+  b.bus.emit("config:switch-model", { id: "haiku", provider: "claude-code", persist: false } as never);
+  assert.deepEqual(thinkingOf(b), { level: "default", levels: [], supported: false, perQuery: true });
+});
+
+test("system/init corrects a stale discovery label and its levels for the next query", async () => {
+  const b = await load({
+    discovery: "reply",
+    initModel: {
+      value: "opus",
+      resolvedModel: "claude-opus-5-7",
+      displayName: "Opus 5.7",
+      supportsEffort: true,
+      supportedEffortLevels: ["low", "high"],
+    },
+  });
+  await waitForDiscovery(b);
+  await ask(b, { query: "first" });
+  assert.equal(b.of("agent:info").at(-1).label, "Opus 5.7");
+  assert.equal(b.of("agent:info").at(-1).model, "opus");
+  assert.deepEqual(thinkingOf(b).levels, ["default", "low", "high"]);
+
+  await ask(b, { query: "second", thinking: "high" });
+  assert.equal(flag(b.argv(), "--effort"), "high");
+});
+
+test("system/init can identify a model absent from discovery without losing the answer", async () => {
+  const b = await load({ initModel: "claude-opus-5-7" });
+  await ask(b, { query: "q" });
+  assert.equal(responseText(b), "echo: q");
+  assert.deepEqual(b.of("agent:error"), []);
+  assert.deepEqual(b.of("agent:info").at(-1), {
+    name: "claude-code",
+    version: "1.0",
+    provider: "claude-code",
+    model: "claude-opus-5-7",
+  });
+});
+
+test("an agent run omits the session effort unless its key sets one; a plain run keeps it", async () => {
+  const b = await load({ discovery: "reply" });
+  await waitForDiscovery(b);
+  b.bus.emit("config:set-thinking", { level: "high", persist: false } as never);
+
+  await ask(b, { query: "agent default", agent: "orchestrator" });
+  assert.equal(flag(b.argv(), "--effort"), undefined);
+  assert.equal(flag(b.argv(), "--model"), undefined);
+  await ask(b, { query: "agent low", agent: "orchestrator", thinking: "low" });
+  assert.equal(flag(b.argv(), "--effort"), "low");
+  await ask(b, { query: "plain" });
+  assert.equal(flag(b.argv(), "--effort"), "high");
+});
+
+test("an unknown --thinking-display is retried without it and stays out of queries", async () => {
+  const b = await load({ discovery: "unknown-option" });
+  await waitForDiscovery(b);
+  const probes = b.records().filter((record) => record.discovery && Array.isArray(record.argv));
+  assert.equal(probes.length, 2);
+  assert.equal(flag(probes[0]!.argv, "--thinking-display"), "summarized");
+  assert.equal(flag(probes[1]!.argv, "--thinking-display"), undefined);
+
+  await ask(b, { query: "q" });
+  assert.equal(flag(b.argv(), "--thinking-display"), undefined);
+  assert.equal(b.of("agent:info").at(-1).version, "2.1.358");
+});
+
+test("no discovery reply keeps the fixed models, version and query flags", async () => {
+  const b = await load({ discovery: "none" });
+  await waitFor(() => b.records().some((record) => record.discovery && record.stdinClosed));
+  await ask(b, { query: "q" });
+  const listed = b.core.handlers.call("backend:models", "claude-code") as Array<{ id: string }>;
+  assert.deepEqual(listed.map((model) => model.id), ["opus", "sonnet", "haiku"]);
+  assert.equal(b.of("agent:info").at(-1).version, "1.0");
+  assert.equal(flag(b.argv(), "--thinking-display"), undefined);
+  assert.deepEqual(thinkingOf(b), { level: "default", levels: [], supported: false, perQuery: true });
+});
+
+test("a discovery error keeps the old behavior without surfacing account or probe output", async () => {
+  const b = await load({ discovery: "error" });
+  await waitFor(() => b.records().some((record) => record.discovery && record.stdinClosed));
+  await ask(b, { query: "q" });
+  assert.equal(responseText(b), "echo: q");
+  assert.deepEqual(b.of("agent:error"), []);
+  assert.equal(b.of("agent:info").at(-1).version, "1.0");
+  assert.equal(flag(b.argv(), "--thinking-display"), undefined);
+});
+
+test("discovery stops after five seconds and the next query uses the fallback", async () => {
+  const started = Date.now();
+  const b = await load({ discovery: "timeout" });
+  await waitFor(() => b.records().some((record) => record.discovery && record.stopped === "SIGTERM"), 7000);
+  assert.ok(Date.now() - started >= 4500, "the probe is not cut off early");
+  await ask(b, { query: "q" });
+  assert.equal(responseText(b), "echo: q");
+  assert.equal(b.of("agent:info").at(-1).version, "1.0");
+  assert.equal(flag(b.argv(), "--thinking-display"), undefined);
 });
 
 test("suggest-command-mcp.js answers MCP over stdio: initialize, tools/list, tools/call", async () => {

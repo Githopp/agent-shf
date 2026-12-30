@@ -139,6 +139,9 @@ export interface AgentModeConfig {
    * shell history. Changed with ← in the prompt (`h`), and saved here.
    */
   history?: boolean;
+  /** Whether this key's answers may be handed to other agent conversations
+   *  (default true). False keeps its turns out of <agent_events>. */
+  share?: boolean;
   /** Thinking level for this key's queries (one of the backend's levels,
    *  e.g. off, low, medium, high); unset: the backend's own level. Changed
    *  with ← in the prompt. */
@@ -237,6 +240,9 @@ export interface Settings {
    *  first query, the first one after switching backend, or after a reset.
    *  Later queries get only commands run since the previous one. 0 = none. */
   shellHistoryWindow?: number;
+  /** How many unseen answers from other agent conversations reach a query.
+   *  0 turns agent hand-over off. */
+  agentHistoryTurns?: number;
 
   // ── History ──────────────────────────────────────────────
   /**
@@ -362,6 +368,7 @@ const DEFAULTS: Required<Settings> = {
   shellTailLines: 10,
   shellTerminalOnlyLines: 1000,
   shellHistoryWindow: 10,
+  agentHistoryTurns: 3,
   historyFilePath: undefined as unknown as string,
   autoCompact: true,
   autoCompactThreshold: 0.5,

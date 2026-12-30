@@ -65,14 +65,33 @@ interface BridgeSettings extends Record<string, unknown> {
   executable?: string;
 }
 
+interface ClaudeModelInfo {
+  value: string;
+  resolvedModel: string;
+  displayName?: string;
+  supportsEffort?: boolean;
+  supportedEffortLevels?: string[];
+  overflow?: boolean;
+}
+
+interface Discovery {
+  models: ClaudeModelInfo[];
+  version?: string;
+}
+
 interface SubmitEvent {
   query: string;
+  key?: string;
   readOnly?: boolean;
   terminalOnly?: boolean;
   jail?: boolean | object;
   systemPrompt?: { text: string; mode: "append" | "replace" };
   /** The Claude Code agent to run as (an agent mode's `agent`). */
   agent?: string;
+  /** A level for this query only; default leaves --effort out. */
+  thinking?: string;
+  /** Whether this key's answer may be handed to other conversations. */
+  share?: boolean;
 }
 
 /** One Claude Code session per agent: its id, your prompts in it and where
@@ -114,6 +133,69 @@ export function claudeProgram(configured: unknown): string | null {
     } catch { /* keep looking */ }
   }
   return null;
+}
+
+function textField(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
+}
+
+/** Only the model and version fields of an initialize response. The rest of
+ *  that response contains account data and is deliberately not retained. */
+function discoveryFrom(message: any): Discovery | null {
+  if (message?.type !== "control_response") return null;
+  const envelope = message.response;
+  const body = envelope?.response && typeof envelope.response === "object" ? envelope.response : envelope;
+  const requestId = envelope?.request_id ?? body?.request_id;
+  if (requestId !== "models" || !body || typeof body !== "object") return null;
+  const models = (Array.isArray(body.models) ? body.models : []).flatMap((raw: any): ClaudeModelInfo[] => {
+    if (!raw || typeof raw !== "object") return [];
+    const value = textField(raw.value);
+    const resolvedModel = textField(raw.resolvedModel) ?? value;
+    if (!value || !resolvedModel) return [];
+    const levels = Array.isArray(raw.supportedEffortLevels)
+      ? raw.supportedEffortLevels.filter((level: unknown): level is string => typeof level === "string" && !!level)
+      : undefined;
+    return [{
+      value,
+      resolvedModel,
+      ...(textField(raw.displayName) ? { displayName: raw.displayName } : {}),
+      ...(typeof raw.supportsEffort === "boolean" ? { supportsEffort: raw.supportsEffort } : {}),
+      ...(levels ? { supportedEffortLevels: levels } : {}),
+      ...(raw.overflow === true ? { overflow: true } : {}),
+    }];
+  });
+  return { models, ...(textField(body.claude_code_version) ? { version: body.claude_code_version } : {}) };
+}
+
+/** The actual model reported by a query's system/init, if it has one. */
+function initModelFrom(message: any): ClaudeModelInfo | null {
+  if (message?.type !== "system" || message.subtype !== "init") return null;
+  const raw = message.model ?? message.resolvedModel ?? message.model_id;
+  const nested = raw && typeof raw === "object" ? raw : {};
+  const resolvedModel = textField(raw)
+    ?? textField(nested.resolvedModel)
+    ?? textField(nested.id)
+    ?? textField(nested.value)
+    ?? textField(message.resolvedModel);
+  if (!resolvedModel) return null;
+  const value = textField(nested.value) ?? textField(raw) ?? resolvedModel;
+  const displayName = textField(message.displayName)
+    ?? textField(message.modelDisplayName)
+    ?? textField(nested.displayName)
+    ?? textField(nested.label);
+  const levels = Array.isArray(message.supportedEffortLevels)
+    ? message.supportedEffortLevels
+    : Array.isArray(nested.supportedEffortLevels) ? nested.supportedEffortLevels : undefined;
+  return {
+    value,
+    resolvedModel,
+    ...(displayName ? { displayName } : {}),
+    ...(typeof message.supportsEffort === "boolean" ? { supportsEffort: message.supportsEffort }
+      : typeof nested.supportsEffort === "boolean" ? { supportsEffort: nested.supportsEffort } : {}),
+    ...(Array.isArray(levels) ? {
+      supportedEffortLevels: levels.filter((level: unknown): level is string => typeof level === "string" && !!level),
+    } : {}),
+  };
 }
 
 /**
@@ -274,15 +356,27 @@ class ClaudeRun {
 export default function activate(ctx: ExtensionContext): void {
   const { bus, call } = ctx;
   const settings = ctx.getExtensionSettings<BridgeSettings>("claude-code", {});
-  const models = Array.isArray(settings.models) && settings.models.length > 0
+  const configuredModels = Array.isArray(settings.models) && settings.models.length > 0
     ? settings.models.filter((m): m is string => typeof m === "string")
-    : DEFAULT_MODELS;
+    : null;
+  const models = configuredModels ?? DEFAULT_MODELS;
   // Like models: the setting limits the list; without one, the last list
   // Claude Code reported (init's agents), [] before the first query.
   const agents = Array.isArray(settings.agents) && settings.agents.length > 0
     ? settings.agents.filter((a): a is string => typeof a === "string")
     : null;
   let model: string | undefined = typeof settings.model === "string" && settings.model ? settings.model : undefined;
+  let discoveredModels: ClaudeModelInfo[] = [];
+  let discoveredVersion: string | undefined;
+  let identifiedModel: string | undefined = model;
+  let identifiedLabel: string | undefined;
+  let identifiedInfo: ClaudeModelInfo | undefined;
+  let identityFromInit = false;
+  let thinkingLevel = "default";
+  let thinkingDisplay = false;
+  let discoveryProcess: ChildProcess | null = null;
+  let discoveryGeneration = 0;
+  const warnedEffort = new Set<string>();
 
   // PTY-tracked cwd from shell-context; falls back when no PTY frontend.
   const cwd = (): string => {
@@ -360,12 +454,205 @@ export default function activate(ctx: ExtensionContext): void {
   let lastAgents: string[] = [];
   const listeners: Array<{ event: string; fn: Function; pipe?: boolean }> = [];
 
+  const infoFor = (id: string | undefined): ClaudeModelInfo | undefined => {
+    if (!id) return undefined;
+    if (identifiedInfo && (identifiedInfo.value === id || identifiedInfo.resolvedModel === id)) return identifiedInfo;
+    return discoveredModels.find((info) => info.value === id || info.resolvedModel === id);
+  };
+
+  /** The default entry names the resolved model, not "Default (recommended)". */
+  const displayInfo = (info: ClaudeModelInfo): ClaudeModelInfo => info.value === "default"
+    ? discoveredModels.find((other) => other.value !== "default" && other.resolvedModel === info.resolvedModel) ?? info
+    : info;
+
+  const currentInfo = (): ClaudeModelInfo | undefined => {
+    if (identityFromInit && identifiedInfo) return identifiedInfo;
+    const selected = identifiedModel ?? model;
+    if (selected) return infoFor(selected) ?? identifiedInfo;
+    const fallback = discoveredModels.find((info) => info.value === "default") ?? discoveredModels[0];
+    return fallback ? displayInfo(fallback) : identifiedInfo;
+  };
+
+  const modelRefs = (): Array<{ id: string; provider: string; label?: string; reasoningLevels?: string[] }> => {
+    const source = configuredModels
+      ? configuredModels.map((id) => ({ id, info: infoFor(id) ?? { value: id, resolvedModel: id } }))
+      : (discoveredModels.length > 0
+        ? discoveredModels.filter((info) => info.value !== "default" && info.value !== "overflow" && !info.overflow)
+          .map((info) => ({ id: info.value, info }))
+        : models.map((id) => ({ id, info: infoFor(id) ?? { value: id, resolvedModel: id } })));
+    return source.map(({ id, info }) => {
+      const shown = displayInfo(info);
+      return {
+        id,
+        provider: "claude-code",
+        ...(shown.displayName ? { label: shown.displayName } : {}),
+        ...(shown.supportedEffortLevels ? { reasoningLevels: shown.supportedEffortLevels } : {}),
+      };
+    });
+  };
+
   const emitIdentity = () => {
+    const info = currentInfo();
+    const shown = info ? displayInfo(info) : undefined;
+    const id = identifiedModel ?? model ?? shown?.value;
+    const label = identifiedLabel ?? shown?.displayName;
     // provider matches the one config:get-models lists, so a mode that
     // switches to a listed model sees the switch confirmed.
     bus.emit("agent:info", {
-      name: "claude-code", version: "1.0", provider: "claude-code", ...(model ? { model } : {}),
+      name: "claude-code",
+      version: discoveredVersion ?? "1.0",
+      provider: "claude-code",
+      ...(id ? { model: id } : {}),
+      ...(label ? { label } : {}),
     } as any);
+  };
+
+  const setIdentity = (info: ClaudeModelInfo, fromInit: boolean): void => {
+    const shown = displayInfo(info);
+    identifiedInfo = info;
+    identifiedModel = info.value === "default" ? shown.value : info.value;
+    identifiedLabel = shown.displayName ?? info.displayName;
+    identityFromInit = fromInit;
+    const levels = shown.supportedEffortLevels ?? [];
+    if (thinkingLevel !== "default" && !levels.includes(thinkingLevel)) thinkingLevel = "default";
+    emitIdentity();
+  };
+
+  const noteDiscovery = (found: Discovery): void => {
+    discoveredModels = found.models;
+    if (found.version) discoveredVersion = found.version;
+    if (!identityFromInit) {
+      const selected = identifiedModel ?? model;
+      const info = selected
+        ? infoFor(selected)
+        : discoveredModels.find((candidate) => candidate.value === "default") ?? discoveredModels[0];
+      if (info) setIdentity(info, false);
+      else emitIdentity();
+    } else {
+      // A query's init is newer than the list and wins over it.
+      emitIdentity();
+    }
+    bus.emit("config:changed", {});
+  };
+
+  const noteInit = (message: any): void => {
+    const reported = initModelFrom(message);
+    if (reported) {
+      const known = infoFor(reported.resolvedModel) ?? infoFor(reported.value);
+      const info: ClaudeModelInfo = known ? {
+        ...known,
+        ...reported,
+        // Keep the alias used by settings when init reports its resolved id.
+        value: reported.value === reported.resolvedModel ? known.value : reported.value,
+        displayName: reported.displayName ?? known.displayName,
+        supportsEffort: reported.supportsEffort ?? known.supportsEffort,
+        supportedEffortLevels: reported.supportedEffortLevels ?? known.supportedEffortLevels,
+      } : reported;
+      setIdentity(info, true);
+    }
+    const version = textField(message?.claude_code_version);
+    if (version) {
+      discoveredVersion = version;
+      if (!reported) emitIdentity();
+    }
+  };
+
+  const thinkingInfo = () => {
+    const info = currentInfo();
+    const shown = info ? displayInfo(info) : undefined;
+    const levels = shown?.supportsEffort === false ? [] : shown?.supportedEffortLevels ?? [];
+    const supported = levels.length > 0;
+    return {
+      level: thinkingLevel,
+      levels: supported ? ["default", ...levels] : [],
+      supported,
+      perQuery: true,
+    };
+  };
+
+  /** One no-prompt initialize process. Only its allowlisted discovery is
+   *  returned; stderr is used solely to recognize an unknown option. */
+  const probe = (withThinkingDisplay: boolean): Promise<{ ok: boolean; unknown: boolean; found?: Discovery }> =>
+    new Promise((resolve) => {
+      const program = claudeProgram(settings.executable);
+      if (!program) {
+        resolve({ ok: false, unknown: false });
+        return;
+      }
+      const args = [
+        "-p",
+        "--input-format=stream-json",
+        "--output-format=stream-json",
+        "--verbose",
+        "--setting-sources=",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        ...(withThinkingDisplay ? ["--thinking-display=summarized"] : []),
+      ];
+      const proc = spawn(program, args, { cwd: cwd(), env: process.env, stdio: ["pipe", "pipe", "pipe"] });
+      discoveryProcess = proc;
+      let settled = false;
+      let found: Discovery | undefined;
+      let buffer = "";
+      let stderr = "";
+      const finish = (result: { ok: boolean; unknown: boolean; found?: Discovery }, stop = false) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (stop && proc.exitCode === null && proc.signalCode === null) proc.kill("SIGTERM");
+        if (discoveryProcess === proc) discoveryProcess = null;
+        resolve(result);
+      };
+      const timer = setTimeout(() => finish({ ok: false, unknown: false }, true), 5000);
+      proc.stdout!.setEncoding("utf8");
+      proc.stdout!.on("data", (chunk: string) => {
+        buffer += chunk;
+        let newline: number;
+        while ((newline = buffer.indexOf("\n")) !== -1) {
+          const line = buffer.slice(0, newline).replace(/\r$/, "");
+          buffer = buffer.slice(newline + 1);
+          if (!line.trim()) continue;
+          try {
+            const parsed = discoveryFrom(JSON.parse(line));
+            if (parsed) found = parsed;
+          } catch { /* a non-JSON diagnostic is not discovery */ }
+        }
+      });
+      proc.stderr!.setEncoding("utf8");
+      proc.stderr!.on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-4000); });
+      proc.stdin!.on("error", () => { /* the close/error path reports it */ });
+      proc.once("error", () => finish({ ok: false, unknown: false }));
+      proc.once("close", () => {
+        if (found) finish({ ok: true, unknown: false, found });
+        else finish({ ok: false, unknown: /unknown option/i.test(stderr) });
+      });
+      try {
+        proc.stdin!.end(JSON.stringify({
+          type: "control_request",
+          request_id: "models",
+          request: { subtype: "initialize" },
+        }) + "\n");
+      } catch {
+        finish({ ok: false, unknown: false }, true);
+      }
+    });
+
+  const discover = async (): Promise<void> => {
+    const generation = ++discoveryGeneration;
+    discoveryProcess?.kill();
+    thinkingDisplay = false;
+    const first = await probe(true);
+    if (generation !== discoveryGeneration) return;
+    if (first.ok && first.found) {
+      thinkingDisplay = true;
+      noteDiscovery(first.found);
+      return;
+    }
+    if (!first.unknown) return;
+    const second = await probe(false);
+    if (generation !== discoveryGeneration || !second.ok || !second.found) return;
+    thinkingDisplay = false;
+    noteDiscovery(second.found);
   };
 
   // ── Tool display helpers ────────────────────────────────────────
@@ -454,12 +741,35 @@ export default function activate(ctx: ExtensionContext): void {
     const entry = sessions.get(agent ?? "");
     const sessionId = entry?.sessionId ?? null;
     const resumeAt = entry?.resumeAt ?? null;
+    const info = currentInfo();
+    const shown = info ? displayInfo(info) : undefined;
+    const requestedEffort = e.thinking ?? (agent ? undefined : thinkingLevel);
+    let effort: string | undefined;
+    if (requestedEffort && requestedEffort !== "default") {
+      const levels = shown?.supportedEffortLevels ?? [];
+      const unsupported = shown && (shown.supportsEffort === false || !levels.includes(requestedEffort));
+      if (unsupported) {
+        const key = `${shown!.value}\0${requestedEffort}`;
+        if (!warnedEffort.has(key)) {
+          warnedEffort.add(key);
+          bus.emit("ui:info", {
+            message: `claude-code: ${shown!.displayName ?? shown!.value} does not support thinking level ${requestedEffort}; leaving --effort out`,
+          });
+        }
+      } else if (shown || agent) {
+        // An agent file can choose a model unknown until init; an explicit
+        // key level is still passed through for that case.
+        effort = requestedEffort;
+      }
+    }
     const base = [
       "-p",
       "--output-format=stream-json",
       "--verbose",
       "--input-format=stream-json",
       "--include-partial-messages",
+      ...(thinkingDisplay ? ["--thinking-display=summarized"] : []),
+      ...(effort ? [`--effort=${effort}`] : []),
       systemPrompt,
       "--mcp-config", JSON.stringify(mcpConfig),
       ...(agent ? [`--agent=${agent}`] : []),
@@ -584,7 +894,7 @@ export default function activate(ctx: ExtensionContext): void {
 
       // Splice per-query context (e.g. <shell_events>) into the prompt —
       // stream-json has no other channel for it. Mirrors pi-bridge.
-      const ctxText = String(call("query-context:build") ?? "").trim();
+      const ctxText = String(call("query-context:build", e) ?? "").trim();
       const finalPrompt = ctxText ? `${ctxText}\n\n${userQuery}` : userQuery;
 
       const toolStarted = (name: string, id: string, input: Record<string, unknown>) => {
@@ -618,6 +928,7 @@ export default function activate(ctx: ExtensionContext): void {
         switch (message.type) {
           case "system": {
             if (message.subtype === "init") {
+              noteInit(message);
               // The session this run writes to (a new one when it forks).
               if (typeof message.session_id === "string" && message.session_id) {
                 entry.sessionId = message.session_id;
@@ -829,9 +1140,11 @@ export default function activate(ctx: ExtensionContext): void {
     };
 
     const onCancel = () => { active?.interrupt(); };
-    // A fresh conversation: every agent's session goes.
-    const onReset = () => {
-      sessions.clear();
+    // A targeted reset forgets one agent's conversation. Legacy reset events
+    // without an agent keep their old backend-wide meaning.
+    const onReset = (event?: { agent?: string }) => {
+      if (typeof event?.agent === "string") sessions.delete(event.agent);
+      else sessions.clear();
     };
 
     // Esc on an empty agent prompt: your prompts in the asking mode's
@@ -870,7 +1183,7 @@ export default function activate(ctx: ExtensionContext): void {
         return;
       }
       model = id;
-      emitIdentity();
+      setIdentity(infoFor(id) ?? { value: id, resolvedModel: id }, false);
       if (persist !== false) {
         bus.emit("ui:info", {
           message: `Model: claude-code: ${id} (this session; set "claude-code": { "model": "${id}" } in settings.json for the default)`,
@@ -879,18 +1192,45 @@ export default function activate(ctx: ExtensionContext): void {
       bus.emit("config:changed", {});
     };
 
-    const onListModels = (payload: { models: unknown[]; active: unknown }) => ({
+    const onListModels = (payload: { models: unknown[]; active: unknown }) => {
+      const listed = modelRefs();
+      const id = model ?? identifiedModel;
+      const info = currentInfo();
+      const shown = info ? displayInfo(info) : undefined;
+      const active = id ? {
+        id,
+        provider: "claude-code",
+        ...((identifiedLabel ?? shown?.displayName) ? { label: identifiedLabel ?? shown?.displayName } : {}),
+      } : null;
+      if (id && !listed.some((candidate) => candidate.id === id)) {
+        listed.push({ id, provider: "claude-code", ...(active?.label ? { label: active.label } : {}) });
+      }
+      return { ...payload, models: listed, active };
+    };
+
+    const onGetThinking = (payload: { level: string; levels: string[]; supported: boolean }) => ({
       ...payload,
-      models: [...new Set([...models, ...(model ? [model] : [])])].map((id) => ({ id, provider: "claude-code" })),
-      active: model ? { id: model, provider: "claude-code" } : null,
+      ...thinkingInfo(),
     });
+
+    const onSetThinking = ({ level }: { level: string; persist?: boolean }) => {
+      const info = thinkingInfo();
+      if (!info.supported || !info.levels.includes(level)) {
+        bus.emit("ui:error", { message: `claude-code: ${currentInfo()?.displayName ?? currentInfo()?.value ?? "this model"} does not support thinking level ${level}` });
+        return;
+      }
+      thinkingLevel = level;
+      bus.emit("config:changed", {});
+    };
 
     bus.on("agent:submit", onSubmit as any);
     bus.on("agent:cancel-request", onCancel);
     bus.on("agent:reset-session", onReset);
     bus.on("agent:rewind" as any, onRewind as any);
     bus.on("config:switch-model" as any, onSwitchModel as any);
+    bus.on("config:set-thinking" as any, onSetThinking as any);
     bus.onPipe("config:get-models" as any, onListModels as any);
+    bus.onPipe("config:get-thinking" as any, onGetThinking as any);
     bus.onPipe("agent:get-prompts" as any, onGetPrompts as any);
     listeners.push(
       { event: "agent:submit", fn: onSubmit },
@@ -899,7 +1239,9 @@ export default function activate(ctx: ExtensionContext): void {
       { event: "agent:rewind", fn: onRewind },
       { event: "agent:get-prompts", fn: onGetPrompts, pipe: true },
       { event: "config:switch-model", fn: onSwitchModel },
+      { event: "config:set-thinking", fn: onSetThinking },
       { event: "config:get-models", fn: onListModels, pipe: true },
+      { event: "config:get-thinking", fn: onGetThinking, pipe: true },
     );
   };
 
@@ -922,15 +1264,21 @@ export default function activate(ctx: ExtensionContext): void {
       get jail() { return jailAvailable(); },
     },
     // What /model offers, also before claude-code was first activated.
-    models: () => models.map((id) => ({ id, provider: "claude-code" })),
+    models: modelRefs,
     // The agents a key can run as: the setting's list, else the last list
     // Claude Code reported ([] before the first query).
     agents: () => agents ?? lastAgents,
+    thinking: thinkingInfo,
+    thinkingPerQuery: true,
     start: async () => {
       wireListeners();
       emitIdentity();
+      void discover();
     },
     kill: () => {
+      discoveryGeneration++;
+      discoveryProcess?.kill();
+      discoveryProcess = null;
       active?.interrupt();
       unwireListeners();
     },

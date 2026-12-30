@@ -176,8 +176,8 @@ export function registerKeySetup(deps: KeySetupDeps): void {
     return { asked, ...routeQuery(call, asked, modeNeeds(cfg)) };
   };
 
-  const modelText = (backend: string | undefined, model?: string, provider?: string): string =>
-    modelDisplayName(model, provider, backend, deps.modelLabels?.()) ?? model ?? "";
+  const modelText = (backend: string | undefined, model?: string, provider?: string, label?: string): string =>
+    modelDisplayName(model, provider, backend, deps.modelLabels?.(), label) ?? model ?? "";
 
   const backendText = (cfg: AgentModeConfig): string => {
     if (cfg.preset && !cfg.backend && !cfg.model) return `preset ${cfg.preset}`;
@@ -325,7 +325,7 @@ export function registerKeySetup(deps: KeySetupDeps): void {
           { value: "default", description: `${backend}'s current model`, active: !cfg.model },
           ...models.map((m) => {
             const value = m.provider && m.provider !== backend ? `${m.id}@${m.provider}` : m.id;
-            const shown = modelText(backend, m.id, m.provider);
+            const shown = modelText(backend, m.id, m.provider, m.label);
             return {
               value,
               description: `${backend}${shown && shown !== value ? ` · ${shown}` : ""}`,

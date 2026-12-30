@@ -16,6 +16,12 @@ export interface BackendCapabilities {
   agent?: boolean;
 }
 
+export interface BackendThinking {
+  level: string;
+  levels: string[];
+  supported: boolean;
+}
+
 export interface BackendRegistration {
   name: string;
   kill: () => void;
@@ -24,10 +30,14 @@ export interface BackendRegistration {
   /** Models this backend can switch to, answered while it is inactive too
    *  (config:get-models only reaches the active backend). A backend that
    *  lists asynchronously returns what it last saw. */
-  models?: () => Array<{ id: string; provider: string }>;
+  models?: () => Array<{ id: string; provider: string; label?: string; reasoningLevels?: string[] }>;
   /** The agents this backend can run as, answered while it is inactive too
    *  (like `models`). */
   agents?: () => string[];
+  /** The current thinking level, also while this backend is inactive. */
+  thinking?: () => BackendThinking;
+  /** Whether agent:submit carries a thinking level for each query. */
+  thinkingPerQuery?: boolean;
 }
 
 /** Typed event map — every event has a known payload shape. */

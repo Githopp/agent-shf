@@ -77,6 +77,8 @@ export interface ProviderRegistration {
 export interface Model {
   id: string;
   provider: string;
+  /** Human-readable name reported by the backend, after the owner's modelLabels. */
+  label?: string;
   /** Context window size in tokens (for usage display). */
   contextWindow?: number;
   /** Max output tokens. */

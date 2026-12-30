@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,11 +42,11 @@ function runOnce(args: string[], home: string, timeoutMs: number): Promise<RunRe
   });
 }
 
-function runUntilBanner(args: string[], home: string, timeoutMs = 30000): Promise<RunResult> {
+function runUntilBanner(args: string[], home: string, timeoutMs = 30000, pathName = process.env.PATH): Promise<RunResult> {
   return new Promise<RunResult>((resolve) => {
     const child = spawn("node", [CLI, ...args], {
       env: {
-        PATH: process.env.PATH,
+        PATH: pathName,
         HOME: home,
         AGENT_SH_HOME: home,
         AGENT_SH_SKIP_SHELL_ENV: "1",
@@ -91,7 +91,16 @@ for (const { ext, backend } of BRIDGES) {
       const inst = await runOnce(["install", ext], home, 90000);
       assert.equal(inst.code, 0, `install failed:\nstdout: ${inst.stdout}\nstderr: ${inst.stderr}`);
 
-      const launch = await runUntilBanner(["--backend", backend], home, 30000);
+      let launchPath = process.env.PATH;
+      if (backend === "claude-code") {
+        // Activation probes Claude for models in the background. Keep that
+        // probe away from the owner's real installation and account.
+        const bin = join(home, "bin");
+        mkdirSync(bin, { recursive: true });
+        writeFileSync(join(bin, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        launchPath = `${bin}:${process.env.PATH ?? ""}`;
+      }
+      const launch = await runUntilBanner(["--backend", backend], home, 30000, launchPath);
       const cleanStdout = stripAnsi(launch.stdout);
       const cleanStderr = stripAnsi(launch.stderr);
 

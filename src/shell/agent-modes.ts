@@ -12,11 +12,16 @@ import { renderBoxFrame } from "../utils/box-frame.js";
 import { wrapLine } from "../utils/markdown.js";
 import type { InputModeConfig, ModePicker } from "./host-types.js";
 import { defaultColourName, modeColour, modePromptIcon, parseColour, styledIcon } from "./mode-style.js";
+import { conversationKey } from "./conversation.js";
 
 /** One entry of a backend's model list. */
 export interface ModelRef {
   id: string;
   provider: string;
+  /** Human-readable name reported by the backend. */
+  label?: string;
+  /** Thinking levels this model accepts, when the backend reports them. */
+  reasoningLevels?: string[];
 }
 
 /** The parts of the ← picker, left to right: history, access, agent, model, thinking. */
@@ -149,7 +154,7 @@ export function listBackendModels(
   if (backend === active) {
     const live = bus.emitPipe("config:get-models", { models: [], active: null });
     if (Array.isArray(live?.models) && live.models.length > 0) {
-      return live.models.map(({ id, provider }) => ({ id, provider }));
+      return live.models.map(({ id, provider, label, reasoningLevels }) => ({ id, provider, label, reasoningLevels }));
     }
   }
   const listed = call?.("backend:models", backend);
@@ -177,6 +182,8 @@ export interface ResolvedAgentMode extends AgentModeConfig {
   history: boolean;
   /** The thinking level this key's queries use; unset: the backend's own. */
   thinking: string | undefined;
+  /** Whether this key's answers may be handed to other conversations. */
+  share: boolean;
   /** The Claude Code agent this key's queries run as; unset: no agent. */
   agent: string | undefined;
   /** The colour this key asked for (settings `color`, as typed); unset: the
@@ -199,6 +206,7 @@ function defaultMode(trigger: string): ResolvedAgentMode {
     jailOptions: {},
     history: true,
     thinking: undefined,
+    share: true,
     agent: undefined,
     color: undefined,
     indicatorSet: false,
@@ -238,6 +246,7 @@ function resolveOne(trigger: string, raw: AgentModeConfig | boolean, jail?: Jail
     jailOptions: mergeJailSettings(jail, typeof cfg.jail === "object" && cfg.jail !== null ? cfg.jail : undefined),
     history: cfg.history !== false,
     thinking: typeof cfg.thinking === "string" && cfg.thinking.trim() ? cfg.thinking.trim() : undefined,
+    share: cfg.share !== false,
     agent: typeof cfg.agent === "string" && cfg.agent.trim() ? cfg.agent.trim() : undefined,
     color: colour ? asked : undefined,
     indicatorSet: typeof cfg.indicator === "string",
@@ -391,6 +400,7 @@ export interface Identity {
   name: string;
   model?: string;
   provider?: string;
+  label?: string;
 }
 
 export interface AgentModeDeps {
@@ -597,7 +607,7 @@ export function registerAgentModes(
   const identities = memory.identities;
   if (memory.identity && !identities.has(memory.identity.name)) identities.set(memory.identity.name, memory.identity);
   on("agent:info", (info) => {
-    memory.identity = { name: info.name, model: info.model, provider: info.provider };
+    memory.identity = { name: info.name, model: info.model, provider: info.provider, label: info.label };
     identities.set(info.name, memory.identity);
   });
 
@@ -627,16 +637,26 @@ export function registerAgentModes(
     if (memory.home === e.name) memory.home = homeBefore;
   });
 
-  /** A model as the prompt names it (label, `provider/id` or id). */
-  const modelName = (backend: string | undefined, model?: string, provider?: string): string | undefined =>
-    modelDisplayName(model, provider, backend, deps.modelLabels?.());
+  const listModels = (backend: string): ModelRef[] => listBackendModels(bus, call, backend);
+
+  /** A model as the prompt names it (owner label, backend label, or id). */
+  const modelName = (backend: string | undefined, model?: string, provider?: string, label?: string): string | undefined =>
+    modelDisplayName(model, provider, backend, deps.modelLabels?.(), label);
 
   /** "name (model)", dimmed, like the default prompt info. */
   const describe = (backend: string | undefined, model?: string, provider?: string): string | undefined => {
     if (!backend && !model) return undefined;
     const name = backend ?? activeBackend()?.name ?? "";
     const own = model ? undefined : identities.get(name);
-    const shown = modelName(name, model ?? own?.model, model ? provider : own?.provider);
+    const listed = model
+      ? listModels(name).find((m) => m.id === model && (!provider || m.provider === provider))
+      : undefined;
+    const shown = modelName(
+      name,
+      model ?? own?.model,
+      model ? provider : own?.provider,
+      model ? listed?.label : own?.label,
+    );
     return `${p.dim}${name}${shown ? ` (${shown})` : ""}${p.reset}`;
   };
 
@@ -649,8 +669,6 @@ export function registerAgentModes(
   on("config:switch-backend", (e) => { if (e.persist !== false) selector.rematch(); });
   on("config:switch-backend-failed", () => selector.rematch());
   on("config:switch-model", (e) => { if (e.persist !== false) selector.rematch(); });
-
-  const listModels = (backend: string): ModelRef[] => listBackendModels(bus, call, backend);
 
   /** Ask the backend for a model and wait until it confirms (pi switches asynchronously). */
   const switchModel = (target: Target): Promise<string | null> => {
@@ -748,13 +766,21 @@ export function registerAgentModes(
     /** The thinking levels of the backend that would answer this mode's
      *  queries, and the level it is on: undefined when it has none, or when
      *  the queries go elsewhere (another backend's levels do not apply). */
-    const thinkingNow = (): { level: string; levels: string[] } | null => {
-      const info = bus.emitPipe("config:get-thinking", { level: "off", levels: [], supported: false });
-      if (!info?.supported || !Array.isArray(info.levels) || info.levels.length === 0) return null;
+    const thinkingNow = (): { level: string; levels: string[]; perQuery?: boolean } | null => {
       const backend = route().backend;
       const active = activeBackend()?.name;
-      if (backend && active && backend !== active) return null;
-      return { level: info.level, levels: info.levels };
+      const registered = backend
+        ? (call?.("backend:thinking", backend) as { level: string; levels: string[]; supported: boolean; perQuery?: boolean } | null | undefined)
+        : undefined;
+      const info = backend && backend !== active
+        ? registered
+        : registered ?? bus.emitPipe("config:get-thinking", { level: "off", levels: [], supported: false });
+      if (!info?.supported || !Array.isArray(info.levels) || info.levels.length === 0) return null;
+      return {
+        level: info.level,
+        levels: info.levels,
+        perQuery: info.perQuery === true || backend === FALLBACK_BACKEND,
+      };
     };
     if (!pinned) {
       // A mode that follows your backend drops its pick when you choose a
@@ -781,7 +807,7 @@ export function registerAgentModes(
       /** The models a search left (all without one), as indexes into `models`. */
       let shown = models.map((_, i) => i);
       let query = "";
-      const nameOf = (m: ModelRef): string => modelName(backend, m.id, m.provider) ?? m.id;
+      const nameOf = (m: ModelRef): string => modelName(backend, m.id, m.provider, m.label) ?? m.id;
       const pick = (i: number) => {
         index = i;
         picked = { ...models[i]!, backend };
@@ -930,9 +956,12 @@ export function registerAgentModes(
       const chosen = r.target;
       const backend = r.backend;
       const own = backend ? identities.get(backend) : undefined;
+      const chosenRef = chosen?.model && backend
+        ? listModels(backend).find((m) => m.id === chosen.model && (!chosen.provider || m.provider === chosen.provider))
+        : undefined;
       const model = chosen?.model
-        ? modelName(backend, chosen.model, chosen.provider)
-        : modelName(backend, own?.model, own?.provider);
+        ? modelName(backend, chosen.model, chosen.provider, chosenRef?.label)
+        : modelName(backend, own?.model, own?.provider, own?.label);
       const refused = accessRefused() ? ` — ${backend ?? "this backend"} cannot enforce it, queries are refused` : "";
       const access = state.terminalOnly
         ? "terminal only: no tools, answers from your terminal"
@@ -973,6 +1002,7 @@ export function registerAgentModes(
         ["history", state.history
           ? "on — your recent commands and output reach the agent"
           : "off — folder agent, no terminal history"],
+        ["shares", mode.share ? "yes" : "no"],
         // The swatch is drawn in the colour the mode wears, so the row shows
         // what the setting looks like; the rest is what it says.
         ["colour", `${modeColour({ color: ownColour }, key)}■${p.reset} ${
@@ -1245,27 +1275,32 @@ export function registerAgentModes(
         const asked = call?.("cwd");
         const folder = typeof asked === "string" && asked ? asked : undefined;
         const backend = activeBackend()?.name;
-        const was = backend ? folders.get(backend) : undefined;
-        // The first query to a backend starts a conversation: nothing to drop.
+        const conversation = conversationKey(backend, state.agent);
+        const was = backend ? folders.get(conversation) : undefined;
+        // The first query to a conversation starts it: nothing to drop.
         const moved = folder !== undefined && was !== undefined && was !== folder;
         const switched = (sentHistory !== null && sentHistory !== state.history)
           || (sentTerminalOnly !== null && sentTerminalOnly !== state.terminalOnly);
         // `/new` was typed for it while another backend was the active one.
-        const fresh = backend !== undefined && memory.fresh.delete(backend);
+        const fresh = backend !== undefined && memory.fresh.delete(conversation);
         // One reset per query: a switch and a move leave one conversation behind.
-        if (moved || switched || fresh) b.emit("agent:reset-session", {});
+        if (moved || switched || fresh) {
+          b.emit("agent:reset-session", {
+            reason: moved ? "folder" : switched ? "switch" : "new",
+            agent: state.agent ?? "",
+          });
+        }
         if (moved) b.emit("ui:info", { message: `(new conversation in ${shownFolder(folder!)})` });
-        if (backend && folder) folders.set(backend, folder);
+        if (backend && folder) folders.set(conversation, folder);
         sentHistory = state.history;
         sentTerminalOnly = state.terminalOnly;
         // A folder agent gets <cwd> but none of your shell commands.
         if (!state.history) call?.("shell:skip-history-once");
-        // The level this key picked (its setting or ← in the prompt). ash takes
-        // it for that query alone (agent:submit `thinking`); another backend
-        // has no such field and keeps it for its session instead.
+        // A backend that declares per-query thinking gets the key's level on
+        // agent:submit. Others keep one level for their session instead.
         const think = thinkingNow();
-        const forAsh = activeBackend()?.name === FALLBACK_BACKEND;
-        if (state.thinking && !forAsh && think && think.level !== state.thinking) {
+        const perQuery = think?.perQuery === true;
+        if (state.thinking && !perQuery && think && think.level !== state.thinking) {
           b.emit("config:set-thinking", { level: state.thinking, persist: false });
         }
         // The compare prompt asks a second model side by side: the view that
@@ -1280,7 +1315,8 @@ export function registerAgentModes(
           // conversation is saved under the key that started it, and
           // agent:get-conversations lists it under that same key.
           key: mode.trigger,
-          ...(state.thinking && forAsh ? { thinking: state.thinking } : {}),
+          ...(!mode.share ? { share: false } : {}),
+          ...(state.thinking && perQuery ? { thinking: state.thinking } : {}),
           ...(!compare && state.agent ? { agent: state.agent } : {}),
           ...(readOnly ? { readOnly: true } : {}),
           ...(state.terminalOnly ? { terminalOnly: true } : {}),
@@ -1402,8 +1438,10 @@ export function registerAgentModes(
      *  active backend hears a reset; another one gets it with its next query. */
     config.newConversation = () => {
       const backend = route().backend;
-      if (ownConversation() || !backend) bus.emit("agent:reset-session", {});
-      else memory.fresh.add(backend);
+      const conversation = conversationKey(backend, state.agent);
+      if (ownConversation() || !backend) {
+        bus.emit("agent:reset-session", { reason: "new", agent: state.agent ?? "" });
+      } else memory.fresh.add(conversation);
     };
     /** The quest tree (Esc shows it): only while this mode's backend is the
      *  active one, and only when it answers agent:get-quests (ash) — an
@@ -1458,7 +1496,9 @@ export function registerAgentModes(
       config.promptInfo = () => {
         const r = route();
         if (r.from) return fallbackInfo();
-        const shown = r.target?.model && picked ? modelName(r.backend, r.target.model, r.target.provider) : undefined;
+        const shown = r.target?.model && picked
+          ? modelName(r.backend, r.target.model, r.target.provider, picked.label)
+          : undefined;
         return `${p.dim}${pinned.label}${shown ? ` (${shown})` : ""}${p.reset}`;
       };
     } else if (pinned) {
@@ -1494,7 +1534,14 @@ export function registerAgentModes(
         const own = r.backend ? identities.get(r.backend) : undefined;
         const id = r.target?.model ?? own?.model;
         if (!id || !r.backend) return null;
-        return { id, provider: r.target?.provider ?? own?.provider ?? "" };
+        const provider = r.target?.provider ?? own?.provider ?? "";
+        const listed = listModels(r.backend).find((m) => m.id === id && (!provider || m.provider === provider));
+        return {
+          id,
+          provider,
+          label: listed?.label ?? (id === own?.model ? own?.label : undefined),
+          reasoningLevels: listed?.reasoningLevels,
+        };
       };
 
       /** The second model: the ← pick, the settings entry, or the first ash
@@ -1515,9 +1562,9 @@ export function registerAgentModes(
       const resolvedSecond = (): ModelRef | null => {
         const second = secondModel();
         if (!second) return null;
-        if (second.provider) return second;
-        const hits = listModels(FALLBACK_BACKEND).filter((m) => m.id === second.id);
-        return hits.length === 1 ? hits[0]! : second;
+        const hits = listModels(FALLBACK_BACKEND).filter((m) =>
+          m.id === second.id && (!second.provider || m.provider === second.provider));
+        return hits.length === 1 ? { ...second, ...hits[0]! } : second;
       };
 
       /** The display names of both models, for the prompt and compare:turn. */
@@ -1526,8 +1573,8 @@ export function registerAgentModes(
         const second = resolvedSecond();
         if (!r.backend || !second) return null;
         const first = firstModel();
-        const firstName = first ? modelName(r.backend, first.id, first.provider) ?? first.id : undefined;
-        const secondName = modelName(FALLBACK_BACKEND, second.id, second.provider) ?? second.id;
+        const firstName = first ? modelName(r.backend, first.id, first.provider, first.label) ?? first.id : undefined;
+        const secondName = modelName(FALLBACK_BACKEND, second.id, second.provider, second.label) ?? second.id;
         return { first: firstName ?? "?", second: secondName };
       };
 
@@ -1546,7 +1593,7 @@ export function registerAgentModes(
         const before = comparePicked;
         let shown = models.map((_, i) => i);
         let query = "";
-        const nameOf = (m: ModelRef): string => modelName(FALLBACK_BACKEND, m.id, m.provider) ?? m.id;
+        const nameOf = (m: ModelRef): string => modelName(FALLBACK_BACKEND, m.id, m.provider, m.label) ?? m.id;
         const pick = (i: number) => {
           index = i;
           comparePicked = { ...models[i]! };
@@ -1677,8 +1724,10 @@ export function registerAgentModes(
         newConversation: () => {
           const backend = route().backend;
           const active = activeBackend()?.name;
-          if (!backend || !active || backend === active) bus.emit("agent:reset-session", {});
-          else memory.fresh.add(backend);
+          const conversation = conversationKey(backend, state.agent);
+          if (!backend || !active || backend === active) {
+            bus.emit("agent:reset-session", { reason: "new", agent: state.agent ?? "" });
+          } else memory.fresh.add(conversation);
         },
       };
 

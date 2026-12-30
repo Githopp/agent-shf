@@ -20,7 +20,7 @@ import * as path from "node:path";
 import { CONFIG_DIR } from "./settings.js";
 
 export { EventBus } from "./event-bus.js";
-export type { BusEvents, ContentBlock, BackendRegistration, RunConfig } from "./event-bus.js";
+export type { BusEvents, ContentBlock, BackendRegistration, BackendThinking, RunConfig } from "./event-bus.js";
 export type { CoreContext, CoreConfig } from "./types.js";
 export { createSettingsService, globalSettingsService } from "./settings.js";
 export type { SettingsService, Settings, SettingSource } from "./settings.js";
@@ -198,6 +198,17 @@ export function createCore(config: AppConfig): AgentShellCore {
       return Array.isArray(listed) ? listed : [];
     } catch {
       return [];
+    }
+  });
+  /** A backend's thinking level, also while another backend is active. */
+  handlers.define("backend:thinking", (name: string) => {
+    const backend = backends.get(name);
+    if (!backend?.thinking) return null;
+    try {
+      const info = backend.thinking();
+      return info ? { ...info, perQuery: backend.thinkingPerQuery === true } : null;
+    } catch {
+      return null;
     }
   });
 

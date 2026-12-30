@@ -143,6 +143,8 @@ function withBackends(opts: {
   /** What config:get-thinking answers; without it, nobody answers (no
    *  thinking level to show), like a backend whose model has none. */
   thinking?: { level: string; levels: string[]; supported?: boolean };
+  /** Registered thinking answers, also while their backend is inactive. */
+  backendThinking?: Record<string, { level: string; levels: string[]; supported?: boolean; perQuery?: boolean }>;
   /** What each backend lists through backend:agents. */
   agents?: Record<string, string[]>;
   /** The folder the queries work in (call("cwd")); the tests move it between
@@ -189,6 +191,7 @@ function withBackends(opts: {
       return Promise.resolve(true);
     }
     if (name === "backend:models") return opts.models?.[args[0] as string] ?? [];
+    if (name === "backend:thinking") return opts.backendThinking?.[args[0] as string];
     if (name === "backend:agents") return opts.agents?.[args[0] as string] ?? [];
     if (name === "backend:capabilities") return caps[args[0] as string] ?? null;
     if (name === "shell:skip-history-once") history.push("skip");
@@ -1296,6 +1299,32 @@ test("the level shows only while the mode's queries go to the active backend", (
   assert.ok(segmentTexts(agent!.picker!()!).some((text) => text.includes("think:")), "> asks the active backend");
   assert.equal(segmentTexts(pinned!.picker!()!).some((text) => text.includes("think:")), false,
     "claude-code answers this key: ash's level does not apply");
+});
+
+test("an inactive backend's registered thinking shows before its first query, and each key sends its own level", async () => {
+  const h = withBackends({
+    active: "ash",
+    thinking: THINKING,
+    backendThinking: {
+      "claude-code": { level: "default", levels: ["default", "low", "high"], supported: true, perQuery: true },
+    },
+  });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({ agentModes: {
+    "-": { backend: "claude-code", thinking: "low" },
+    "+": { backend: "claude-code", thinking: "high" },
+  } }), { presets: [], call: h.call });
+  const minus = modes.find((mode) => mode.trigger === "-")!;
+  const plus = modes.find((mode) => mode.trigger === "+")!;
+  assert.ok(segmentTexts(minus.picker!()!).some((text) => text.includes("think:low")));
+  assert.ok(segmentTexts(plus.picker!()!).some((text) => text.includes("think:high")),
+    "claude-code's registration answers while ash is still active");
+
+  minus.onSubmit("minus", h.bus);
+  await flush();
+  plus.onSubmit("plus", h.bus);
+  await flush();
+  assert.deepEqual(h.submits.map((submit) => submit.thinking), ["low", "high"]);
+  assert.deepEqual(h.thinkings, [], "per-query levels do not reconfigure the backend session");
 });
 
 test("the mode card names the thinking level, and says when it is the backend's", () => {

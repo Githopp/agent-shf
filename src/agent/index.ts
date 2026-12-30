@@ -499,7 +499,8 @@ export default function agentBackend(ctx: ExtensionContext): void {
         get jail() { return getJailTools() !== null; },
       },
       models: () => ((ctx.call("agent:get-models") as Model[] | undefined) ?? [])
-        .map(({ id, provider }) => ({ id, provider })),
+        .map(({ id, provider, label, reasoningLevels }) => ({ id, provider, label, reasoningLevels })),
+      thinkingPerQuery: true,
       kill: () => {
         ashActive = false;
         bus.emit("command:unregister", { name: "/compact" });

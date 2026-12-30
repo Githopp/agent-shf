@@ -406,7 +406,7 @@ export default function activate(ctx: ExtensionContext): void {
     });
   });
 
-  let backendInfo: { name: string; model?: string; provider?: string; contextWindow?: number } | null = null;
+  let backendInfo: { name: string; model?: string; provider?: string; label?: string; contextWindow?: number } | null = null;
   bus.on("agent:info", (info) => { backendInfo = info; });
 
   // ── Register fenced block transform (code blocks → ContentBlock) ──
@@ -1037,7 +1037,7 @@ export default function activate(ctx: ExtensionContext): void {
    *  box's title: `ash/swift`, whichever half is known. */
   function queryModelLabel(): string | undefined {
     const backend = backendInfo?.name;
-    const model = modelDisplayName(backendInfo?.model, backendInfo?.provider, backend, getSettings().modelLabels);
+    const model = modelDisplayName(backendInfo?.model, backendInfo?.provider, backend, getSettings().modelLabels, backendInfo?.label);
     if (backend && model) return `${p.dim}${backend}/${p.reset}${p.bold}${model}${p.reset}`;
     if (model) return `${p.bold}${model}${p.reset}`;
     if (backend) return `${p.bold}${backend}${p.reset}`;

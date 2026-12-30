@@ -2,7 +2,10 @@
 
 ## Status
 
-Draft from the talk on 2026-12-27. Parts A and B are not implemented.
+Draft from the talk on 2026-12-27. Parts B1–B4 are implemented and the full
+suite passes (2026-12-30). Part A is in progress: the conversation-key helper,
+mode `share`/reset payloads and settings defaults are in place; the turn
+recorder/injector and the remaining call sites are not implemented yet.
 
 Fixed on the same day, outside this plan: the claude-code bridge now says when a
 usage limit ends an answer, and when Claude Code waits to ask the API again.

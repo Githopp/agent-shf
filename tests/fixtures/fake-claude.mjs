@@ -49,10 +49,24 @@ import * as path from "node:path";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
+const discovery = args.includes("--no-session-persistence");
+const discoveryMode = process.env.FAKE_CLAUDE_DISCOVERY ?? "none";
+const initModel = process.env.FAKE_CLAUDE_INIT_MODEL
+  ? JSON.parse(process.env.FAKE_CLAUDE_INIT_MODEL)
+  : undefined;
+if (discovery && discoveryMode === "timeout") setTimeout(() => {}, 10_000);
 const log = (record) => {
-  if (process.env.FAKE_CLAUDE_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify(record) + "\n");
+  if (process.env.FAKE_CLAUDE_LOG) {
+    fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ ...record, ...(discovery ? { discovery: true } : {}) }) + "\n");
+  }
 };
 log({ argv: args, cwd: process.cwd() });
+if (discovery && discoveryMode === "timeout") {
+  process.on("SIGTERM", () => {
+    log({ stopped: "SIGTERM" });
+    process.exit(143);
+  });
+}
 
 const flag = (name) => {
   const at = args.findIndex((a) => a === name || a.startsWith(`${name}=`));
@@ -83,6 +97,49 @@ const toolResult = (id, content, uuid) =>
 const result = (extra = {}) => send({ type: "result", subtype: "success", is_error: false, session_id: session, ...extra });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const DISCOVERY_MODELS = [
+  { value: "default", resolvedModel: "claude-opus-5-6", displayName: "Default (recommended)", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+  { value: "opus", resolvedModel: "claude-opus-5-6", displayName: "Opus 5.6", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+  { value: "sonnet", resolvedModel: "claude-sonnet-4-5", displayName: "Sonnet 4.5", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high"] },
+  { value: "haiku", resolvedModel: "claude-haiku-4-5", displayName: "Haiku 4.5", supportsEffort: null, supportedEffortLevels: null },
+  { value: "overflow", resolvedModel: "claude-overflow", displayName: "Overflow", overflow: true },
+];
+
+function answerInitialize(record) {
+  if (!discovery || record.request?.subtype !== "initialize") return;
+  if (discoveryMode === "error") {
+    process.stderr.write("boom: discovery failed\n");
+    process.exitCode = 2;
+    return;
+  }
+  if (discoveryMode === "unknown-option" && args.some((arg) => arg.startsWith("--thinking-display="))) {
+    process.stderr.write("error: unknown option '--thinking-display=summarized'\n");
+    process.exitCode = 1;
+    return;
+  }
+  if (discoveryMode !== "reply" && discoveryMode !== "unknown-option") return;
+  send({
+    type: "control_response",
+    response: {
+      subtype: "success",
+      request_id: record.request_id,
+      response: {
+        claude_code_version: "2.1.358",
+        models: DISCOVERY_MODELS,
+        account: { email: "private-account@example.invalid" },
+        stored_login_organization_uuid: "private-organization-sentinel",
+      },
+    },
+  });
+}
+
+function init() {
+  send({
+    type: "system", subtype: "init", session_id: session, cwd: process.cwd(), agents: AGENTS,
+    ...(initModel !== undefined ? { model: initModel } : {}),
+  });
+}
+
 let interrupted = false;
 let waitingForInterrupt = null;
 // The background scenario: a task runs between its first and second result.
@@ -92,7 +149,7 @@ let stdinClosed = false;
 
 async function answer(content) {
   const line = String(content).trim().split("\n").at(-1);
-  send({ type: "system", subtype: "init", session_id: session, cwd: process.cwd(), agents: AGENTS });
+  init();
   const uuid = `u-${line}`;
   switch (line) {
     case "think":
@@ -169,7 +226,7 @@ async function answer(content) {
       send({ type: "assistant", uuid: "u-sub-1", session_id: session, parent_tool_use_id: "agent-1", message: { role: "assistant", content: [{ type: "text", text: "(subagent message)" }, { type: "tool_use", id: "sub-tool-1", name: "Bash", input: { command: "ls" } }] } });
       send({ type: "user", uuid: "u-sub-2", session_id: session, parent_tool_use_id: "agent-1", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "sub-tool-1", content: "sub output", is_error: false }] } });
       send({ type: "system", subtype: "background_tasks_changed", tasks: [] });
-      send({ type: "system", subtype: "init", session_id: session, cwd: process.cwd(), agents: AGENTS });
+      init();
       text(0, "second turn. ");
       send({ type: "assistant", uuid: `${uuid}-2`, session_id: session, parent_tool_use_id: null, message: { role: "assistant", content: [{ type: "text", text: "(whole message)" }] } });
       result({ origin: { kind: "task-notification", task_id: "task-1" } });
@@ -198,7 +255,7 @@ async function answer(content) {
       send({ type: "system", subtype: "task_notification", run_id: "run-1", status: "completed", task_id: "task-1" });
       // The turn the notification starts, on this same process — also if
       // stdin closed meanwhile.
-      send({ type: "system", subtype: "init", session_id: session, cwd: process.cwd(), agents: AGENTS });
+      init();
       text(0, "second turn. ");
       send({ type: "assistant", uuid: `${uuid}-2`, session_id: session, parent_tool_use_id: null, message: { role: "assistant", content: [{ type: "text", text: "(whole message)" }] } });
       result({ origin: { kind: "task-notification", runId: "run-1", task_id: "task-1" } });
@@ -226,6 +283,7 @@ createInterface({ input: process.stdin })
       return;
     }
     log(record);
+    answerInitialize(record);
     if (record.type === "user") void answer(record.message?.content ?? "");
     if (record.type === "control_request" && record.request?.subtype === "interrupt") {
       interrupted = true;
@@ -236,6 +294,9 @@ createInterface({ input: process.stdin })
   .on("close", () => {
     stdinClosed = true;
     log({ stdinClosed: true, afterBackground: backgroundFinished });
+    // Discovery leaves naturally so its response flushes; the timeout mode
+    // stays alive until the bridge's five-second timer stops it.
+    if (discovery) return;
     // A pending background scenario outlives stdin: like claude, it waits for
     // the task and runs the turn its finish starts before leaving.
     if (!backgroundPending) process.exit(interrupted ? 1 : 0);

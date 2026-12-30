@@ -10,6 +10,8 @@ export interface AgentIdentity {
   version: string;
   model?: string;
   provider?: string;
+  /** Human-readable model name reported by the backend. */
+  label?: string;
   contextWindow?: number;
 }
 
@@ -63,6 +65,8 @@ declare module "../core/event-bus.js" {
        *  Remembered as the key of the conversation's first query: the saved
        *  conversation keeps it, and agent:get-conversations filters by it. */
       key?: string;
+      /** Whether this key's answer may be handed to other conversations. */
+      share?: boolean;
       /** Ask this ash model the same question side by side (the `>>` prompt):
        *  a second agent, read-only, on its own child host and with its own
        *  conversation. It starts from this conversation as it is before the
@@ -175,7 +179,7 @@ declare module "../core/event-bus.js" {
     "agent:steer-consumed": { text: string; id?: string; depth: number };
     "agent:steer-dropped": { texts: string[]; ids?: Array<string | undefined>; reason: "cancelled" | "aborted" };
     "agent:query": { query: string };
-    "agent:reset-session": Record<string, never>;
+    "agent:reset-session": { reason?: "new" | "switch" | "folder"; agent?: string };
     "agent:compact-request": Record<string, never>;
 
     "agent:thinking-chunk": { text: string };
@@ -281,7 +285,7 @@ declare module "../core/event-bus.js" {
     /** Set the thinking level; `persist: false` keeps it for the session
      *  only (agent modes pick one for their own queries). */
     "config:set-thinking": { level: string; persist?: boolean };
-    "config:get-thinking": { level: string; levels: string[]; supported: boolean };
+    "config:get-thinking": { level: string; levels: string[]; supported: boolean; perQuery?: boolean };
 
     "llm:request": {
       messages: unknown[];

@@ -112,7 +112,7 @@ async function main(): Promise<void> {
   const core = createCore(config);
   const { bus } = core;
 
-  let agentInfo: { name: string; version: string; model?: string; provider?: string } | null = null;
+  let agentInfo: { name: string; version: string; model?: string; provider?: string; label?: string } | null = null;
   bus.on("agent:info", (info) => {
     agentInfo = info;
     // Redraw so a bridge's late agent:info (after session.create) reaches the prompt.
@@ -238,7 +238,7 @@ async function main(): Promise<void> {
     cwd: process.cwd(),
     onShowAgentInfo: () => {
       if (agentInfo) {
-        const model = modelDisplayName(agentInfo.model, agentInfo.provider, agentInfo.name, getSettings().modelLabels);
+        const model = modelDisplayName(agentInfo.model, agentInfo.provider, agentInfo.name, getSettings().modelLabels, agentInfo.label);
         return { info: `${p.dim}${agentInfo.name}${model ? ` (${model})` : ""}${p.reset}` };
       }
       return { info: "" };

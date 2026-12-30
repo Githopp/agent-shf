@@ -92,8 +92,8 @@ export default function activate(ctx: ExtensionContext): void {
       return models.map((m) => ({
         // An id several providers serve is only unambiguous with its provider.
         value: (counts.get(m.id) ?? 0) > 1 ? `${m.id}@${m.provider}` : m.id,
-        label: m.id,
-        description: `[${m.provider}]`,
+        label: m.label ?? m.id,
+        description: `[${m.provider}]${m.label && m.label !== m.id ? ` · ${m.id}` : ""}`,
         active: !!active && m.id === active.id && m.provider === active.provider,
       }));
     },
