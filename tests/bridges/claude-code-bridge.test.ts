@@ -210,6 +210,18 @@ test("per-query context goes before the prompt", async () => {
   assert.equal(b.received()[0]!.message.content, "<shell_events>ls</shell_events>\n\nwhat did I run");
 });
 
+test("the submit's conversation options reach query-context:build", async () => {
+  const b = await load();
+  let received: unknown;
+  b.core.handlers.define("query-context:build", (options: unknown) => {
+    received = options;
+    return "";
+  });
+  const submit = { query: "q", key: "+", agent: "orchestrator", history: false, share: false };
+  await ask(b, submit);
+  assert.deepEqual(received, submit);
+});
+
 test("thinking streams to agent:thinking-chunk", async () => {
   const b = await load();
   await ask(b, { query: "think" });
@@ -589,6 +601,22 @@ test("agent:get-prompts and agent:rewind answer per agent; agent:reset-session c
   assert.deepEqual(prompts("orchestrator"), []);
   await ask(b, { query: "after reset" });
   assert.equal(flag(b.argv(), "--resume"), undefined);
+});
+
+test("a targeted reset clears one agent and leaves the plain session running", async () => {
+  const b = await load();
+  await ask(b, { query: "plain one" });
+  await ask(b, { query: "agent one", agent: "orchestrator" });
+  const prompts = (agent?: string) =>
+    b.bus.emitPipe("agent:get-prompts", { prompts: [], ...(agent ? { agent } : {}) }).prompts as Array<{ text: string }>;
+
+  b.bus.emit("agent:reset-session", { reason: "new", agent: "orchestrator" });
+  assert.deepEqual(prompts().map((prompt) => prompt.text), ["plain one"]);
+  assert.deepEqual(prompts("orchestrator"), []);
+  await ask(b, { query: "plain two" });
+  assert.equal(flag(b.argv(), "--resume"), "sess-new");
+  await ask(b, { query: "agent two", agent: "orchestrator" });
+  assert.equal(flag(b.argv(), "--resume"), undefined, "only the targeted agent starts fresh");
 });
 
 test("backend:agents is [] before a query and the init's list after one; the setting limits it", async () => {

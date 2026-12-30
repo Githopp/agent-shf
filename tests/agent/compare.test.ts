@@ -40,12 +40,14 @@ function harness(respond?: (request: any, client: string) => Reply, options: Har
   const forks: Array<{ client: string; overrides: Record<string, unknown> }> = [];
   const reconfigures: Array<{ client: string; config: Record<string, unknown> }> = [];
   let queryContextCalls = 0;
+  const queryContextOptions: unknown[] = [];
   let forkCount = 0;
   handlers.define("cwd", () => options.cwd ?? process.cwd());
   handlers.define("dynamic-context:build", () => "");
   handlers.define("system-prompt:build", () => "test system");
-  handlers.define("query-context:build", () => {
+  handlers.define("query-context:build", (submit: unknown) => {
     queryContextCalls++;
+    queryContextOptions.push(submit);
     return options.queryContext ? options.queryContext() : "";
   });
   handlers.define("agent:file-read-cache", () => new Map());
@@ -99,7 +101,11 @@ function harness(respond?: (request: any, client: string) => Reply, options: Har
     ...(options.saveConversations ? { saveConversations: true } : {}),
   });
   loop.wire();
-  return { loop, bus, requests, forks, reconfigures, queryContextCalls: () => queryContextCalls };
+  return {
+    loop, bus, requests, forks, reconfigures,
+    queryContextCalls: () => queryContextCalls,
+    queryContextOptions: () => queryContextOptions,
+  };
 }
 
 const lastUser = (request: any): string => {
@@ -171,6 +177,8 @@ interface Submit {
   terminalOnly?: boolean;
   jail?: boolean;
   thinking?: string;
+  agent?: string;
+  history?: boolean;
 }
 
 /** Submit a question and wait for the first agent's turn to end. */
@@ -234,6 +242,21 @@ test("a compare question asks both agents the same thing; the second is not a qu
   assert.deepEqual(loop.snapshot().messages.map((m) => m.role), ["user", "assistant"]);
   // The second agent is not a quest, not in the prompts, not in the conversation.
   assert.deepEqual(quests(bus).map((q) => q.id), ["main"]);
+  await loop.dispose();
+});
+
+test("ash passes the conversation identity and history choice to query-context:build", async () => {
+  const { loop, bus, queryContextOptions } = harness(() => "answer", {
+    models: MODELS,
+    endpoints: ENDPOINTS,
+  });
+  const mainDone = processingDone(bus);
+  await submit(bus, mainDone, { query: "q", agent: "orchestrator", history: false });
+  assert.deepEqual(queryContextOptions(), [{
+    terminalOnly: false,
+    agent: "orchestrator",
+    history: false,
+  }]);
   await loop.dispose();
 });
 

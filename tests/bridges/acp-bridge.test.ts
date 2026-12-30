@@ -78,9 +78,9 @@ async function load(env: Record<string, string> = {}, opts: { context?: string; 
 }
 
 /** Submit and wait until the turn is over. */
-async function ask(b: Loaded, query: string): Promise<void> {
+async function ask(b: Loaded, query: string | Record<string, unknown>): Promise<void> {
   const before = b.of("agent:processing-done").length;
-  b.bus.emit("agent:submit", { query });
+  b.bus.emit("agent:submit", (typeof query === "string" ? { query } : query) as never);
   await waitFor(() => b.of("agent:processing-done").length > before);
 }
 
@@ -135,6 +135,18 @@ test("a prompt streams text and thinking, with the shell context in front of the
 
   await ask(b, "echo");
   assert.equal(b.of("agent:response-done").at(-1).response, "<shell_events>ls</shell_events>\n\necho");
+});
+
+test("the submit's conversation options reach query-context:build", async () => {
+  const b = await load();
+  let received: unknown;
+  b.core.handlers.define("query-context:build", (options: unknown) => {
+    received = options;
+    return "";
+  });
+  const submit = { query: "hi", key: ">", history: false, share: false };
+  await ask(b, submit);
+  assert.deepEqual(received, submit);
 });
 
 test("tool calls: permission allowed once, output and edits reported", async () => {
@@ -217,7 +229,7 @@ test("after a cd the next query opens a new session there, bringing recent comma
   const sessions = b.received().filter((m) => m.method === "session/new").map((m) => m.params.cwd);
   assert.equal(sessions.length, 2);
   assert.equal(sessions[1], elsewhere);
-  assert.equal(b.of("agent:reset-session").length, 1, "shell-context hears of the new conversation");
+  assert.deepEqual(b.of("agent:reset-session"), [{ reason: "folder" }], "shell-context hears why the conversation changed");
   assert.match(b.of("ui:info").at(-1).message, /new session in/);
   const prompts = b.received().filter((m) => m.method === "session/prompt").map((m) => m.params.sessionId);
   assert.deepEqual(prompts, ["s1", "s2"]);

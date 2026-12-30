@@ -7,6 +7,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { getSettings } from "../core/settings.js";
 import { spillOutput } from "../utils/shell-output-spill.js";
 import { projectRoot } from "../utils/project-root.js";
+import { conversationKey } from "./conversation.js";
 
 // The cwd notes apply only under the shell frontend: there the agent works in the
 // project folder taken when its prompt opened, while the user's shell moves on.
@@ -68,11 +69,10 @@ export default function activate(ctx: ExtensionContext): void {
   const agentCwd = (): string => agentFolder ?? rootOf(shellCwd);
   let agentShellActive = false;
   let nextUserExcluded = false;
-  /** Per backend (null: none named), the newest exchange id that backend's
-   *  conversation has seen. No entry: a conversation that has seen no command
-   *  yet — a new one, or one just reset. Each backend keeps its own place,
-   *  since its conversation lives on while another one answers. */
-  const seenUpTo = new Map<string | null, number>();
+  /** Per backend + agent, the newest exchange id that conversation has seen.
+   *  No entry: a conversation that has seen no command yet — a new one, or one
+   *  just reset. Each conversation keeps its own place while another answers. */
+  const seenUpTo = new Map<string, number>();
   /** Set by a folder-agent mode (history off) for its next query only. */
   let skipNext = false;
   ctx.define("shell:skip-history-once", () => { skipNext = true; });
@@ -81,14 +81,32 @@ export default function activate(ctx: ExtensionContext): void {
    *  refused leaves nothing behind but the command you wanted seen. */
   let askedAbout: number | null = null;
   ctx.define("shell:show-last-command-once", () => { askedAbout = exchanges.at(-1)?.id ?? null; });
+  /** The newest shell exchange id, for ordering another agent's turn after it. */
+  ctx.define("shell:latest-command-id", () => exchanges.at(-1)?.id ?? 0);
 
   /** The backend answering now; null when none is named. */
   const backendNow = (): string | null =>
     (ctx.call("backend:active") as { name?: string } | null | undefined)?.name ?? null;
+  const agentOf = (options: unknown): string | undefined =>
+    typeof options === "object" && options !== null && typeof (options as { agent?: unknown }).agent === "string"
+      ? (options as { agent: string }).agent
+      : undefined;
+  const conversationNow = (options: unknown): string => conversationKey(backendNow(), agentOf(options));
 
-  // A reset drops one conversation, the one answering now: the others still
-  // hold theirs, so what they have seen stays marked.
-  bus.on("agent:reset-session", () => { seenUpTo.delete(backendNow()); });
+  // A targeted reset drops one agent's conversation. A legacy reset without an
+  // agent drops every conversation of the backend answering now; other
+  // backends keep what they have seen.
+  bus.on("agent:reset-session", (event) => {
+    const backend = backendNow();
+    if (typeof event?.agent === "string") {
+      seenUpTo.delete(conversationKey(backend, event.agent));
+      return;
+    }
+    for (const key of seenUpTo.keys()) {
+      const [name] = JSON.parse(key) as [string | null, string | null];
+      if (name === backend) seenUpTo.delete(key);
+    }
+  });
 
   /** The id after which a conversation that has seen nothing starts: the last
    *  `shellHistoryWindow` user commands, also ones another backend already saw,
@@ -158,15 +176,18 @@ export default function activate(ctx: ExtensionContext): void {
   // attaches `ctx.agent`, so the sugar isn't available yet.
   ctx.advise("query-context:build", (next, ...args) => {
     const base = next(...args) as string;
-    const backend = backendNow();
-    // No mark for this backend: this query opens a conversation that has seen
-    // none of the commands, so it starts at the recent window — another
-    // backend's place is no help, it saw them from its own turn.
-    const from = seenUpTo.get(backend) ?? historyStart();
-    // With history off (skipNext) the conversation is meant not to see the
-    // fresh ones, so they count as sent.
+    const conversation = conversationNow(args[0]);
+    // No mark for this conversation: this query opens one that has seen none
+    // of the commands, so it starts at the recent window — another
+    // conversation's place is no help, it saw them from its own turn.
+    const from = seenUpTo.get(conversation) ?? historyStart();
+    // With history off the conversation is meant not to see the fresh ones,
+    // so they count as sent. Modes use skipNext; direct submitters can pass
+    // history: false with the same meaning.
+    const historyOff = skipNext || (typeof args[0] === "object" && args[0] !== null
+      && (args[0] as { history?: unknown }).history === false);
     const fresh = exchanges.filter((ex) => ex.source === "user"
-      && (ex.id === askedAbout || (!skipNext && ex.id > from)));
+      && (ex.id === askedAbout || (!historyOff && ex.id > from)));
     skipNext = false;
     askedAbout = null;
     let shellEvents = "";
@@ -178,9 +199,9 @@ export default function activate(ctx: ExtensionContext): void {
         : fresh.map(formatExchangeTruncated).filter(Boolean).join("\n");
       if (text) shellEvents = `<shell_events>\n${text}\n</shell_events>`;
     }
-    // Whatever came of it, this backend's conversation has now seen up to
-    // here: it was shown the fresh ones, and the skipped ones count as sent.
-    seenUpTo.set(backend, exchanges.at(-1)?.id ?? 0);
+    // Whatever came of it, this conversation has now seen up to here: it was
+    // shown the fresh ones, and the skipped ones count as sent.
+    seenUpTo.set(conversation, exchanges.at(-1)?.id ?? 0);
     const part = [ownsAgentCwd ? cwdContext(agentCwd(), shellCwd) : "", shellEvents]
       .filter(Boolean).join("\n");
     return [base, part].filter(Boolean).join("\n\n");

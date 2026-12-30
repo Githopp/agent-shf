@@ -339,6 +339,44 @@ test("shellHistoryWindow 0: a fresh conversation starts with no earlier commands
   assert.doesNotMatch(captureQueryContext(core), /<shell_events>/);
 }));
 
+test("agents of one backend have independent shell cursors: + gets what - already saw", withWindow(10, async () => {
+  const { core } = setup();
+  const activate = withTwoBackends(core);
+  await activate("claude-code");
+  run(core, "make");
+  assert.match(callWith(core, { agent: "" }), /\$ make/, "the plain conversation sees make");
+  const plus = callWith(core, { agent: "orchestrator" });
+  assert.match(plus, /\$ make/, "the orchestrator's first conversation gets the recent window too");
+
+  run(core, "ls");
+  const plainNext = callWith(core, { agent: "" });
+  assert.match(plainNext, /\$ ls/);
+  assert.doesNotMatch(plainNext, /\$ make/, "the plain conversation already saw make");
+  const plusNext = callWith(core, { agent: "orchestrator" });
+  assert.match(plusNext, /\$ ls/);
+  assert.doesNotMatch(plusNext, /\$ make/, "the orchestrator saw make on its first query");
+
+  const another = callWith(core, { agent: "reviewer" });
+  assert.match(another, /\$ make[\s\S]*\$ ls/, "a different agent is another new conversation");
+}));
+
+test("a targeted reset clears only that agent's shell cursor", withWindow(10, async () => {
+  const { core } = setup();
+  const activate = withTwoBackends(core);
+  await activate("claude-code");
+  run(core, "make");
+  assert.match(callWith(core, { agent: "" }), /\$ make/);
+  assert.match(callWith(core, { agent: "orchestrator" }), /\$ make/);
+  run(core, "ls");
+
+  core.bus.emit("agent:reset-session", { reason: "new", agent: "orchestrator" });
+  const reset = callWith(core, { agent: "orchestrator" });
+  assert.match(reset, /\$ make[\s\S]*\$ ls/, "the reset agent gets the recent window again");
+  const plain = callWith(core, { agent: "" });
+  assert.match(plain, /\$ ls/);
+  assert.doesNotMatch(plain, /\$ make/, "the plain agent's cursor was left alone");
+}));
+
 // ── Terminal-only queries (the `?` key, no tools) ─────────────────
 
 function numbered(prefix: string, count: number): string {

@@ -710,7 +710,8 @@ export default function activate(ctx: ExtensionContext): void {
     typed.get(sent) ?? (sent.replace(/^(?:\s*<([A-Za-z_][\w-]*)\b[^>]*>[\s\S]*?<\/\1>)+/, "").trim() || sent);
 
   const wireListeners = () => {
-    const onSubmit = async ({ query, systemPrompt, jail, readOnly }: any) => {
+    const onSubmit = async (e: any) => {
+      const { query, systemPrompt, jail, readOnly } = e;
       runPrompt = systemPrompt?.text ? systemPrompt : undefined;
       const dir = cwd();
       const want = jailWant(jail, readOnly);
@@ -758,7 +759,7 @@ export default function activate(ctx: ExtensionContext): void {
       }
 
       // Inline producers raw — outputs already self-tag (<shell_events>...).
-      const ctxText = String(call("query-context:build") ?? "").trim();
+      const ctxText = String(call("query-context:build", e) ?? "").trim();
       const final = ctxText ? `${ctxText}\n\n${query}` : query;
       typed.set(final, query);
 

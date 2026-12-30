@@ -36,3 +36,15 @@ test("a key set to undefined is removed, also inside a nested object", () => {
   assert.equal(updateSettings({ agentModes: { "?": { backend: undefined }, "@": undefined } }), true);
   assert.deepEqual(JSON.parse(readFileSync(file, "utf-8")), { agentModes: { "?": { label: "explain" } } });
 });
+
+test("an agent mode's share false survives merges and can be removed", () => {
+  writeFileSync(file, JSON.stringify({ agentModes: { "#": { label: "local", share: false } } }));
+  assert.equal(updateSettings({ agentModes: { "#": { backend: "ash" } } }), true);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf-8")), {
+    agentModes: { "#": { label: "local", share: false, backend: "ash" } },
+  });
+  assert.equal(updateSettings({ agentModes: { "#": { share: undefined } } }), true);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf-8")), {
+    agentModes: { "#": { label: "local", backend: "ash" } },
+  });
+});

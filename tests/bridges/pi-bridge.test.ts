@@ -324,6 +324,18 @@ test("pi gets suggest_command: it stages the command at the shell prompt", async
   assert.deepEqual(b.of("agent:tool-started").map((s) => s.title), ["suggest_command"]);
 });
 
+test("the submit's conversation options reach query-context:build", async () => {
+  const b = await load();
+  let received: unknown;
+  b.core.handlers.define("query-context:build", (options: unknown) => {
+    received = options;
+    return "";
+  });
+  const submit = { query: "first", key: ">", history: false, share: false };
+  await ask(b, submit);
+  assert.deepEqual(received, submit);
+});
+
 test("pi lists the prompts you typed (without the shell context) and goes back with fork", async () => {
   const b = await load({ context: "<shell_events>\n$ ls\n</shell_events>" });
   await ask(b, { query: "first" });

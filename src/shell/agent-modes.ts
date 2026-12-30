@@ -1316,6 +1316,7 @@ export function registerAgentModes(
           // agent:get-conversations lists it under that same key.
           key: mode.trigger,
           ...(!mode.share ? { share: false } : {}),
+          ...(!state.history ? { history: false } : {}),
           ...(state.thinking && perQuery ? { thinking: state.thinking } : {}),
           ...(!compare && state.agent ? { agent: state.agent } : {}),
           ...(readOnly ? { readOnly: true } : {}),

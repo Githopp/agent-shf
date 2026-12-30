@@ -67,6 +67,9 @@ declare module "../core/event-bus.js" {
       key?: string;
       /** Whether this key's answer may be handed to other conversations. */
       share?: boolean;
+      /** False for a folder agent: neither shell nor other-agent history is
+       *  injected, and the turns that were eligible count as sent. */
+      history?: boolean;
       /** Ask this ash model the same question side by side (the `>>` prompt):
        *  a second agent, read-only, on its own child host and with its own
        *  conversation. It starts from this conversation as it is before the

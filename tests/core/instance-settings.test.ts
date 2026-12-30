@@ -52,6 +52,7 @@ test("factory uses cloned defaults, not global file, env, or overlay values", ()
     assert.equal(a.get().autoCompact, true);
     assert.equal(a.get().autoCompactThreshold, 0.5);
     assert.equal(a.get().defaultBackend, "ash");
+    assert.equal(a.get().agentHistoryTurns, 3);
     assert.equal(a.get().diffMaxLines, Infinity);
     a.get().extensions.push("leak");
     a.get().coreTools.push("leak");

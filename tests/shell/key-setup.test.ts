@@ -553,7 +553,7 @@ test("/<key> opens the key's menu: print first, then the rows /settings keys <ke
 
 test("/<key> print draws the whole card — every line of the prompt — then the key's settings.json entry", async () => {
   const lines = Array.from({ length: 10 }, (_, i) => `Line ${i + 1} of the prompt.`);
-  const entry = { label: "fix", backend: "claude-code", systemPrompt: lines.join("\n") };
+  const entry = { label: "fix", backend: "claude-code", systemPrompt: lines.join("\n"), share: false };
   const s = await setup({ "-": entry });
   s.runKey("-", "print");
   const printed = strip(s.infos.at(-1)!);
@@ -561,6 +561,7 @@ test("/<key> print draws the whole card — every line of the prompt — then th
   assert.match(printed, /model\s+the backend's current model/);
   assert.match(printed, /access\s+read-write/);
   assert.match(printed, /history\s+on/);
+  assert.match(printed, /shares\s+no/);
   assert.match(printed, /colour\s+■/);
   assert.match(printed, /prompt\s+adds to the backend's own:/);
   for (const line of lines) assert.ok(printed.includes(line), `the whole prompt, no cut: ${line}`);
@@ -578,6 +579,7 @@ test("/<key> print of a key without an entry says so; an alias prints its own en
   const builtin = strip(s.infos.at(-1)!);
   assert.match(builtin, /agentModes\[">"\]: none — the built-in key/);
   assert.match(builtin, /keys\s+>, also #/);
+  assert.match(builtin, /shares\s+yes/);
 
   s.runKey("#", "print");
   const alias = strip(s.infos.at(-1)!);

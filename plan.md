@@ -2,16 +2,15 @@
 
 ## Status
 
-Draft from the talk on 2026-12-27. Parts B1–B4 are implemented and the full
-suite passes (2026-12-30). Part A is in progress: the conversation-key helper,
-mode `share`/reset payloads and settings defaults are in place; the turn
-recorder/injector and the remaining call sites are not implemented yet.
+Draft from the talk on 2026-12-27. Parts A1–A6 and B1–B4 are implemented and
+the full suite passes (2026-12-30): 1,545 passed, 0 failed, 15 skipped. Rollout
+step 6 (documentation) is in progress. Owner steps 7–8 have not been done.
 
 Fixed on the same day, outside this plan: the claude-code bridge now says when a
 usage limit ends an answer, and when Claude Code waits to ask the API again.
 
-Until part A exists, a note in the owner's `claude-terminal.txt` (the prompt of
-the `-` key) tells Claude where ash saves its conversations.
+The owner's pre-part-A note in `claude-terminal.txt` (the prompt of the `-`
+key) still tells Claude where ash saves its conversations; owner step 8 replaces it.
 
 The plan has two parts. They do not depend on each other:
 

@@ -14,7 +14,15 @@ function captureModes() {
   const bus = new EventBus();
   const modes: InputModeConfig[] = [];
   const switches: Array<{ id: string; provider: string; persist?: boolean }> = [];
-  const submits: Array<{ query: string; readOnly?: boolean; terminalOnly?: boolean; thinking?: string; agent?: string }> = [];
+  const submits: Array<{
+    query: string;
+    readOnly?: boolean;
+    terminalOnly?: boolean;
+    thinking?: string;
+    agent?: string;
+    history?: boolean;
+    share?: boolean;
+  }> = [];
   /** Queries sent with the built-in terminal-helper (or, terminal-only, the
    *  explainer) prompt; `submits` leaves that prompt out so the other tests
    *  compare only what they are about. */
@@ -835,6 +843,7 @@ test("h:off: a folder agent — no shell history, and a new conversation each ti
   agent!.onSubmit("one", h.bus);
   agent!.onSubmit("two", h.bus);
   assert.deepEqual(h.history, ["skip", "submit", "skip", "submit"]);
+  assert.deepEqual(h.submits.map((submit) => submit.history), [false, false]);
 
   picker.focus!(-1);
   picker.focus!(-1);
@@ -842,6 +851,24 @@ test("h:off: a folder agent — no shell history, and a new conversation each ti
   assert.deepEqual(segmentTexts(picker), ["[h:on]", "rw"]);
   agent!.onSubmit("three", h.bus);
   assert.deepEqual(h.history.slice(4), ["reset", "submit"], "history back on: fresh conversation, with history");
+});
+
+test("share false stays out of the submit's defaults and is shown on the mode card", async () => {
+  const h = withBackends({ active: "ash" });
+  const modes = registerAgentModes(h.bus, resolveAgentModes({
+    agentModes: { "#": { share: false } },
+  }), { presets: [], call: h.call });
+  const local = modes.find((mode) => mode.trigger === "#")!;
+  const plain = modes.find((mode) => mode.trigger === ">")!;
+  assert.match(local.picker!()!.card!(80).map(strip).join("\n"), /shares\s+no/);
+  assert.match(plain.picker!()!.card!(80).map(strip).join("\n"), /shares\s+yes/);
+
+  local.onSubmit("local only", h.bus);
+  await flush();
+  assert.equal(h.submits[0]!.share, false);
+  plain.onSubmit("shared", h.bus);
+  await flush();
+  assert.equal(h.submits[1]!.share, undefined, "the default keeps the old submit shape");
 });
 
 // ── a folder change starts a new conversation ──────────────────────

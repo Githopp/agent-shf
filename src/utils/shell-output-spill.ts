@@ -7,7 +7,7 @@
  * text via `read_file` on demand. The session dir is removed on process
  * exit; stale dirs from dead processes are swept lazily on first use.
  */
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,7 +19,8 @@ let cleanupRegistered = false;
 export function getSessionDir(): string {
   if (sessionDir) return sessionDir;
   sessionDir = join(tmpdir(), `${DIR_PREFIX}${process.pid}`);
-  mkdirSync(sessionDir, { recursive: true });
+  mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
+  chmodSync(sessionDir, 0o700);
   sweepStaleDirs();
   if (!cleanupRegistered) {
     cleanupRegistered = true;
@@ -36,9 +37,10 @@ export function getSessionDir(): string {
   return sessionDir;
 }
 
-export function spillOutput(id: number, text: string): string {
-  const path = join(getSessionDir(), `${id}.out`);
-  writeFileSync(path, text);
+export function spillOutput(id: number, text: string, namespace: "shell" | "agent" = "shell"): string {
+  const path = join(getSessionDir(), `${namespace === "agent" ? "agent-" : ""}${id}.out`);
+  writeFileSync(path, text, { mode: 0o600 });
+  chmodSync(path, 0o600);
   return path;
 }
 

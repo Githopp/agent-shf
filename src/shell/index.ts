@@ -13,6 +13,7 @@ import { FloatingPanel, type FloatingPanelConfig } from "../utils/floating-panel
 import { setPalette } from "../utils/palette.js";
 import * as streamTransform from "../utils/stream-transform.js";
 import activateShellContext from "./shell-context.js";
+import activateAgentContext from "./agent-context.js";
 import activateTuiRenderer from "./tui-renderer.js";
 import { activateSidePanels } from "./side-panels.js";
 import { activateCompareView } from "./compare-view.js";
@@ -122,6 +123,7 @@ export function registerShellHandlers(ctx: ExtensionContext): void {
   ctx.define("turn-dock", (): TurnDock | null => null);
 
   activateShellContext(ctx);
+  activateAgentContext(ctx);
   activateTuiRenderer(ctx);
   activateSidePanels(ctx);
   activateCompareView(ctx);

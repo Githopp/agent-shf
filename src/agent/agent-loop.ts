@@ -47,7 +47,13 @@ type PendingToolCall = ProtocolPendingToolCall;
  *  (agent:submit `key`) — remembered when it is the conversation's first
  *  query — and the compare ticket of a `>>` question (agent:submit `compare`),
  *  handed to the second agent once this run's context is built. */
-type RunOptions = AgentRunOptions & { thinking?: string; key?: string; compareTicket?: CompareTicket };
+type RunOptions = AgentRunOptions & {
+  thinking?: string;
+  key?: string;
+  agent?: string;
+  historyEnabled?: boolean;
+  compareTicket?: CompareTicket;
+};
 
 /** Reject on abort; orphaned `p` keeps running but its result is dropped. */
 function raceAbort<T>(start: () => Promise<T> | T, signal: AbortSignal): Promise<T> {
@@ -379,7 +385,7 @@ export class AgentLoop implements AgentBackend {
     });
 
 
-    on("agent:submit", ({ query, images, readOnly, terminalOnly, jail, systemPrompt, thinking, key, compare }) => {
+    on("agent:submit", ({ query, images, readOnly, terminalOnly, jail, systemPrompt, thinking, key, agent, history, compare }) => {
       // A question without `compare` ends the second agent; one with it owes
       // exactly one agent:compare-done, whatever happens to the question.
       let compareTicket: CompareTicket | undefined;
@@ -410,6 +416,8 @@ export class AgentLoop implements AgentBackend {
         ...(thinking && (REASONING_LEVELS as readonly string[]).includes(thinking) ? { thinking } : {}),
         // The mode's key, remembered when this is the conversation's first query.
         key,
+        agent,
+        ...(history === false ? { historyEnabled: false } : {}),
         ...(jailed ? { jail: jailed } : {}),
         ...(systemPrompt?.mode === "replace" ? { systemPrompt: systemPrompt.text } : {}),
         ...(systemPrompt?.mode === "append" ? { appendSystemPrompt: systemPrompt.text } : {}),
@@ -928,7 +936,7 @@ export class AgentLoop implements AgentBackend {
   private async submitLegacy(
     query: string,
     images?: ImageContent[],
-    modeOptions: Pick<RunOptions, "readOnly" | "terminalOnly" | "jail" | "systemPrompt" | "appendSystemPrompt" | "thinking" | "key" | "compareTicket"> = {},
+    modeOptions: Pick<RunOptions, "readOnly" | "terminalOnly" | "jail" | "systemPrompt" | "appendSystemPrompt" | "thinking" | "key" | "agent" | "historyEnabled" | "compareTicket"> = {},
   ): Promise<void> {
     const submission = ++this.legacySubmission;
     const ticket = modeOptions.compareTicket;
@@ -2005,6 +2013,9 @@ export class AgentLoop implements AgentBackend {
       // per-request <dynamic_context> wrapped on the trailing message.
       const queryContext = ((this.handlers.call("query-context:build", {
         terminalOnly: options.terminalOnly === true,
+        ...(options.agent !== undefined ? { agent: options.agent } : {}),
+        ...(options.historyEnabled === false ? { history: false } : {}),
+        ...(options.jail ? { jail: options.jail } : {}),
       }) as string) ?? "").trim();
       const userContent = queryContext
         ? `<query_context>\n${queryContext}\n</query_context>\n\n${query}`

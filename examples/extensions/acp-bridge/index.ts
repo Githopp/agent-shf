@@ -69,6 +69,7 @@ interface SubmitEvent {
   terminalOnly?: boolean;
   jail?: boolean | Json;
   systemPrompt?: unknown;
+  history?: boolean;
 }
 
 /** What the host's `sandbox:jail-spawn` gives back (see agent-sh's jail-harness.ts). */
@@ -662,7 +663,7 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
         // A session cannot move: a new one in the new directory. The reset
         // tells shell-context to bring your recent commands along.
         session = null;
-        bus.emit("agent:reset-session", {});
+        bus.emit("agent:reset-session", { reason: "folder" });
         bus.emit("ui:info", { message: `(${name}: new session in ${dir})` });
       }
       // A jail is fixed when the process starts: another one (j, r or w
@@ -677,7 +678,7 @@ function registerAgent(ctx: ExtensionContext, name: string, command: string[], e
         bus.emit("ui:info", { message: `(${name}: restarting ${where})` });
       }
       if (!session) await Promise.race([openSession(dir, want), current.failed]);
-      const ctxText = String(call("query-context:build") ?? "").trim();
+      const ctxText = String(call("query-context:build", e) ?? "").trim();
       // What the session was told about a jail, when that changed.
       let jailText = "";
       if (jailed && session!.told !== want.key) jailText = jailNote(want);

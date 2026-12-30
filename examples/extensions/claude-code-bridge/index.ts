@@ -92,6 +92,8 @@ interface SubmitEvent {
   thinking?: string;
   /** Whether this key's answer may be handed to other conversations. */
   share?: boolean;
+  /** False keeps shell and other-agent history out of this query. */
+  history?: boolean;
 }
 
 /** One Claude Code session per agent: its id, your prompts in it and where

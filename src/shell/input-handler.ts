@@ -361,7 +361,7 @@ export class InputHandler {
     this.handlers.define("input:new-conversation", (): void => {
       const mode = this.slashCommand?.mode ?? this.activeMode;
       if (mode?.newConversation) mode.newConversation();
-      else this.bus.emit("agent:reset-session", {});
+      else this.bus.emit("agent:reset-session", { reason: "new" });
     });
 
     // A `/command` opens a file in an editor: once the command is over, the
