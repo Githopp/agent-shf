@@ -4,6 +4,9 @@ title: The Agent Tools of the Factory
 state: plan
 created_at: 2026-12-29T18:16:38Z
 proposed_by: The factory
+session: 3d956d6d-2f78-4a4b-a263-d11f963bd0b7
+session_of: pi
+heard: 0
 ---
 
 ## Note
@@ -36,5 +39,89 @@ The jail of the agent does not show the folder of the factory, so it can not loc
 is. The last message tells the owner to run `nix flake lock` in the project after Ship.
 
 ## Plan
+
+## Goal
+
+The agent-sh devshell gets `factory-ws` (an agent in its own jj workspace and
+jail) and `factory-lab` (a NixOS VM for agents) on `PATH` from a new `factory`
+input in `flake.nix`. They are the factory's own store paths, so
+`nix flake update factory` brings new ones. The other systems and the rest of
+the flake stay as they are. `flake.lock` is not part of this change.
+
+## Steps
+
+1. Add the input next to `nixpkgs`, without `follows`:
+
+   ```nix
+   # The agent tools of the factory; no `follows`, so they keep the factory's
+   # inputs and the same store paths as the factory.
+   inputs.factory.url = "git+file:///home/one/projects/factory?ref=HEAD";
+   ```
+
+2. Let `outputs` see it: `inputs@{ self, nixpkgs, ... }:` and use
+   `inputs.factory.packages.${system}`.
+
+3. Add the tools to the default devshell after the existing entries:
+
+   ```nix
+   # The factory publishes its packages for x86_64-linux only.
+   ++ pkgs.lib.optionals (system == "x86_64-linux") [
+     inputs.factory.packages.${system}.factory-ws
+     inputs.factory.packages.${system}.factory-lab
+   ];
+   ```
+
+   `mkShell` puts them before the host's own commands, so the devshell's
+   `factory-lab` wins over the system's. The guard keeps `aarch64-linux` and
+   the Darwin systems evaluating.
+
+4. Commit only `flake.nix` with a message like
+   `agent: devshell takes factory-ws and factory-lab from the factory input`,
+   then `git branch -f main HEAD`. Do not push, do not run jj for the bookmark
+   move, and do not run `nix flake lock` in the jail.
+
+## Not part of it
+
+- `flake.lock`: the jail does not see `/home/one/projects/factory`, so the
+  owner runs `nix flake lock` in the project after Ship and commits the lock;
+  it will list the factory and its inputs. Before that, use
+  `--no-write-lock-file`.
+- `agent-tools/` and its inputs (`jail-nix`, `llm-agents`, `pi`, `microvm`):
+  this project never had them; `flake.nix` has only `nixpkgs`.
+- Renames: `CLAUDE.md`, the only agent rules here, never mentions `agent-ws`
+  or `lab`, so there is nothing to rename; no new `AGENTS.md` and no other
+  docs.
+- No `follows` for `factory`, no nixpkgs update, no changes to packages, apps,
+  overlays, CI or the project's own jail.
+
+## Check
+
+1. Static: `git diff --check`; `git diff --stat` shows only `flake.nix`;
+   `git status --short flake.lock` is empty.
+2. Before Ship, with a factory source from the store, evaluate the devshell
+   without writing the lock:
+
+   ```bash
+   src=$(ls -d /nix/store/*-source | while read -r d; do
+     [ -f "$d/nix/tools/factory-ws.sh" ] && echo "$d"
+   done | tail -1)
+   nix develop --no-write-lock-file --override-input factory "path:$src" \
+     -c sh -c 'command -v factory-ws && command -v factory-lab && factory-ws help >/dev/null && factory-lab help >/dev/null'
+   ```
+
+   Both paths must be the factory's store paths. Also check that the other
+   systems still evaluate:
+
+   ```bash
+   nix eval --no-write-lock-file --override-input factory "path:$src" --raw .#devShells.aarch64-linux.default.name
+   nix eval --no-write-lock-file --override-input factory "path:$src" --raw .#devShells.aarch64-darwin.default.name
+   ```
+
+3. After Ship, the owner runs `nix flake lock` in the project, then:
+   - `nix develop -c sh -c 'command -v factory-ws && command -v factory-lab && factory-ws help >/dev/null && factory-lab help >/dev/null'`
+   - `nix develop -c npm test` (the suite is unchanged; this proves the
+     devshell still works).
+   - In fish: `nix develop -c fish -c 'command -v factory-ws; command -v factory-lab'`.
+   - `nix eval .#devShells.aarch64-linux.default.name` still works.
 
 ## Talk
