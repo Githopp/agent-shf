@@ -3,8 +3,12 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
+  # The agent tools of the factory; no `follows`, so they keep the factory's
+  # inputs and the same store paths as the factory.
+  inputs.factory.url = "git+file:///home/one/projects/factory?ref=HEAD";
+
   outputs =
-    { self, nixpkgs }:
+    inputs@{ self, nixpkgs, ... }:
     let
       systems = [
         "x86_64-linux"
@@ -55,6 +59,11 @@
               pkgs.bubblewrap
               pkgs.passt
               pkgs.iproute2
+            ]
+            # The factory publishes its packages for x86_64-linux only.
+            ++ pkgs.lib.optionals (system == "x86_64-linux") [
+              inputs.factory.packages.${system}.factory-ws
+              inputs.factory.packages.${system}.factory-lab
             ];
             shellHook = ''
               echo "agent-sh dev shell — node $(node --version), rg $(rg --version | head -1)"
