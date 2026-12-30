@@ -25,7 +25,6 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         rec {
-          agent-sh = pkgs.callPackage ./nix/agent-sh.nix { src = self; };
           pi-bridge = pkgs.callPackage ./nix/pi-bridge.nix { src = self; };
           claude-code-bridge = pkgs.callPackage ./nix/claude-code-bridge.nix { src = self; };
           acp-bridge = pkgs.callPackage ./nix/acp-bridge.nix { src = self; };
