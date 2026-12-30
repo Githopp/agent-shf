@@ -1,10 +1,15 @@
 ---
 ticket: ticket-a12c-2026-12-30-agents-that-know-of-each-other
 title: "Agents that know of each other: Plan"
-state: working
+state: ready
 created_at: 2026-12-30T00:01:20Z
 from: plan.md
 worked: true
+session: 5dd006cd-9053-4e44-ad22-2cd4a9f05245
+session_of: claude
+heard: 0
+effort_ran: xhigh
+why: You stopped claude.
 ---
 
 ## Note
