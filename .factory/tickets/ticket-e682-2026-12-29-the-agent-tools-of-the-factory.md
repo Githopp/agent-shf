@@ -1,7 +1,7 @@
 ---
 ticket: ticket-e682-2026-12-29-the-agent-tools-of-the-factory
 title: The Agent Tools of the Factory
-state: proposed
+state: note
 created_at: 2026-12-29T18:16:38Z
 proposed_by: The factory
 ---
