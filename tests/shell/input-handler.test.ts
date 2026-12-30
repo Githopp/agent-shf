@@ -592,6 +592,71 @@ test("pasted text starting with a trigger goes to the shell, bracketed or not", 
   assert.ok(h.ptyWrites.includes('"'), "the pasted quote reached the shell");
 });
 
+test("an emoji reaches the shell in one piece, typed or pasted", () => {
+  const h = aliasHarness();
+  h.handler.handleInput("😀");
+  assert.deepEqual(h.ptyWrites, ["😀"], "typed");
+  h.handler.handleInput("\x7f");
+  h.handler.handleInput("+");
+  type(h, "hi");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["hi"], "one Backspace empties the line again");
+
+  const k = aliasHarness();
+  k.handler.handleInput("\x1b[200~a😀b\x1b[201~");
+  assert.deepEqual(k.ptyWrites, ["\x1b[200~", "a", "😀", "b", "\x1b[201~"], "pasted");
+});
+
+test("a paste whose markers are split over two reads still ends", () => {
+  const paste = "\x1b[200~+x\x1b[201~";
+  for (let cut = 1; cut < paste.length; cut++) {
+    const h = aliasHarness();
+    h.handler.handleInput(paste.slice(0, cut));
+    h.handler.handleInput(paste.slice(cut));
+    assert.equal(h.ptyWrites.join(""), paste, `cut at ${cut}: the shell gets every byte`);
+    h.handler.handleInput("\r");
+    h.handler.handleInput("+");
+    type(h, "hi");
+    h.handler.handleInput("\r");
+    assert.deepEqual(h.submitted, ["hi"], `cut at ${cut}: the trigger works again`);
+  }
+  // One byte at a time, as a slow connection may send it.
+  const h = aliasHarness();
+  for (const ch of "\x1b[200~x") h.handler.handleInput(ch);
+  assert.equal(h.ptyWrites.join(""), "\x1b[200~x");
+});
+
+test("a cut-off sequence never takes the keys typed after it", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  // A terminal's colour reply without its end, then Enter and a trigger.
+  const h = aliasHarness();
+  h.handler.handleInput("\x1b]11;rgb:1e1e");
+  t.mock.timers.tick(2000);
+  h.handler.handleInput("\r");
+  h.handler.handleInput("+");
+  type(h, "hi");
+  h.handler.handleInput("\r");
+  assert.deepEqual(h.submitted, ["hi"]);
+
+  // The same reply in two quick pieces is one reply, not text on the line.
+  const k = aliasHarness();
+  k.handler.handleInput("\x1b]11;rgb:1e1e");
+  k.handler.handleInput("/1e1e/2e2e\x07");
+  assert.equal(k.ptyWrites.join(""), "\x1b]11;rgb:1e1e/1e1e/2e2e\x07");
+  k.handler.handleInput("+");
+  type(k, "hi");
+  k.handler.handleInput("\r");
+  assert.deepEqual(k.submitted, ["hi"]);
+
+  // Alt-] and Alt-[ are keys: what follows is typed text.
+  for (const key of ["\x1b]", "\x1b["]) {
+    const a = aliasHarness();
+    a.handler.handleInput(key);
+    a.handler.handleInput("a");
+    assert.deepEqual(a.ptyWrites, [key, "a"]);
+  }
+});
+
 test("after ↑ recalls a shell command, typing a trigger character edits that line", () => {
   const h = aliasHarness();
   h.handler.handleInput("\x1b[A");   // bash recalls "echo 1" — agent-sh never sees it

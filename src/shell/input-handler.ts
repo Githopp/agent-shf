@@ -39,7 +39,7 @@ const LINE_KEEPING_CONTROLS = new Set(["\x01", "\x02", "\x05", "\x06", "\x0c"]);
  * ↑/↓ and PgUp/PgDn (history), and Esc or Alt-<key> (Alt-. inserts the
  * last argument, Alt-y yanks). Not focus reports, OSC replies or ←/→.
  */
-const LINE_FILLING_SEQ = /^\x1b(?:\[[0-9;]*[AB]|O[AB]|\[[56]~|[^[O\]P_^]?)$/;
+const LINE_FILLING_SEQ = /^\x1b(?:\[[0-9;]*[AB]|O[AB]|\[[56]~|[^[O\]P_^]?)$/u;
 
 /**
  * Keys that, after some typed text, accept fish's autosuggestion (the grey
@@ -90,6 +90,34 @@ function legacyKey(data: string): string | null | undefined {
   if (mods === 4 && code >= 64 && code < 128) return String.fromCharCode(code & 0x1f);
   if (mods === 4 && code === 32) return "\x00";
   return null;
+}
+
+const PASTE_START = "\x1b[200~";
+const PASTE_END = "\x1b[201~";
+
+/** How long the rest of a cut-off escape sequence may take to arrive. */
+const CUT_SEQ_MS = 500;
+
+/** Where the escape sequence at `start` ends: the index after its last
+ *  character, or -1 when `data` ends first. */
+function sequenceEnd(data: string, start: number): number {
+  const next = data[start + 1];
+  if (next === undefined) return -1;
+  if (next === "[") {
+    let i = start + 2;
+    while (i < data.length && data.charCodeAt(i) < 0x40) i++;
+    return i < data.length ? i + 1 : -1;
+  }
+  if (next === "O") return start + 2 < data.length ? start + 3 : -1;
+  if (next === "]" || next === "P" || next === "_" || next === "^") {
+    // OSC/DCS/APC/PM — terminated by BEL or ST (ESC \).
+    for (let i = start + 2; i < data.length; i++) {
+      if (data[i] === "\x07") return i + 1;
+      if (data[i] === "\x1b" && data[i + 1] === "\\") return i + 2;
+    }
+    return -1;
+  }
+  return start + 1 + String.fromCodePoint(data.codePointAt(start + 1)!).length;
 }
 
 /** Narrow contract between InputHandler and its host (Shell). */
@@ -205,6 +233,10 @@ export class InputHandler {
   private lineUnknown = false;
   /** Inside a bracketed paste (ESC[200~ … ESC[201~): pasted text never triggers. */
   private inPaste = false;
+  /** An escape sequence the last read cut off (the shell has it already), and
+   *  when that was. */
+  private cutSeq = "";
+  private cutSeqAt = 0;
   /** A lone Esc reached a shell that reads it as a prefix: the next key is
    *  an Alt key and goes to the shell (see META_LINE_KEEPING). */
   private metaPending = false;
@@ -611,8 +643,11 @@ export class InputHandler {
       return;
     }
 
-    for (let i = 0; i < data.length; i++) {
-      const ch = data[i]!;
+    for (let i = this.cutSeq ? this.resumeSequence(data) : 0; i < data.length; i++) {
+      // A whole character: each write to the shell is encoded on its own, so
+      // the two halves of an emoji must go out together.
+      const ch = String.fromCodePoint(data.codePointAt(i)!);
+      i += ch.length - 1;
 
       if (this.inPaste && ch !== "\x1b") {
         // Pasted text, line breaks included, lands on the shell's line
@@ -622,43 +657,14 @@ export class InputHandler {
       } else if (ch === "\x1b") {
         // Forward whole escape sequence as a unit — otherwise payload bytes
         // (e.g. OSC color-query response) can leak into lineBuffer.
-        let seq = ch;
-        if (i + 1 < data.length) {
-          const next = data[i + 1]!;
-          if (next === "[") {
-            seq += next; i++;
-            while (i + 1 < data.length && data[i + 1]!.charCodeAt(0) < 0x40) {
-              i++; seq += data[i]!;
-            }
-            if (i + 1 < data.length) { i++; seq += data[i]!; }
-          } else if (next === "O") {
-            seq += next; i++;
-            if (i + 1 < data.length) { i++; seq += data[i]!; }
-          } else if (next === "]" || next === "P" || next === "_" || next === "^") {
-            // OSC/DCS/APC/PM — terminated by BEL or ST (ESC \).
-            let j = i + 2;
-            let termEnd = -1;
-            while (j < data.length) {
-              const c = data[j]!;
-              if (c === "\x07") { termEnd = j; break; }
-              if (c === "\x1b" && j + 1 < data.length && data[j + 1] === "\\") {
-                termEnd = j + 1; break;
-              }
-              j++;
-            }
-            if (termEnd !== -1) {
-              seq = data.slice(i, termEnd + 1);
-              i = termEnd;
-            } else {
-              seq += next; i++;
-            }
-          } else {
-            seq += next; i++;
-          }
+        const end = sequenceEnd(data, i);
+        if (end === -1 && this.keepCutSequence(data.slice(i))) {
+          this.ctx.writeToPty(data.slice(i));
+          return;
         }
-        if (seq === "\x1b[200~") this.inPaste = true;
-        else if (seq === "\x1b[201~") this.inPaste = false;
-        else this.trackSequence(seq);
+        const seq = data.slice(i, end === -1 ? i + 2 : end);
+        i += seq.length - 1;
+        this.applySequence(seq);
         this.ctx.writeToPty(seq);
       } else if (this.metaPending) {
         // The key after a lone Esc: the shell reads both as one Alt key.
@@ -678,6 +684,54 @@ export class InputHandler {
         this.ctx.writeToPty(ch);
       }
     }
+  }
+
+  /** What a whole escape sequence does here; its bytes go to the shell anyway. */
+  private applySequence(seq: string): void {
+    if (seq === PASTE_START) this.inPaste = true;
+    else if (seq === PASTE_END) this.inPaste = false;
+    else this.trackSequence(seq);
+  }
+
+  /**
+   * The read ended inside an escape sequence: remember the piece, for the next
+   * read to finish. False when it is a key of its own (Esc, Alt-[, Alt-O) or,
+   * inside a paste, anything but the start of the paste's end.
+   */
+  private keepCutSequence(piece: string): boolean {
+    if (this.inPaste ? !PASTE_END.startsWith(piece) : piece.length === 2) return false;
+    this.cutSeq = piece;
+    this.cutSeqAt = Date.now();
+    // Most likely the Esc key: it counts as one until the next read says else.
+    if (piece === "\x1b" && !this.inPaste) this.trackSequence(piece);
+    return true;
+  }
+
+  /** Finish the sequence the last read cut off. The shell has its first piece
+   *  already and gets the rest here. Returns how much of `data` belonged to it. */
+  private resumeSequence(data: string): number {
+    const piece = this.cutSeq;
+    this.cutSeq = "";
+    const joined = piece + data;
+    if (this.inPaste) {
+      if (!joined.startsWith(PASTE_END) && !PASTE_END.startsWith(joined)) return 0;
+    } else {
+      // A sequence that never ends must not take the keys typed later, and
+      // after the Esc key only a chunk that no key sends continues one.
+      if (Date.now() - this.cutSeqAt > CUT_SEQ_MS) return 0;
+      if (piece === "\x1b" && !(data[0] === "[" && data.length > 1)) return 0;
+    }
+    const end = sequenceEnd(joined, 0);
+    const taken = end === -1 ? data.length : end - piece.length;
+    this.ctx.writeToPty(data.slice(0, taken));
+    if (end === -1) {
+      this.cutSeq = joined;
+      this.cutSeqAt = Date.now();
+    } else {
+      this.metaPending = false;
+      this.applySequence(joined.slice(0, end));
+    }
+    return taken;
   }
 
   /**
@@ -846,7 +900,7 @@ export class InputHandler {
       this.lineBuffer = "";
       this.lineUnknown = false;
     } else if (ch === "\x7f" || ch === "\b") {
-      this.lineBuffer = this.lineBuffer.slice(0, -1);
+      this.lineBuffer = this.lineBuffer.replace(/.$/su, "");
     } else if (ch === "\x03" || ch === "\x04") {
       this.lineBuffer = "";
       this.lineUnknown = false;
