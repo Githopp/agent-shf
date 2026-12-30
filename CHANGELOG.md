@@ -557,6 +557,23 @@ Releases before this file are recorded in the git tags and GitHub releases.
 
 ### Fixed
 
+- `cd` into a folder with `%` in its name (`100%`) no longer ends agent-sh, and
+  `a%20b` is no longer read as `a b`.
+- An emoji typed or pasted at the shell prompt arrives whole, not as broken
+  characters.
+- A paste whose end arrives in two reads no longer leaves the trigger keys dead
+  for the session.
+- A message sent while the agent answers no longer deletes the table it is
+  writing; a half line or an open code block stays above the new question.
+- A backend that cannot start gives way to the one before it, which keeps its
+  conversation. It was counted as active and, asked twice with `/backend`, saved
+  as the default, so the next agent-sh did not start.
+- Escape sequences in a file no longer reach the terminal through the diff: they
+  are shown as signs (`␛`).
+- `printf %s "$KEY" | agent-sh auth login openai` saves the key without a final
+  newline too; it did nothing and said nothing.
+- agent-sh starts when a local Ollama (`--provider ollama`) or `OPENAI_BASE_URL`
+  is the only provider: it waits for the server's model list, 5 seconds at most.
 - ash starts with any built-in provider's key: with only `OPENCODE_API_KEY`,
   `OLLAMA_API_KEY`, `ZHIPU_API_KEY` or a ChatGPT sign-in (`/codex-login`)
   it said `no LLM provider configured` and refused. `agent-sh auth` lists
