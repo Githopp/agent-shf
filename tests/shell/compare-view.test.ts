@@ -713,7 +713,8 @@ test("compare-done without compare-started: the second part shows only the error
   compareTurn(h, "a question", "swift", "opus");
   firstAnswer(h, "a question", "first answer");
   // No agent:compare-started — the second agent could not start.
-  h.bus.emit("agent:compare-done", { error: "no child host" });
+  // What it says is text from outside: it must not clear the screen.
+  h.bus.emit("agent:compare-done", { error: "no \x1b[2J\x1b[Hchild host" });
   h.bus.emit("agent:processing-done", {});
   await h.flush();
 

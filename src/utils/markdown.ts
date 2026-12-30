@@ -1,4 +1,4 @@
-import { visibleLen, truncateAnsiToWidth, padEndToWidth, charWidth } from "./ansi.js";
+import { visibleLen, truncateAnsiToWidth, padEndToWidth, charWidth, stripTerminalControls } from "./ansi.js";
 import { palette as p } from "./palette.js";
 
 /** The old fixed cap for prose width: MarkdownRenderer's default when the
@@ -441,8 +441,11 @@ export class MarkdownRenderer {
   /**
    * Add a single line with a subtle left indent.
    * The line is accumulated internally — call drainLines() to extract.
+   * Every line of a turn passes here, much of it text from outside, so this is
+   * where control sequences stop; colours stay.
    */
   writeLine(text: string): void {
+    text = stripTerminalControls(text);
     const isBlank = visibleLen(text) === 0;
     if (this.firstLine && isBlank) return;
     // Collapse consecutive blank lines to a single one

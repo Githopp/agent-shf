@@ -10,6 +10,7 @@
  * silently dropped. Alternative renderers (web UI, logging, minimal)
  * can subscribe to the same events.
  */
+import { settledOutputLine, stripTerminalControls } from "../utils/ansi.js";
 import { codeBlockLines } from "../utils/code-block.js";
 import { MarkdownRenderer, wrapLine, contentWidthCap } from "../utils/markdown.js";
 import { modelDisplayName } from "../utils/model-label.js";
@@ -1297,7 +1298,7 @@ export default function activate(ctx: ExtensionContext): void {
     }
     drain();
     if (lines.length > 0) {
-      out().write(`  ${lines[lines.length - 1]}`);
+      out().write(`  ${stripTerminalControls(lines[lines.length - 1]!)}`);
       if (extra?.toolCallId) {
         s.openTool = {
           callId: extra.toolCallId,
@@ -1335,7 +1336,7 @@ export default function activate(ctx: ExtensionContext): void {
     const mark: string = ctx.call("tui:render-tool-complete", exitCode, elapsed, resultDisplay?.summary);
 
     if (!labelTitle && s.openTool && s.commandOutputLineCount === 0) {
-      out().write(` ${mark}\n`);
+      out().write(` ${stripTerminalControls(mark)}\n`);
       s.openTool = null;
     } else {
       closeToolLine();
@@ -1764,6 +1765,7 @@ export default function activate(ctx: ExtensionContext): void {
    *  width instead of letting the line run off it; nothing else changes. */
   function writeCommandLine(line: string): void {
     if (!s.renderer) return;
+    line = settledOutputLine(line);
     const pieces = showAll() ? wrapLine(line, Math.max(1, cappedW() - 2)) : [line];
     for (const piece of pieces) s.renderer.writeLine(renderCommandLine(piece));
   }
@@ -1877,7 +1879,7 @@ export default function activate(ctx: ExtensionContext): void {
 
   function showError(message: string): void {
     const s = compositor.surface("status");
-    s.write("\n" + ctx.call("tui:render-error", message) + "\n");
+    s.write("\n" + stripTerminalControls(ctx.call("tui:render-error", message)) + "\n");
   }
 
   /** An error as the turn says one: inside the answer, above a blank line. */

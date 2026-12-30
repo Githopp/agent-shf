@@ -680,6 +680,8 @@ ctx.advise("render:result-body", (next, body, width) => {
 });
 ```
 
+Colours in the lines you return are kept; every other escape sequence is dropped, because the text often comes from outside. Draw images with `render:image`.
+
 #### Custom handlers
 
 Extensions can define their own handlers for other extensions to advise:

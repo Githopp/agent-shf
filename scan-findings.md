@@ -9,9 +9,9 @@ The line numbers are those of commit `be16019e`, before the eight fixes.
 
 ## 1. High
 
-In agent-sh itself, found while fixing the diff:
+In agent-sh itself, found while cleaning a command's output:
 
-- `src/shell/tui-renderer.ts:1773` Security: escape sequences in a command's output reach the terminal (tested: clipboard, clear screen). The agent only has to `cat` such a file. Colours should stay; `stripCursorControls` in `src/utils/ansi.ts` does that.
+- `src/shell/shell.ts:170`, `src/extensions/command-suggest.ts:58` Security: a staged command with a `\r` in it runs without your Enter. `suggest_command` replaces only `\n`. Tested at the `?` prompt, in fish and bash: everything before the `\r` ran, though `?` is read-only. At `>` the command waits, but the `\r` hides its first part. Every control character should go, for the shell and for the line that shows the command.
 
 Only for users of an example extension (`examples/extensions/`):
 
@@ -55,7 +55,6 @@ Crashes, leaks, wrong behaviour
 - `src/utils/line-editor.ts:155` Text and Enter in one read, or Esc and Enter, become a paste; Enter is lost.
 - `src/utils/line-editor.ts:551` The cursor stops inside an emoji, Backspace leaves half of it.
 - `src/shell/side-panels.ts:338` Enter twice at the start of `/side` starts two sides.
-- `src/shell/tui-renderer.ts:1773` Progress bars (`\r`) garble the output line.
 - `src/utils/stream-transform.ts:64` An unclosed `$$` is doubled at the end. Medium/low.
 - `src/utils/markdown.ts:59` Joined emoji are split when a line wraps.
 - `src/utils/tool-display.ts:128` Tool lines are cut inside an emoji. Medium/low.

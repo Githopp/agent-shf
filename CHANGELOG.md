@@ -570,6 +570,10 @@ Releases before this file are recorded in the git tags and GitHub releases.
   as the default, so the next agent-sh did not start.
 - Escape sequences in a file no longer reach the terminal through the diff: they
   are shown as signs (`␛`).
+- Escape sequences in a command's output, a search result, the agent's answer or
+  an error no longer act on the terminal: a file the agent printed with `cat`
+  could clear the screen or fill the clipboard. Colours stay, and of a progress
+  bar the last state is drawn.
 - `printf %s "$KEY" | agent-sh auth login openai` saves the key without a final
   newline too; it did nothing and said nothing.
 - agent-sh starts when a local Ollama (`--provider ollama`) or `OPENAI_BASE_URL`

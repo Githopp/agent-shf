@@ -228,6 +228,15 @@ test("a footer line wider than the screen is cut, never wrapped", async () => {
   assert.equal(shown[3], "");
 });
 
+test("text from outside in the footer cannot clear or move what is on the screen", async () => {
+  const h = makeHarness(["$ cat \x1b[2J\x1b[H\x1b]0;title\x07notes.txt", "one\ntwo\r> typed"]);
+  h.dock.open(() => h.frame);
+  h.dock.surface.write("output\n");
+  await h.flush();
+
+  assert.deepEqual(h.screen().slice(0, 4), ["output", "$ cat notes.txt", "onetwo> typed", ""]);
+});
+
 test("a resize redraws the footer at the new width", async () => {
   const h = makeHarness(["40 cols", "> typed"]);
   h.dock.open((columns) => ({ lines: [`${columns} cols`, "> typed"] }));

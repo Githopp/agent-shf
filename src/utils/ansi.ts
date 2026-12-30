@@ -128,23 +128,40 @@ export function stripAnsi(str: string): string {
   return stripAnsiPkg(str).replace(/\r/g, "");
 }
 
+/** What a terminal acts on: a colour (group 1), an OSC, DCS or other string, a
+ *  CSI sequence, a short escape, a single control character (the 8-bit ones
+ *  too: some terminals read U+009B as ESC [). Tab and newline are not in it. A
+ *  string ends with its line at the latest, so an open one hides no more. */
+const TERMINAL_CONTROLS =
+  /(\x1b\[[0-9;:]*m)|\x1b[\]PX^_][^\x07\x1b\n]*(?:\x07|\x1b\\)?|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
+
 /**
- * Sanitize text for painting at a fixed screen position: SGR (color/style)
- * passes through; anything else that would move the cursor or mutate
- * terminal state mid-row is dropped. Tabs become a single space so painted
- * width matches `stripAnsi`-based measurement.
+ * Make text from outside (a command's output, a file, the model) safe to
+ * print: colours, tabs and newlines pass, everything else that acts on the
+ * terminal is dropped. Such text could clear the screen, set the title or
+ * fill the clipboard.
+ */
+export function stripTerminalControls(str: string): string {
+  return str.replace(TERMINAL_CONTROLS, (_match, colour?: string) => colour ?? "");
+}
+
+/**
+ * Sanitize text for painting at a fixed screen position: like
+ * `stripTerminalControls`, but on one line, and a tab becomes a single space
+ * so painted width matches `stripAnsi`-based measurement.
  */
 export function stripCursorControls(str: string): string {
-  // Park SGR behind NUL placeholders so the strips below can't eat their ESC bytes.
-  const sgr: string[] = [];
-  const cleaned = str
-    .replace(/\x00/g, "")
-    .replace(/\x1b\[[0-9;:]*m/g, (m) => { sgr.push(m); return "\x00"; })
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, "")
-    .replace(/\x1b\[[0-9;:?]*[ -/]*[@-~]/g, "")
-    .replace(/\x1b./g, "")
-    .replace(/\t/g, " ")
-    .replace(/[\x01-\x08\x0a-\x1f\x7f]/g, "");
-  let i = 0;
-  return cleaned.replace(/\x00/g, () => sgr[i++] ?? "");
+  return stripTerminalControls(str).replace(/\t/g, " ").replace(/\n/g, "");
+}
+
+/**
+ * A line of command output as a terminal would be left with it: the last
+ * state of a progress bar that redraws itself with \r, the last of two letters
+ * overstruck with a backspace (man pages), and no control but colours.
+ */
+export function settledOutputLine(line: string): string {
+  const states = line.split("\r");
+  let last = states.length - 1;
+  while (last > 0 && stripSGR(stripTerminalControls(states[last]!)) === "") last--;
+  return stripTerminalControls(states[last]!.replace(/[^\x08]\x08/gu, ""));
 }

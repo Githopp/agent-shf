@@ -675,6 +675,53 @@ test("a resumed conversation prints where you stand: a dim heading, the last pro
   h.kill();
 });
 
+/** What `drawn` still makes the terminal do, colours and the spinner's own
+ *  "clear to the end of the line" aside. */
+const leftoverControls = (drawn: string): string[] =>
+  drawn.replace(/\x1b\[[\d;:]*m|\r?\x1b\[2?K|\r(?=  )/g, "").match(/[\x00-\x08\x0b-\x1f\x7f-\x9f][^\n]{0,12}/g) ?? [];
+
+for (const mode of ["normal", "full"]) {
+  test(`text from outside does not act on the terminal, wherever the turn draws it (${mode})`, () => {
+    const h = harness();
+    const clipboard = "\x1b]52;c;aGVsbG8=\x07";
+    const hostile = `${clipboard}\x1b[2J\x1b[H\u009b`;
+    if (mode === "full") h.bus.emit("output:mode", { mode: "full" });
+    h.bus.emit("agent:query", { query: "show the file" });
+
+    // The output of a command, one sequence cut in two by the chunks.
+    h.bus.emit("agent:tool-started", {
+      title: `bash${hostile}`, name: "bash", toolCallId: "call-1", kind: "execute", rawInput: { command: `cat ${hostile}notes.txt` },
+    });
+    const chunk = `\x1b[32mgreen\x1b[0m ${hostile}line\n10%\r${"\x1b[K"}100%\ncol1\tcol2\n`;
+    h.bus.emit("agent:tool-output-chunk", { toolCallId: "call-1", chunk: chunk.slice(0, 20) });
+    h.bus.emit("agent:tool-output-chunk", { toolCallId: "call-1", chunk: chunk.slice(20) });
+    h.bus.emit("agent:tool-completed", { toolCallId: "call-1", exitCode: 0 });
+
+    // A result with a body (grep, ls), and a summary behind the ✓.
+    h.bus.emit("agent:tool-started", { title: "grep", name: "grep", toolCallId: "call-2", kind: "other", rawInput: { pattern: "x" } });
+    h.bus.emit("agent:tool-completed", {
+      toolCallId: "call-2", exitCode: 0,
+      resultDisplay: { summary: `1 match${hostile}`, body: { kind: "lines", lines: [`notes.txt:1: ${hostile}found`] } },
+    });
+
+    // The answer itself, and an error.
+    h.bus.emit("agent:response-chunk", { blocks: [
+      { type: "text", text: `The file says ${hostile}hello\n` },
+      { type: "code-block", language: "", code: `echo ${hostile}code` },
+    ] });
+    h.bus.emit("agent:processing-done", {});
+    h.bus.emit("ui:error", { message: `the server said ${hostile}no` });
+
+    const drawn = h.written.join("");
+    h.kill();
+    assert.deepEqual(leftoverControls(drawn), []);
+    assert.ok(drawn.includes("\x1b[32mgreen\x1b[0m line"), `colours stay:\n${JSON.stringify(drawn)}`);
+    assert.ok(drawn.includes("  100%") && !drawn.includes("10%"), "of a progress bar the last state");
+    assert.ok(drawn.includes("col1\tcol2"), "tabs keep the columns apart");
+    for (const text of ["notes.txt", "found", "1 match", "hello", "code", "no"]) assert.ok(drawn.includes(text), text);
+  });
+}
+
 test("a resumed conversation with no last prompt or answer prints the heading only, singular counts", () => {
   const h = harness();
   h.bus.emit("agent:conversation-resumed", { id: "c2", firstPrompt: "q", prompts: 1, sidequests: 0 });

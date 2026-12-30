@@ -11,7 +11,7 @@
  */
 
 import type { RenderSurface } from "../utils/compositor.js";
-import { stripAnsi, truncateAnsiToWidth } from "../utils/ansi.js";
+import { stripAnsi, stripCursorControls, truncateAnsiToWidth } from "../utils/ansi.js";
 
 /** What the footer shows: its rows, top to bottom, and where the caret is
  *  (row index into `lines`, 0-based visible column); no cursor = the
@@ -180,8 +180,9 @@ export class TurnDock {
     for (let i = 0; i < k; i++) {
       if (i > 0) work += "\x1b[1B";
       // One column stays free so a long footer line is cut, never wrapped: a
-      // wrapped row would eat a row the footer counts on.
-      work += CLEAR_ROW + truncateAnsiToWidth(lines[i]!, columns - 1) + RESET;
+      // wrapped row would eat a row the footer counts on. A line can hold text
+      // from outside (a command, an answer), so only its colours pass.
+      work += CLEAR_ROW + truncateAnsiToWidth(stripCursorControls(lines[i]!), columns - 1) + RESET;
     }
 
     if (!frame.cursor) return { work, cursor: false };

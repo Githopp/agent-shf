@@ -44,7 +44,7 @@ import type { BusEvents, ContentBlock } from "../core/event-bus.js";
 import { EventBus } from "../core/event-bus.js";
 import type { RenderSurface } from "../utils/compositor.js";
 import { palette as p } from "../utils/palette.js";
-import { padEndToWidth, truncateAnsiToWidth } from "../utils/ansi.js";
+import { padEndToWidth, stripTerminalControls, truncateAnsiToWidth } from "../utils/ansi.js";
 import { MarkdownRenderer, contentWidthCap } from "../utils/markdown.js";
 import { codeBlockLines } from "../utils/code-block.js";
 import { SPINNER_FRAMES, formatElapsed } from "../utils/tool-display.js";
@@ -324,7 +324,7 @@ export function activateCompareView(ctx: ExtensionContext): void {
     for (const line of renderer.drainLines()) {
       out.write(line + "\n");
     }
-    if (side.error) out.writeLine(`${p.error}Error: ${side.error}${p.reset}`);
+    if (side.error) out.writeLine(`${p.error}Error: ${stripTerminalControls(side.error)}${p.reset}`);
     if (side.cancelled) out.writeLine(`${p.muted}(cancelled)${p.reset}`);
   };
 
