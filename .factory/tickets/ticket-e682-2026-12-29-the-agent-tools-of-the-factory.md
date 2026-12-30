@@ -126,3 +126,8 @@ the flake stay as they are. `flake.lock` is not part of this change.
    - `nix eval .#devShells.aarch64-linux.default.name` still works.
 
 ## Talk
+
+### you, 2026-12-30 01:10
+
+and dont run the test. they take too long
+
