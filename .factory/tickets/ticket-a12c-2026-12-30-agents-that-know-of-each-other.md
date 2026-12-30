@@ -1,14 +1,15 @@
 ---
 ticket: ticket-a12c-2026-12-30-agents-that-know-of-each-other
 title: "Agents that know of each other: Plan"
-state: working
+state: ready
 created_at: 2026-12-30T00:01:20Z
 from: plan.md
 worked: true
-session: 5dd006cd-9053-4e44-ad22-2cd4a9f05245
-session_of: claude
+session: b92152d9-4afb-43f6-84b4-12c3e4f3d1bd
+session_of: pi
 heard: 0
 effort_ran: xhigh
+why: "pi stopped: Codex error: The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account."
 ---
 
 ## Note
