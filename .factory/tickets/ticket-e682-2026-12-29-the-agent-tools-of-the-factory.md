@@ -1,13 +1,14 @@
 ---
 ticket: ticket-e682-2026-12-29-the-agent-tools-of-the-factory
 title: The Agent Tools of the Factory
-state: working
+state: review
 created_at: 2026-12-29T18:16:38Z
 proposed_by: The factory
 session: 3d956d6d-2f78-4a4b-a263-d11f963bd0b7
 session_of: pi
 heard: 0
 worked: true
+files: 2
 ---
 
 ## Note
@@ -130,4 +131,10 @@ the flake stay as they are. `flake.lock` is not part of this change.
 ### you, 2026-12-30 01:10
 
 and dont run the test. they take too long
+
+### pi, 2026-12-30 01:11
+
+The devshell now takes `factory-ws` and `factory-lab` from the new `factory` input, and the pre-Ship check resolves both to the factory's own store paths while `aarch64-linux` and `aarch64-darwin` still evaluate. `flake.lock` is untouched as planned: after Ship, run `nix flake lock` in the project, then `nix develop -c npm test` in a checkout with `node_modules` and try `factory-ws help` / `factory-lab help`. I could not run the full suite here because this workspace has no `node_modules`; the syntax and devshell checks passed.
+
+- Proposed for agent-shf: Ignore the factory's agent workspaces in .gitignore
 
