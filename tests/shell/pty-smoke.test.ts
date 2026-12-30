@@ -14,6 +14,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as pty from "node-pty";
+import { EventBus } from "../../src/core/event-bus.js";
+import { OutputParser } from "../../src/shell/output-parser.js";
 import { bashStrategy } from "../../src/shell/strategies/bash.js";
 import { zshStrategy } from "../../src/shell/strategies/zsh.js";
 import { fishStrategy } from "../../src/shell/strategies/fish.js";
@@ -132,6 +134,24 @@ for (const spec of SHELLS) {
     assert.equal(statuses.at(-1), "1",
       `after \`false\`: statuses ${JSON.stringify(statuses)} (reason=${reason})\n${data.slice(0, 1024)}`);
   });
+
+  /** Regression: a `%` in a folder's name went out raw and was read as an
+   *  encoding: `100%` ended agent-sh, `a%20b` became `a b`. */
+  for (const name of ["100%", "a%20b", "with space"]) {
+    test(`${spec.strategy.name}: cd into a folder named "${name}" is followed`, { timeout: 30000, skip: skipReason }, async () => {
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "agent-sh-cwd-")));
+      const dir = path.join(root, name);
+      fs.mkdirSync(dir);
+      try {
+        const { data, reason } = await smokeRun(bin!, spec.strategy, 25000, `cd '${dir}'`);
+        const parser = new OutputParser(new EventBus(), "/start", "id=smoketest");
+        for (const [marker] of data.matchAll(/\x1b\]7;[^\x07\x1b]*(?:\x07|\x1b\\)/g)) parser.processData(marker);
+        assert.equal(parser.getCwd(), dir, `reason=${reason}\n${data.slice(0, 1024)}`);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
 
   /**
    * Regression: bash's DEBUG-trap integration used to fire PREEXEC during

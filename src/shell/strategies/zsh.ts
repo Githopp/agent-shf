@@ -4,7 +4,8 @@ import type { ShellStrategy, PrepareSpawnOpts, ShellSpawnConfig } from "./types.
 
 // $HOST is a zsh builtin — avoids shelling out to hostname(1), which isn't
 // installed everywhere (e.g. Arch without inetutils).
-const OSC7_CMD = 'printf "\\e]7;file://%s%s\\a" "$HOST" "$PWD"';
+// The path is a URL: a `%` in a folder's name goes out as `%25`.
+const OSC7_CMD = 'printf "\\e]7;file://%s%s\\a" "$HOST" "${PWD//\\%/%25}"';
 // The title carries only the folder: agent-sh's WindowTitle adds the `ash`
 // mark (and the turn sign) as the sequence reaches the terminal.
 const TITLE_CMD = 'printf "\\e]0;%s\\a" "${PWD/#$HOME/~}"';

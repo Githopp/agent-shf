@@ -40,6 +40,14 @@ test("OSC 7 decodes percent-encoded paths", () => {
   assert.deepEqual(cwd?.payload, { cwd: "/has space/dir" });
 });
 
+test("OSC 7 with a path that is not percent-encoded is taken literally, and does not throw", () => {
+  const { parser } = makeParser();
+  parser.processData("\x1b]7;file://host/work/100%\x07");
+  assert.equal(parser.getCwd(), "/work/100%");
+  parser.processData("\x1b]7;file://host/work/50% done\x07");
+  assert.equal(parser.getCwd(), "/work/50% done");
+});
+
 test("OSC 9997 with own tag emits shell:command-start with the carried command text", () => {
   const { parser, events } = makeParser();
   parser.processData(osc(9997, OWN, "ls -la"));

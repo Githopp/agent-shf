@@ -107,7 +107,13 @@ export class OutputParser {
   private parseOSC7(data: string): void {
     const match = data.match(/\x1b\]7;file:\/\/[^/]*(\/[^\x07\x1b]*)/);
     if (match?.[1]) {
-      const newCwd = decodeURIComponent(match[1]);
+      // Our own strategies send `%` as `%25`. Other senders in the shell (the
+      // user's config, fish itself) may send the path as it is, and a folder
+      // named `100%` then is no valid encoding: take the path literally.
+      let newCwd = match[1];
+      try {
+        newCwd = decodeURIComponent(newCwd);
+      } catch { /* not percent-encoded */ }
       if (newCwd !== this.cwd) {
         this.cwd = newCwd;
         this.bus.emit("shell:cwd-change", { cwd: this.cwd });
