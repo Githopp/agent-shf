@@ -336,6 +336,33 @@ function timedTurn(t: import("node:test").TestContext, ms: number, usage: boolea
   return h.written.join("").replace(/\x1b\[[\d;?]*[A-Za-z]/g, "");
 }
 
+test("what the answer still holds back is drawn above a message steered into the turn, not lost", () => {
+  const held = {
+    "a table": ["| tool | time |\n| --- | --- |\n| build | 42s |\n", "42s"],
+    "a half line": ["the build took 42s", "42s"],
+    "an open code block": ["```sh\nnpm run build\n", "npm run build"],
+  };
+  for (const mode of ["normal", "clean", "focus"] as const) {
+    startIn(mode);
+    for (const [name, [text, mark]] of Object.entries(held)) {
+      const h = harness();
+      h.bus.emit("agent:query", { query: "how long is the build" });
+      h.bus.emitTransform("agent:response-chunk", { blocks: [{ type: "text", text: text! }] });
+      h.bus.emit("agent:query", { query: "and the tests" });
+      h.bus.emitTransform("agent:response-chunk", { blocks: [{ type: "text", text: "the tests take 7s\n" }] });
+      h.bus.emitTransform("agent:response-done", { response: "" });
+      h.bus.emit("agent:processing-done", {});
+      h.kill();
+      const drawn = h.written.join("").replace(/\x1b\[[\d;?]*[A-Za-z]/g, "");
+      const at = (what: string): number => drawn.indexOf(what);
+      assert.equal(drawn.split(mark!).length, 2, `${mode}, ${name}: drawn once:\n${drawn}`);
+      assert.ok(at(mark!) < at("and the tests"), `${mode}, ${name}: above the new question:\n${drawn}`);
+      assert.ok(at("and the tests") < at("the tests take 7s"), `${mode}, ${name}: the next answer below it:\n${drawn}`);
+    }
+  }
+  startIn("normal");
+});
+
 test("normal and full end the usage line with the time the whole turn took", (t) => {
   for (const mode of ["normal", "full"] as const) {
     startIn(mode);

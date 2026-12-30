@@ -428,7 +428,8 @@ export default function activate(ctx: ExtensionContext): void {
       announcedMode = undefined;
     }
     if (!shouldRender()) return;
-    if (!s.turnStart) s.turnStart = now();
+    if (s.turnStart) drawHeldAnswer();
+    else s.turnStart = now();
     s.turnQuery = e.query;
     s.spinnerStartTime = 0;
     s.swallowedSuggestCalls.clear();
@@ -949,6 +950,17 @@ export default function activate(ctx: ExtensionContext): void {
       // Lines from the renderer are indented ("  "), so a blank line is "  " or empty.
       lastEmittedLineBlank = line.trimEnd() === "" || line.trimEnd().replace(/\x1b\[[^m]*m/g, "").trim() === "";
     }
+  }
+
+  /** A steered message comes in the middle of the answer: what is still held
+   *  back of it (a table, an open code block, a half line) belongs above the
+   *  new box. Without this the new response throws a held table away. */
+  function drawHeldAnswer(): void {
+    if (!replaying) fencedTransform.flush();
+    if (!s.renderer) return;
+    stopCurrentSpinner();
+    s.renderer.flush();
+    drain();
   }
 
   function startAgentResponse(): void {
