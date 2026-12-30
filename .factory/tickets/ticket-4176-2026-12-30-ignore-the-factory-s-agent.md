@@ -1,7 +1,7 @@
 ---
 ticket: ticket-4176-2026-12-30-ignore-the-factory-s-agent
 title: Ignore the factory's agent workspaces in .gitignore
-state: proposed
+state: note
 created_at: 2026-12-30T00:11:48Z
 proposed_by: pi
 proposed_in: agent-shf
