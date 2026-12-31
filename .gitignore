@@ -6,3 +6,5 @@ __pycache__/
 # `nix build` leaves these links to the store
 result
 result-*
+# The jj workspaces of `factory workspace` (<project>/.ws/<name>).
+.ws/

@@ -3,8 +3,9 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-  # The agent tools of the factory; no `follows`, so they keep the factory's
-  # inputs and the same store paths as the factory.
+  # The command `factory` (`factory workspace`, `factory lab`); no `follows`,
+  # so its tools keep the factory's inputs and the same store paths as the
+  # factory. `nix flake update factory` brings a new one.
   inputs.factory.url = "git+file:///home/one/projects/factory?ref=HEAD";
 
   outputs =
@@ -60,10 +61,10 @@
               pkgs.passt
               pkgs.iproute2
             ]
-            # The factory publishes its packages for x86_64-linux only.
+            # The factory publishes its packages for x86_64-linux only. This
+            # `factory` comes before the one of the system on the PATH.
             ++ pkgs.lib.optionals (system == "x86_64-linux") [
-              inputs.factory.packages.${system}.factory-ws
-              inputs.factory.packages.${system}.factory-lab
+              inputs.factory.packages.${system}.default
             ];
             shellHook = ''
               echo "agent-sh dev shell — node $(node --version), rg $(rg --version | head -1)"
